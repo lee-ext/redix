@@ -43,12 +43,31 @@ func (r replyData) nestedPairs() bool {
 
 // Sorted sets.
 
-// CmdZAdd prepares ZADD.
-type CmdZAdd struct{ cmdSpec[OneRes] }
+// CmdZAdd prepares ZADD. Option methods return a copy of the command.
+type CmdZAdd struct{ cmdKeyOptions }
 
 func (_CmdAPI) ZAdd(key string, entries ...any) CmdZAdd {
-	return CmdZAdd{newCmd[OneRes]("ZADD", cmdArgs([]any{key}, entries)...)}
+	return CmdZAdd{newCmdKeyOptions("ZADD", cmdArgs([]any{key}, entries))}
 }
+
+// NX adds new members only.
+func (c CmdZAdd) NX() CmdZAdd { return CmdZAdd{c.withOptions("NX")} }
+
+// XX updates existing members only.
+func (c CmdZAdd) XX() CmdZAdd { return CmdZAdd{c.withOptions("XX")} }
+
+// GT updates an existing member only if the new score is greater.
+func (c CmdZAdd) GT() CmdZAdd { return CmdZAdd{c.withOptions("GT")} }
+
+// LT updates an existing member only if the new score is lower.
+func (c CmdZAdd) LT() CmdZAdd { return CmdZAdd{c.withOptions("LT")} }
+
+// CH counts updated members as well as new members.
+func (c CmdZAdd) CH() CmdZAdd { return CmdZAdd{c.withOptions("CH")} }
+
+// Incr adds the score to the existing score and returns the new score.
+// Use it with one score and member pair.
+func (c CmdZAdd) Incr() CmdZAdd { return CmdZAdd{c.withOptions("INCR")} }
 
 // CmdZRem prepares ZREM.
 type CmdZRem struct{ cmdSpec[OneRes] }

@@ -162,6 +162,11 @@ func TestCommandBuilderWire(t *testing.T) {
 	checkCmd(t, conn, requests, redix.Cmd.SScan("s", 9, "MATCH", "a*").Exec, "SSCAN", "s", "9", "MATCH", "a*")
 
 	checkCmd(t, conn, requests, redix.Cmd.ZAdd("z", "NX", 1.5, "a", 2, "b").Exec, "ZADD", "z", "NX", "1.5", "a", "2", "b")
+	zadd := redix.Cmd.ZAdd("z", 1.5, "a")
+	checkCmd(t, conn, requests, zadd.NX().CH().Exec, "ZADD", "z", "NX", "CH", "1.5", "a")
+	checkCmd(t, conn, requests, zadd.XX().GT().Exec, "ZADD", "z", "XX", "GT", "1.5", "a")
+	checkCmd(t, conn, requests, zadd.LT().Incr().Exec, "ZADD", "z", "LT", "INCR", "1.5", "a")
+	checkCmd(t, conn, requests, zadd.Exec, "ZADD", "z", "1.5", "a")
 	checkCmd(t, conn, requests, redix.Cmd.ZRem("z", "a", "b").Exec, "ZREM", "z", "a", "b")
 	checkCmd(t, conn, requests, redix.Cmd.ZScore("z", "a").Exec, "ZSCORE", "z", "a")
 	checkCmd(t, conn, requests, redix.Cmd.ZMScore("z", "a", "b").Exec, "ZMSCORE", "z", "a", "b")
@@ -181,6 +186,9 @@ func TestCommandBuilderWire(t *testing.T) {
 	checkCmd(t, conn, requests, redix.Cmd.ZScan("z", 7, "COUNT", 10).Exec, "ZSCAN", "z", "7", "COUNT", "10")
 
 	checkCmd(t, conn, requests, redix.Cmd.GeoAdd("geo", "CH", 13.5, 38.5, "a").Exec, "GEOADD", "geo", "CH", "13.5", "38.5", "a")
+	geoAdd := redix.Cmd.GeoAdd("geo", 13.5, 38.5, "a")
+	checkCmd(t, conn, requests, geoAdd.NX().CH().Exec, "GEOADD", "geo", "NX", "CH", "13.5", "38.5", "a")
+	checkCmd(t, conn, requests, geoAdd.XX().Exec, "GEOADD", "geo", "XX", "13.5", "38.5", "a")
 	checkCmd(t, conn, requests, redix.Cmd.GeoPos("geo", "a", "b").Exec, "GEOPOS", "geo", "a", "b")
 	checkCmd(t, conn, requests, redix.Cmd.GeoDist("geo", "a", "b", "km").Exec, "GEODIST", "geo", "a", "b", "km")
 	checkCmd(t, conn, requests, redix.Cmd.GeoHash("geo", "a", "b").Exec, "GEOHASH", "geo", "a", "b")
@@ -190,7 +198,13 @@ func TestCommandBuilderWire(t *testing.T) {
 	checkCmd(t, conn, requests, redix.Cmd.GeoSearchStore("out", "geo", "FROMMEMBER", "a", "BYRADIUS", 20, "km", "STOREDIST").Exec,
 		"GEOSEARCHSTORE", "out", "geo", "FROMMEMBER", "a", "BYRADIUS", "20", "km", "STOREDIST")
 
-	checkCmd(t, conn, requests, redix.Cmd.XAdd("x", "*", "a", "b").Exec, "XADD", "x", "*", "a", "b")
+	xadd := redix.Cmd.XAdd("x", "*", "a", "b")
+	checkCmd(t, conn, requests, xadd.Exec, "XADD", "x", "*", "a", "b")
+	checkCmd(t, conn, requests, xadd.MaxLen(10).Exec, "XADD", "x", "MAXLEN", "10", "*", "a", "b")
+	checkCmd(t, conn, requests, xadd.NoMkStream().MaxLenApprox(100).Limit(5).Exec,
+		"XADD", "x", "NOMKSTREAM", "MAXLEN", "~", "100", "LIMIT", "5", "*", "a", "b")
+	checkCmd(t, conn, requests, xadd.MinID("1-0").Exec, "XADD", "x", "MINID", "1-0", "*", "a", "b")
+	checkCmd(t, conn, requests, xadd.MinIDApprox("2-0").Exec, "XADD", "x", "MINID", "~", "2-0", "*", "a", "b")
 	checkCmd(t, conn, requests, redix.Cmd.XLen("x").Exec, "XLEN", "x")
 	checkCmd(t, conn, requests, redix.Cmd.XRange("x", "-", "+", "COUNT", 2).Exec, "XRANGE", "x", "-", "+", "COUNT", "2")
 	checkCmd(t, conn, requests, redix.Cmd.XRevRange("x", "+", "-", "COUNT", 2).Exec, "XREVRANGE", "x", "+", "-", "COUNT", "2")
@@ -458,7 +472,7 @@ func TestCommandBuilderReplies(t *testing.T) {
 			})
 
 			t.Run("stream batches", func(t *testing.T) {
-				xAddRes := redix.Cmd.XAdd(stream, "1-0", "name", "Ada").Exec(conn)
+				xAddRes := redix.Cmd.XAdd(stream, "1-0", "name", "Ada").MaxLen(10).ExecWithCtx(t.Context(), conn)
 				id, present, err := xAddRes.Get[string]()
 				check.Require.NoError(t, err)
 				check.Require.True(t, present)

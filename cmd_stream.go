@@ -66,12 +66,37 @@ func (r *StreamInfoRes) MGetT2[R0, R1 RedisType]() ([]T2[T2[R0, R1], [2]bool], e
 
 // Streams.
 
-// CmdXAdd prepares XADD.
-type CmdXAdd struct{ cmdSpec[OneRes] }
+// CmdXAdd prepares XADD. Option methods return a copy of the command.
+type CmdXAdd struct{ cmdKeyOptions }
 
 func (_CmdAPI) XAdd(key, id string, fields ...any) CmdXAdd {
-	return CmdXAdd{newCmd[OneRes]("XADD", cmdArgs([]any{key, id}, fields)...)}
+	return CmdXAdd{newCmdKeyOptions("XADD", cmdArgs([]any{key, id}, fields))}
 }
+
+// WithOptions adds options before the entry ID in command order.
+func (c CmdXAdd) WithOptions(options ...any) CmdXAdd {
+	return CmdXAdd{c.withOptions(options...)}
+}
+
+// NoMkStream appends the entry only if the stream already exists.
+func (c CmdXAdd) NoMkStream() CmdXAdd { return c.WithOptions("NOMKSTREAM") }
+
+// MaxLen trims the stream to at most length entries.
+func (c CmdXAdd) MaxLen(length int64) CmdXAdd { return c.WithOptions("MAXLEN", length) }
+
+// MaxLenApprox trims the stream to approximately length entries.
+func (c CmdXAdd) MaxLenApprox(length int64) CmdXAdd {
+	return c.WithOptions("MAXLEN", "~", length)
+}
+
+// MinID trims entries with IDs lower than id.
+func (c CmdXAdd) MinID(id string) CmdXAdd { return c.WithOptions("MINID", id) }
+
+// MinIDApprox trims entries approximately below id.
+func (c CmdXAdd) MinIDApprox(id string) CmdXAdd { return c.WithOptions("MINID", "~", id) }
+
+// Limit caps the entries examined by a preceding MaxLenApprox or MinIDApprox.
+func (c CmdXAdd) Limit(count int64) CmdXAdd { return c.WithOptions("LIMIT", count) }
 
 // CmdXLen prepares XLEN.
 type CmdXLen struct{ cmdSpec[OneRes] }

@@ -77,6 +77,15 @@ fields, err := fieldsResult.GetMap[string, string]()
 
 Execute `redix.Cmd.ZRange(key, 0, -1).WithScores()` and use `GetMap[string, float64]()` on the result to look up scores by member. Choose `MGetT2` to keep reply order. Both methods also work with `ZPopMin` and `ZPopMax` in either RESP version.
 
+`ZAdd`, `GeoAdd`, and `XAdd` put chained options after the key and before the data arguments. Pass options in the order the server expects. [ZADD](https://valkey.io/commands/zadd/) · [GEOADD](https://valkey.io/commands/geoadd/) · [XADD](https://valkey.io/commands/xadd/)
+
+```go
+cmd := redix.Cmd
+zadd := cmd.ZAdd("leaderboard", 42, "Ada").NX().CH()
+geoadd := cmd.GeoAdd("places", 13.361389, 38.115556, "Palermo").NX()
+xadd := cmd.XAdd("orders", "*", "name", "Ada").MaxLenApprox(1000).Limit(100)
+```
+
 Use `Cmd.Set(key, value)` with `.EX(seconds)`, `.PX(milliseconds)`, `.NX()`, or `.Get()` for `SETEX`, `PSETEX`, `SETNX`, or `GETSET`, respectively. [Valkey SET](https://valkey.io/commands/set/)
 
 `Cmd.MSetEx` writes multiple keys atomically with an optional shared expiration. It calculates the key count from alternating keys and values. It requires Valkey 9.1+ or Redis 8.4+. For writes conditional on all keys being absent on earlier servers, use `Cmd.MSetNX`. [Valkey MSETEX](https://valkey.io/commands/msetex/) · [Redis MSETEX](https://redis.io/docs/latest/commands/msetex/)

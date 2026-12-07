@@ -34,12 +34,21 @@ func (r *GeoSearchRes) MGetT4[R0, R1, R2, R3 RedisType]() ([]T2[T4[R0, R1, R2, R
 
 // Geospatial.
 
-// CmdGeoAdd prepares GEOADD.
-type CmdGeoAdd struct{ cmdSpec[OneRes] }
+// CmdGeoAdd prepares GEOADD. Option methods return a copy of the command.
+type CmdGeoAdd struct{ cmdKeyOptions }
 
 func (_CmdAPI) GeoAdd(key string, entries ...any) CmdGeoAdd {
-	return CmdGeoAdd{newCmd[OneRes]("GEOADD", cmdArgs([]any{key}, entries)...)}
+	return CmdGeoAdd{newCmdKeyOptions("GEOADD", cmdArgs([]any{key}, entries))}
 }
+
+// NX adds new members only.
+func (c CmdGeoAdd) NX() CmdGeoAdd { return CmdGeoAdd{c.withOptions("NX")} }
+
+// XX updates existing members only.
+func (c CmdGeoAdd) XX() CmdGeoAdd { return CmdGeoAdd{c.withOptions("XX")} }
+
+// CH counts updated members as well as new members.
+func (c CmdGeoAdd) CH() CmdGeoAdd { return CmdGeoAdd{c.withOptions("CH")} }
 
 // CmdGeoPos prepares GEOPOS.
 type CmdGeoPos struct{ cmdSpec[MGetRes] }

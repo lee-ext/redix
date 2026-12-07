@@ -1,6 +1,9 @@
 package redix
 
-import "context"
+import (
+	"context"
+	"slices"
+)
 
 // Typed results share this layout and expose different decoding methods.
 type cmdReply struct{ base BaseRes }
@@ -29,6 +32,45 @@ func (c cmdSpec[R]) ExecWithCtx(ctx context.Context, conn Conn) R {
 
 // Send writes the command to the connection's output buffer.
 func (c cmdSpec[R]) Send(conn Conn) error { return c.raw.Send(conn) }
+
+// cmdKeyOptions inserts options between the key and the remaining arguments.
+type cmdKeyOptions struct {
+	raw     CmdRaw
+	options []any
+}
+
+func newCmdKeyOptions(cmd string, args []any) cmdKeyOptions {
+	return cmdKeyOptions{raw: CmdRaw{cmd: cmd, args: args}}
+}
+
+func (c cmdKeyOptions) withOptions(options ...any) cmdKeyOptions {
+	c.options = slices.Concat(c.options, options)
+	return c
+}
+
+func (c cmdKeyOptions) rawCmd() CmdRaw {
+	if len(c.options) == 0 || len(c.raw.args) == 0 {
+		return c.raw
+	}
+	args := make([]any, 0, len(c.raw.args)+len(c.options))
+	args = append(args, c.raw.args[0])
+	args = append(args, c.options...)
+	args = append(args, c.raw.args[1:]...)
+	return CmdRaw{cmd: c.raw.cmd, args: args}
+}
+
+// Exec sends the command and returns its reply.
+func (c cmdKeyOptions) Exec(conn Conn) OneRes {
+	return c.ExecWithCtx(baseCtx(), conn)
+}
+
+// ExecWithCtx executes the command with cancellation.
+func (c cmdKeyOptions) ExecWithCtx(ctx context.Context, conn Conn) OneRes {
+	return OneRes{base: c.rawCmd().exec(ctx, conn)}
+}
+
+// Send writes the command to the connection's output buffer.
+func (c cmdKeyOptions) Send(conn Conn) error { return c.rawCmd().Send(conn) }
 
 // cmdArgs combines fixed and variadic arguments in a new slice.
 func cmdArgs[T any](prefix []any, tail []T) []any {

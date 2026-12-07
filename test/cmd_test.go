@@ -155,7 +155,7 @@ func TestCmdExamples(t *testing.T) {
 
 			t.Run("read a leaderboard", func(t *testing.T) {
 				key := keyFor("leaderboard")
-				zAddRes := redix.Cmd.ZAdd(key, 9.5, "Ada", 12.25, "Grace").Exec(conn)
+				zAddRes := redix.Cmd.ZAdd(key, 9.5, "Ada", 12.25, "Grace").NX().Exec(conn)
 				added, _, err := zAddRes.Get[int64]()
 				check.Require.NoError(t, err)
 				check.Require.EqualValues(t, 2, added)
