@@ -110,9 +110,10 @@ if err != nil {
 }
 defer conn.Close()
 
+cmd := redix.Cmd
 recv, err := redix.Pipe.Batch(
-	redix.Cmd.Get("user:42:name"),
-	redix.Cmd.Get("user:43:name"),
+	cmd.Get("user:42:name"),
+	cmd.Get("user:43:name"),
 ).SendWithCtx(ctx, conn)
 if err != nil {
 	log.Print(err)
