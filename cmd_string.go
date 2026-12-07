@@ -17,7 +17,6 @@ type CmdSet struct {
 }
 
 // Set prepares a SET command for key and value.
-// Use Set with EX, PX, or NX in place of SETEX, PSETEX, or SETNX, respectively.
 func (_CmdAPI) Set(key string, value any) CmdSet {
 	return CmdSet{key: key, value: value}
 }

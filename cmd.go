@@ -10,6 +10,23 @@ type _CmdAPI struct{}
 
 // Cmd builds Redis commands. Builders copy argument slices shallowly.
 // Keep mutable argument values such as []byte stable during execution.
+//
+// # Deprecated commands
+//
+// Redis or Valkey marks the following commands as deprecated. Use the listed
+// replacements. Cmd.Raw can send legacy commands on servers that support them.
+//
+//   - SETEX, PSETEX, SETNX, GETSET use SET with EX, PX, NX, GET, respectively.
+//   - SUBSTR uses GETRANGE. HMSET uses HSET with field-value pairs.
+//   - RPOPLPUSH and BRPOPLPUSH use LMOVE and BLMOVE with RIGHT LEFT, respectively.
+//   - GEORADIUS, GEORADIUS_RO, GEORADIUSBYMEMBER, GEORADIUSBYMEMBER_RO use
+//     GEOSEARCH with BYRADIUS. Use FROMMEMBER for the BYMEMBER forms and
+//     GEOSEARCHSTORE to store results.
+//   - ZRANGEBYLEX, ZRANGEBYSCORE, ZREVRANGE, ZREVRANGEBYLEX, ZREVRANGEBYSCORE
+//     use ZRANGE with BYLEX, BYSCORE, or REV as appropriate.
+//   - CLUSTER SLAVES uses CLUSTER REPLICAS. Redis deprecates CLUSTER SLOTS in
+//     favor of CLUSTER SHARDS.
+//   - SLAVEOF uses REPLICAOF. QUIT uses Conn.Close.
 var Cmd _CmdAPI
 
 // CmdRaw holds an arbitrary Redis command and its arguments.
