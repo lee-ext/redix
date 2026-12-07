@@ -243,10 +243,10 @@ func testDataTypes(t *testing.T, protocol redix.Protocol) {
 		}
 		for i, result := range results {
 			row, present := result.D()
-			member, distanceKM, pos := row.D()
+			member, distKM, pos := row.D()
 			check.Require.Equal(t, [3]bool{true, true, true}, present)
 			check.Require.Equal(t, want[i].member, member)
-			check.Require.InDelta(t, want[i].distKM, distanceKM, 0.01)
+			check.Require.InDelta(t, want[i].distKM, distKM, 0.01)
 			check.Require.InDelta(t, want[i].lng, pos.Lng, 0.00001)
 			check.Require.InDelta(t, want[i].lat, pos.Lat, 0.00001)
 		}
