@@ -4,7 +4,7 @@ Go 1.27+ Redis and Valkey client for standalone and cluster deployments. Applica
 
 ## Connections and commands
 
-- Use `redix.DialPool("tcp", addr, opts...)` for standalone pooling and `redix.DialCluster(addrs, opts...)` for a cluster. Both expose `GetConn(ctx)`. Close the returned `Conn` after use.
+- Use `redix.DialPool("tcp", addr, opts...)` for standalone pooling and `redix.DialCluster(addrs, opts...)` for a cluster. Use `pool.GetConn()` or `pool.GetConnWithCtx(ctx)` to borrow from a pool and `cluster.GetConn(ctx)` to acquire a cluster connection. Close the returned `Conn` after use.
 - Connections default to RESP3. Use `redix.DialProtocol(redix.RESP2)` to select RESP2.
 - Build a command with `redix.Cmd`, then call `Exec(conn)` or `ExecWithCtx(ctx, conn)` and assign the returned value to a variable. For example, `redix.Cmd.Set(key, value).NX().PX(10_000).Exec(conn)` returns a `OneRes`. Use `redix.Cmd.Raw(cmd, args...).Exec(conn)` for the full `BaseRes` API.
 - Keep a single variable for each command result and pass its address if needed. Use each result from one goroutine at a time. A subsequent decode returns `ErrResultRead`. Check the presence flag from `Get[T]()` for a null reply. Use `MGet[T]()` for arrays, `GetT2` through `GetT8` for tuples, `MGetTN` or `MGetTNFlat` for rows, and `GetMap` or `GetMapFlat` for maps.

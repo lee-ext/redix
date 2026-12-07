@@ -264,19 +264,19 @@ func newPool(dial func() (connWithCtx, error), maxIdle int) *Pool {
 	return &Pool{dialFn: dial, MaxIdle: maxIdle}
 }
 
-func getConn(client interface {
-	GetConn(context.Context) (Conn, error)
-}) Conn {
-	conn, _ := client.GetConn(baseCtx())
+func getConn(cluster *Cluster) Conn {
+	conn, _ := cluster.GetConn(baseCtx())
 	return conn
 }
 
-func cmdOnBorrowed(client interface {
-	GetConn(context.Context) (Conn, error)
-}, cmd string, args ...any) (any, error) {
-	q := getConn(client)
-	defer q.Close()
-	rawRes := Cmd.Raw(cmd, args...).Exec(q)
+func getPoolConn(pool *Pool) Conn {
+	conn, _ := pool.GetConn()
+	return conn
+}
+
+func cmdOnBorrowed(conn Conn, cmd string, args ...any) (any, error) {
+	defer conn.Close()
+	rawRes := Cmd.Raw(cmd, args...).Exec(conn)
 	reply, _ := rawRes.take()
 	return decodedTestReply(reply.data, reply.err)
 }

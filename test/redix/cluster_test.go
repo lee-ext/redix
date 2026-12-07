@@ -51,7 +51,7 @@ func TestClusterRedis(t *testing.T) {
 
 		const key = "cluster:resp3:hash"
 		t.Cleanup(func() {
-			_, err := cmdOnBorrowed(cluster, "DEL", key)
+			_, err := cmdOnBorrowed(getConn(cluster), "DEL", key)
 			require.NoError(t, err)
 		})
 		hsetRes := Cmd.Raw("HSET", key, "count", 42).Exec(query)
@@ -78,7 +78,7 @@ func testClusterShardPubSub(t *testing.T, ports []string) {
 	cluster, err := DialCluster(ports, DialConnectTimeout(2*time.Second), DialReadTimeout(2*time.Second))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, cluster.Close()) })
-	reply, err := cmdOnBorrowed(cluster, "COMMAND", "INFO", "SSUBSCRIBE")
+	reply, err := cmdOnBorrowed(getConn(cluster), "COMMAND", "INFO", "SSUBSCRIBE")
 	require.NoError(t, err)
 	if reply.([]any)[0] == nil {
 		t.Skip("server does not support sharded Pub/Sub")
@@ -88,7 +88,7 @@ func testClusterShardPubSub(t *testing.T, ports []string) {
 	const payload = "42"
 	publish := func(want int64) {
 		t.Helper()
-		count, err := cmdOnBorrowed(cluster, "SPUBLISH", first, payload)
+		count, err := cmdOnBorrowed(getConn(cluster), "SPUBLISH", first, payload)
 		require.NoError(t, err)
 		require.Equal(t, want, count)
 	}
@@ -155,13 +155,13 @@ func testClusterQueries(t *testing.T, ports []string) {
 	require.NotEqual(t, Slot(first), Slot(second))
 	for _, key := range []string{first, second} {
 		t.Cleanup(func() {
-			_, err := cmdOnBorrowed(cluster, "DEL", key)
+			_, err := cmdOnBorrowed(getConn(cluster), "DEL", key)
 			require.NoError(t, err)
 		})
 	}
-	_, err = cmdOnBorrowed(cluster, "SET", first, "hello")
+	_, err = cmdOnBorrowed(getConn(cluster), "SET", first, "hello")
 	require.NoError(t, err)
-	_, err = cmdOnBorrowed(cluster, "SET", second, 42)
+	_, err = cmdOnBorrowed(getConn(cluster), "SET", second, 42)
 	require.NoError(t, err)
 
 	t.Run("typed query", func(t *testing.T) {
@@ -177,10 +177,10 @@ func testClusterQueries(t *testing.T, ports []string) {
 	t.Run("list pop routes by the first key", func(t *testing.T) {
 		const ready, retry = "{typed-b}:ready", "{typed-b}:retry"
 		t.Cleanup(func() {
-			_, err := cmdOnBorrowed(cluster, "DEL", ready, retry)
+			_, err := cmdOnBorrowed(getConn(cluster), "DEL", ready, retry)
 			require.NoError(t, err)
 		})
-		_, err := cmdOnBorrowed(cluster, "RPUSH", retry, "10", "20")
+		_, err := cmdOnBorrowed(getConn(cluster), "RPUSH", retry, "10", "20")
 		require.NoError(t, err)
 
 		conn, err := cluster.GetConn(t.Context())
@@ -232,12 +232,12 @@ func testClusterQueries(t *testing.T, ports []string) {
 	}
 	cluster.mu.Unlock()
 
-	reply, err := cmdOnBorrowed(cluster, "GET", first)
+	reply, err := cmdOnBorrowed(getConn(cluster), "GET", first)
 	require.NoError(t, err)
 	value, err := stringReply(reply)
 	require.NoError(t, err)
 	require.Equal(t, "hello", value)
-	_, err = cmdOnBorrowed(cluster, "MGET", first, second)
+	_, err = cmdOnBorrowed(getConn(cluster), "MGET", first, second)
 	require.True(t, IsCrossSlot(err), "MGET across slots: %v", err)
 }
 
@@ -664,7 +664,7 @@ func TestClusterCommands(t *testing.T) {
 		require.NotEmpty(t, firstNodes)
 		require.Equal(t, firstNodes, secondNodes)
 
-		_, err := cmdOnBorrowed(c, "MGET", first, second)
+		_, err := cmdOnBorrowed(getConn(c), "MGET", first, second)
 		require.True(t, IsCrossSlot(err), "%v", err)
 	})
 }
@@ -712,10 +712,10 @@ func runPubSubCommands(t *testing.T, c *Cluster) {
 	require.NoError(t, sub.Subscribe("e1"))
 	receive(Subscribe{Action: "subscribe", Channel: "e1", Count: 2})
 
-	_, err = cmdOnBorrowed(c, "PUBLISH", "ev1", "a")
+	_, err = cmdOnBorrowed(getConn(c), "PUBLISH", "ev1", "a")
 	require.NoError(t, err)
 	receive(PubSubMsg{Channel: "ev1", Pattern: "ev*", Data: []byte("a")})
-	_, err = cmdOnBorrowed(c, "PUBLISH", "e1", "b")
+	_, err = cmdOnBorrowed(getConn(c), "PUBLISH", "e1", "b")
 	require.NoError(t, err)
 	receive(PubSubMsg{Channel: "e1", Data: []byte("b")})
 
@@ -731,7 +731,7 @@ func runStreamCommands(t *testing.T, c *Cluster) {
 	const key = "{events}:orders"
 	const otherKey = "{events}:invoices"
 	t.Cleanup(func() {
-		_, err := cmdOnBorrowed(c, "DEL", key, otherKey)
+		_, err := cmdOnBorrowed(getConn(c), "DEL", key, otherKey)
 		assert.NoError(t, err)
 	})
 

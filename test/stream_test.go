@@ -19,7 +19,7 @@ func TestStream(t *testing.T) {
 	})
 	ctx, cancel := context.WithTimeout(t.Context(), integrationTimeout)
 	defer cancel()
-	stream, err := pool.GetConn(ctx)
+	stream, err := pool.GetConnWithCtx(ctx)
 	require.NoError(t, err)
 	defer stream.Close()
 

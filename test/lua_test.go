@@ -13,7 +13,7 @@ func TestLuaScript(t *testing.T) {
 		t.Run("RESP"+strconv.Itoa(int(protocol)), func(t *testing.T) {
 			pool := integrationPool(t, protocol)
 			ctx := t.Context()
-			conn, err := pool.GetConn(ctx)
+			conn, err := pool.GetConnWithCtx(ctx)
 			require.NoError(t, err)
 			t.Cleanup(conn.Close)
 

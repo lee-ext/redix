@@ -68,5 +68,5 @@ func TestConnContext(t *testing.T) {
 
 func TestPoolConnContext(t *testing.T) {
 	p := Pool{dialFn: func() (connWithCtx, error) { return contextDeadTestConn(0), nil }}
-	testcontext(t, getConn(&p).conn)
+	testcontext(t, getPoolConn(&p).conn)
 }

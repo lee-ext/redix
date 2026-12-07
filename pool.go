@@ -124,8 +124,13 @@ func newDialPool(network, address string, options ...DialOption) *Pool {
 	}
 }
 
-// GetConn borrows a connection using ctx to wait or dial. Close it after use.
-func (p *Pool) GetConn(ctx context.Context) (Conn, error) {
+// GetConn borrows a connection. Close it after use to return it to the pool.
+func (p *Pool) GetConn() (Conn, error) {
+	return p.GetConnWithCtx(baseCtx())
+}
+
+// GetConnWithCtx borrows a connection using ctx to wait or dial. Close it after use.
+func (p *Pool) GetConnWithCtx(ctx context.Context) (Conn, error) {
 	conn, err := p.borrowConn(ctx)
 	return Conn{conn: conn}, err
 }

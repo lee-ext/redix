@@ -12,7 +12,6 @@ Use Go 1.27.0 or later. To install the package from the development branch, run 
 package main
 
 import (
-	"context"
 	"fmt"
 	"log"
 
@@ -27,15 +26,14 @@ func main() {
 	}
 	defer pool.Close()
 
-	ctx := context.Background()
-	conn, err := pool.GetConn(ctx)
+	conn, err := pool.GetConn()
 	if err != nil {
 		log.Print(err)
 		return
 	}
 	defer conn.Close()
 
-	result := redix.Cmd.Get("user:42:name").ExecWithCtx(ctx, conn)
+	result := redix.Cmd.Get("user:42:name").Exec(conn)
 	name, present, err := result.Get[string]()
 	if err != nil {
 		log.Print(err)
@@ -47,7 +45,7 @@ func main() {
 }
 ```
 
-Share the pool across goroutines. Both Pool and Cluster provide `GetConn(ctx)` and return a `Conn`. Close the connection after use. The pool uses the context for borrowing. A cluster selects a node on first use. `DialCtx` and `DialURLCtx` use the context while dialing a direct connection.
+Share the pool across goroutines. Use `pool.GetConn()` to borrow a connection or `pool.GetConnWithCtx(ctx)` to cancel the wait or dial. Use `cluster.GetConn(ctx)` for a cluster connection, which selects a node on first use. Close each connection after use. `DialCtx` and `DialURLCtx` use the context while dialing a direct connection.
 
 Connections negotiate RESP3 with `HELLO 3` by default. Pass `redix.DialProtocol(redix.RESP2)` to `Dial`, `DialURL`, `DialPool`, or `DialCluster` to use RESP2. The RESP3 handshake can also send authentication and the client name. [HELLO](https://redis.io/docs/latest/commands/hello/)
 
@@ -58,7 +56,7 @@ Use `result.Err()` on the result from `redix.Cmd.Raw(cmd, args...).Exec(conn)` t
 Build commands with `redix.Cmd`. Options return a copy of the command. `Exec(conn)` sends it and returns methods for its reply shape. Use `ExecWithCtx(ctx, conn)` to set a deadline or cancellation for execution.
 
 ```go
-conn, err := pool.GetConn(ctx)
+conn, err := pool.GetConnWithCtx(ctx)
 if err != nil {
 	log.Print(err)
 	return
@@ -105,7 +103,7 @@ Use `GetMap[K, V]` for RESP3 maps or nested key-value pairs. `MGetT2[A, B]` also
 ## Pipelines
 
 ```go
-conn, err := pool.GetConn(ctx)
+conn, err := pool.GetConnWithCtx(ctx)
 if err != nil {
 	log.Print(err)
 	return
@@ -139,7 +137,7 @@ The batch writes commands in order and flushes once. Each `Receive` reads one re
 Keep a dedicated connection for subscriptions and publish on a separate connection. Start with `redix.PubSub.Subscribe(conn, channels...)` or use `SubscribeWithCtx(ctx, conn, channels...)` to add cancellation. The receiver returns a `PubSubMsg`, `Subscribe`, or `PubSubPong`. Direct, pattern, and shard messages all report `"message"` from `PubSubKind()`. Use `PubSubMsg.Get[T]()` to convert the payload, or read `Data` for the original bytes. [Redis Pub/Sub](https://redis.io/docs/latest/develop/pubsub/)
 
 ```go
-conn, err := pool.GetConn(ctx)
+conn, err := pool.GetConnWithCtx(ctx)
 if err != nil {
 	log.Print(err)
 	return
@@ -179,7 +177,7 @@ For sharded Pub/Sub, start with `redix.PubSub.SSubscribe`, use `SUnsubscribe` on
 
 ```go
 script := redix.Script.Lua(1, "return {KEYS[1], tonumber(ARGV[1])}")
-conn, err := pool.GetConn(ctx)
+conn, err := pool.GetConnWithCtx(ctx)
 if err != nil {
 	log.Print(err)
 	return
@@ -202,7 +200,7 @@ if present[0] && present[1] {
 ## Streams
 
 ```go
-conn, err := pool.GetConn(ctx)
+conn, err := pool.GetConnWithCtx(ctx)
 if err != nil {
 	log.Print(err)
 	return

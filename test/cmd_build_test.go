@@ -232,7 +232,7 @@ func TestListCommandBuilders(t *testing.T) {
 	for _, protocol := range []redix.Protocol{redix.RESP2, redix.RESP3} {
 		t.Run("RESP"+strconv.Itoa(int(protocol)), func(t *testing.T) {
 			pool := integrationPool(t, protocol)
-			conn, err := pool.GetConn(t.Context())
+			conn, err := pool.GetConnWithCtx(t.Context())
 			require.NoError(t, err)
 			defer conn.Close()
 
@@ -343,7 +343,7 @@ func TestListCommandBuilders(t *testing.T) {
 			t.Run("client cancellation", func(t *testing.T) {
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
-				blocked, err := pool.GetConn(ctx)
+				blocked, err := pool.GetConnWithCtx(ctx)
 				require.NoError(t, err)
 				defer blocked.Close()
 				timer := time.AfterFunc(50*time.Millisecond, cancel)
@@ -361,7 +361,7 @@ func TestCommandBuilderReplies(t *testing.T) {
 	for _, protocol := range []redix.Protocol{redix.RESP2, redix.RESP3} {
 		t.Run("RESP"+strconv.Itoa(int(protocol)), func(t *testing.T) {
 			pool := integrationPool(t, protocol)
-			conn, err := pool.GetConn(t.Context())
+			conn, err := pool.GetConnWithCtx(t.Context())
 			require.NoError(t, err)
 			defer conn.Close()
 
@@ -520,7 +520,7 @@ func TestHashExpiryBitmapAndHyperLogLogBuilders(t *testing.T) {
 	for _, protocol := range []redix.Protocol{redix.RESP2, redix.RESP3} {
 		t.Run("RESP"+strconv.Itoa(int(protocol)), func(t *testing.T) {
 			pool := integrationPool(t, protocol)
-			conn, err := pool.GetConn(t.Context())
+			conn, err := pool.GetConnWithCtx(t.Context())
 			require.NoError(t, err)
 			defer conn.Close()
 

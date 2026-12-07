@@ -1,7 +1,6 @@
 package test
 
 import (
-	"context"
 	"crypto/rand"
 	"os"
 	"testing"
@@ -44,6 +43,6 @@ func integrationPool(t *testing.T, protocol redix.Protocol) *redix.Pool {
 }
 
 func getConn(pool *redix.Pool) redix.Conn {
-	conn, _ := pool.GetConn(context.Background())
+	conn, _ := pool.GetConn()
 	return conn
 }

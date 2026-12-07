@@ -12,7 +12,7 @@ func TestCmdExamples(t *testing.T) {
 	for _, protocol := range []redix.Protocol{redix.RESP2, redix.RESP3} {
 		t.Run("RESP"+strconv.Itoa(int(protocol)), func(t *testing.T) {
 			pool := integrationPool(t, protocol)
-			conn, err := pool.GetConn(t.Context())
+			conn, err := pool.GetConnWithCtx(t.Context())
 			require.NoError(t, err)
 			defer conn.Close()
 

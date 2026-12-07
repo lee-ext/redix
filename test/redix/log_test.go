@@ -84,7 +84,7 @@ func TestPoolQueryReportsDiscardError(t *testing.T) {
 			}, nil
 		},
 	}
-	reply, err := cmdOnBorrowed(p, "PING")
+	reply, err := cmdOnBorrowed(getPoolConn(p), "PING")
 	require.NoError(t, err)
 	require.Equal(t, "PONG", reply)
 	require.Zero(t, p.ActiveCount())
@@ -107,7 +107,7 @@ func TestClusterDiscardsConnectionOnModeError(t *testing.T) {
 	require.Nil(t, conn)
 	require.Zero(t, p.ActiveCount())
 
-	bound := &clusterConn{rc: getConn(p).conn, readOnly: true}
+	bound := &clusterConn{rc: getPoolConn(p).conn, readOnly: true}
 	require.ErrorIs(t, bound.Close(), modeErr)
 	require.Zero(t, p.ActiveCount())
 }

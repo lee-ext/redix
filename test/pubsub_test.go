@@ -17,7 +17,7 @@ func TestPubSub(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), integrationTimeout)
 	defer cancel()
-	subConn, err := pool.GetConn(ctx)
+	subConn, err := pool.GetConnWithCtx(ctx)
 	require.NoError(t, err)
 	defer subConn.Close()
 	sub, err := redix.PubSub.SubscribeWithCtx(ctx, subConn, channel)
