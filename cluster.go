@@ -36,11 +36,11 @@ type Cluster struct {
 	// values are expected as "address:port" (e.g.: "127.0.0.1:6379").
 	StartupNodes []string
 
-	// DialOptions is the list of options to set on each new connection.
-	DialOptions []DialOption
+	// DialOpt is the list of options to set on each new connection.
+	DialOpt []DialOption
 
 	// CreatePool is the function to call to create a Pool for the
-	// specified TCP address, using the provided options as set in DialOptions.
+	// specified TCP address, using the provided options as set in DialOpt.
 	// If this field is not nil, a Pool is created for each node in the
 	// cluster and the pool is used to manage borrowed connections.
 	CreatePool func(address string, options ...DialOption) (*Pool, error)
@@ -83,7 +83,7 @@ type Cluster struct {
 func DialCluster(startupNodes []string, options ...DialOption) (*Cluster, error) {
 	cluster := &Cluster{
 		StartupNodes: slices.Clone(startupNodes),
-		DialOptions:  slices.Clone(options),
+		DialOpt:      slices.Clone(options),
 		CreatePool: func(address string, options ...DialOption) (*Pool, error) {
 			return newDialPool("tcp", address, options...), nil
 		},
@@ -111,13 +111,13 @@ func (c *Cluster) getConnForAddr(ctx context.Context, addr string, forceDial boo
 		return nil, err
 	}
 	if c.CreatePool == nil || forceDial {
-		return dialCtx(ctx, "tcp", addr, c.DialOptions...)
+		return dialCtx(ctx, "tcp", addr, c.DialOpt...)
 	}
 	if p != nil {
 		return c.getFromPool(ctx, p)
 	}
 
-	pool, err := c.CreatePool(addr, c.DialOptions...)
+	pool, err := c.CreatePool(addr, c.DialOpt...)
 	if err != nil {
 		return nil, err
 	}

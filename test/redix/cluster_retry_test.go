@@ -58,7 +58,7 @@ func TestRetryConnAsk(t *testing.T) {
 
 	c := &Cluster{
 		StartupNodes: []string{s.Addr},
-		DialOptions:  []DialOption{DialProtocol(RESP2)},
+		DialOpt:      []DialOption{DialProtocol(RESP2)},
 		CreatePool:   createAskTestPool,
 	}
 	defer func() { _ = c.Close() }()
@@ -130,7 +130,7 @@ func TestRetryConnAskDistinctServers(t *testing.T) {
 
 	c := &Cluster{
 		StartupNodes: []string{s1.Addr},
-		DialOptions:  []DialOption{DialProtocol(RESP2)},
+		DialOpt:      []DialOption{DialProtocol(RESP2)},
 		CreatePool:   createAskTestPool,
 	}
 	defer func() { _ = c.Close() }()
@@ -232,7 +232,7 @@ func TestRetryConnTryAgain(t *testing.T) {
 
 	c := &Cluster{
 		StartupNodes: []string{s.Addr},
-		DialOptions:  []DialOption{DialProtocol(RESP2)},
+		DialOpt:      []DialOption{DialProtocol(RESP2)},
 	}
 	defer func() { _ = c.Close() }()
 	check.Require.NoError(t, c.Refresh(), "Refresh")
@@ -256,7 +256,7 @@ func TestRetryConnTryAgain(t *testing.T) {
 func testRetryConnTooManyAttempts(t *testing.T, ports []string) {
 	c := &Cluster{
 		StartupNodes: ports,
-		DialOptions:  []DialOption{DialConnectTimeout(2 * time.Second)},
+		DialOpt:      []DialOption{DialConnectTimeout(2 * time.Second)},
 	}
 	defer func() { _ = c.Close() }()
 
@@ -280,7 +280,7 @@ func testRetryConnTooManyAttempts(t *testing.T, ports []string) {
 func testRetryConnMoved(t *testing.T, ports []string) {
 	c := &Cluster{
 		StartupNodes: ports,
-		DialOptions:  []DialOption{DialConnectTimeout(2 * time.Second)},
+		DialOpt:      []DialOption{DialConnectTimeout(2 * time.Second)},
 	}
 	defer func() { _ = c.Close() }()
 
@@ -341,7 +341,7 @@ func testRetryConnTriggerRefreshes(t *testing.T, ports []string) {
 	done := make(chan bool, 1)
 	c := &Cluster{
 		StartupNodes: []string{ports[0]},
-		DialOptions:  []DialOption{DialConnectTimeout(2 * time.Second)},
+		DialOpt:      []DialOption{DialConnectTimeout(2 * time.Second)},
 		CreatePool:   createPool,
 		LayoutRefresh: func(old, new [HashSlots][]string) {
 			atomic.AddInt64(&count, 1)

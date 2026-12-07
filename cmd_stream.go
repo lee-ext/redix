@@ -67,36 +67,36 @@ func (r *StreamInfoRes) MGetT2[R0, R1 RedisType]() ([]T2[T2[R0, R1], [2]bool], e
 // Streams.
 
 // CmdXAdd prepares XADD. Option methods return a copy of the command.
-type CmdXAdd struct{ cmdKeyOptions }
+type CmdXAdd struct{ cmdKeyOpt }
 
 func (_CmdAPI) XAdd(key, id string, fields ...any) CmdXAdd {
-	return CmdXAdd{newCmdKeyOptions("XADD", cmdArgs([]any{key, id}, fields))}
+	return CmdXAdd{newCmdKeyOpt("XADD", cmdArgs([]any{key, id}, fields))}
 }
 
-// WithOptions adds options before the entry ID in command order.
-func (c CmdXAdd) WithOptions(options ...any) CmdXAdd {
-	return CmdXAdd{c.withOptions(options...)}
+// WithOpt adds options before the entry ID in command order.
+func (c CmdXAdd) WithOpt(options ...any) CmdXAdd {
+	return CmdXAdd{c.withOpt(options...)}
 }
 
 // NoMkStream appends the entry only if the stream already exists.
-func (c CmdXAdd) NoMkStream() CmdXAdd { return c.WithOptions("NOMKSTREAM") }
+func (c CmdXAdd) NoMkStream() CmdXAdd { return c.WithOpt("NOMKSTREAM") }
 
 // MaxLen trims the stream to at most length entries.
-func (c CmdXAdd) MaxLen(length int64) CmdXAdd { return c.WithOptions("MAXLEN", length) }
+func (c CmdXAdd) MaxLen(length int64) CmdXAdd { return c.WithOpt("MAXLEN", length) }
 
 // MaxLenApprox trims the stream to approximately length entries.
 func (c CmdXAdd) MaxLenApprox(length int64) CmdXAdd {
-	return c.WithOptions("MAXLEN", "~", length)
+	return c.WithOpt("MAXLEN", "~", length)
 }
 
 // MinID trims entries with IDs lower than id.
-func (c CmdXAdd) MinID(id string) CmdXAdd { return c.WithOptions("MINID", id) }
+func (c CmdXAdd) MinID(id string) CmdXAdd { return c.WithOpt("MINID", id) }
 
 // MinIDApprox trims entries approximately below id.
-func (c CmdXAdd) MinIDApprox(id string) CmdXAdd { return c.WithOptions("MINID", "~", id) }
+func (c CmdXAdd) MinIDApprox(id string) CmdXAdd { return c.WithOpt("MINID", "~", id) }
 
 // Limit caps the entries examined by a preceding MaxLenApprox or MinIDApprox.
-func (c CmdXAdd) Limit(count int64) CmdXAdd { return c.WithOptions("LIMIT", count) }
+func (c CmdXAdd) Limit(count int64) CmdXAdd { return c.WithOpt("LIMIT", count) }
 
 // CmdXLen prepares XLEN.
 type CmdXLen struct{ cmdSpec[OneRes] }
