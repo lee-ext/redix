@@ -169,7 +169,7 @@ type conn struct {
 
 // DialOption specifies an option for dialing a Redis server.
 type DialOption struct {
-	f func(*dialOpt)
+	f func(*dialOptions)
 }
 
 // Protocol is the Redis wire protocol version.
@@ -180,7 +180,7 @@ const (
 	RESP3 Protocol = 3
 )
 
-type dialOpt struct {
+type dialOptions struct {
 	protocol            Protocol
 	readTimeout         time.Duration
 	writeTimeout        time.Duration
@@ -199,7 +199,7 @@ type dialOpt struct {
 // DialProtocol selects the protocol version. The default is RESP3.
 // RESP3 is negotiated with HELLO 3 when the connection opens.
 func DialProtocol(protocol Protocol) DialOption {
-	return DialOption{func(do *dialOpt) {
+	return DialOption{func(do *dialOptions) {
 		do.protocol = protocol
 	}}
 }
@@ -208,21 +208,21 @@ func DialProtocol(protocol Protocol) DialOption {
 // wait for a TLS handshake. Zero means no timeout.
 // If no DialTLSHandshakeTimeout option is specified then the default is 30 seconds.
 func DialTLSHandshakeTimeout(d time.Duration) DialOption {
-	return DialOption{func(do *dialOpt) {
+	return DialOption{func(do *dialOptions) {
 		do.tlsHandshakeTimeout = d
 	}}
 }
 
 // DialReadTimeout specifies the timeout for reading a single command reply.
 func DialReadTimeout(d time.Duration) DialOption {
-	return DialOption{func(do *dialOpt) {
+	return DialOption{func(do *dialOptions) {
 		do.readTimeout = d
 	}}
 }
 
 // DialWriteTimeout specifies the timeout for writing a single command.
 func DialWriteTimeout(d time.Duration) DialOption {
-	return DialOption{func(do *dialOpt) {
+	return DialOption{func(do *dialOptions) {
 		do.writeTimeout = d
 	}}
 }
@@ -231,7 +231,7 @@ func DialWriteTimeout(d time.Duration) DialOption {
 // no DialNetDial option is specified.
 // If no DialConnectTimeout option is specified then the default is 30 seconds.
 func DialConnectTimeout(d time.Duration) DialOption {
-	return DialOption{func(do *dialOpt) {
+	return DialOption{func(do *dialOptions) {
 		do.dialer.Timeout = d
 	}}
 }
@@ -241,7 +241,7 @@ func DialConnectTimeout(d time.Duration) DialOption {
 // If zero, keep-alives are not enabled. If no DialKeepAlive option is specified then
 // the default of 5 minutes is used to ensure that half-closed TCP sessions are detected.
 func DialKeepAlive(d time.Duration) DialOption {
-	return DialOption{func(do *dialOpt) {
+	return DialOption{func(do *dialOptions) {
 		do.dialer.KeepAlive = d
 	}}
 }
@@ -250,7 +250,7 @@ func DialKeepAlive(d time.Duration) DialOption {
 // connections, otherwise a net.Dialer customized via the other options is used.
 // DialNetDial overrides DialConnectTimeout and DialKeepAlive.
 func DialNetDial(dial func(network, addr string) (net.Conn, error)) DialOption {
-	return DialOption{func(do *dialOpt) {
+	return DialOption{func(do *dialOptions) {
 		do.dialCtx = func(ctx context.Context, network, addr string) (net.Conn, error) {
 			return dial(network, addr)
 		}
@@ -261,14 +261,14 @@ func DialNetDial(dial func(network, addr string) (net.Conn, error)) DialOption {
 // connections, otherwise a net.Dialer customized via the other options is used.
 // DialCtxFunc overrides DialConnectTimeout and DialKeepAlive.
 func DialCtxFunc(f func(ctx context.Context, network, addr string) (net.Conn, error)) DialOption {
-	return DialOption{func(do *dialOpt) {
+	return DialOption{func(do *dialOptions) {
 		do.dialCtx = f
 	}}
 }
 
 // DialDatabase specifies the database to select when dialing a connection.
 func DialDatabase(db int) DialOption {
-	return DialOption{func(do *dialOpt) {
+	return DialOption{func(do *dialOptions) {
 		do.db = db
 	}}
 }
@@ -276,7 +276,7 @@ func DialDatabase(db int) DialOption {
 // DialPassword specifies the password to use when connecting to
 // the Redis server.
 func DialPassword(password string) DialOption {
-	return DialOption{func(do *dialOpt) {
+	return DialOption{func(do *dialOptions) {
 		do.password = password
 	}}
 }
@@ -285,7 +285,7 @@ func DialPassword(password string) DialOption {
 // the Redis server when Redis ACLs are used.
 // A DialPassword must also be passed otherwise this option will have no effect.
 func DialUsername(username string) DialOption {
-	return DialOption{func(do *dialOpt) {
+	return DialOption{func(do *dialOptions) {
 		do.username = username
 	}}
 }
@@ -293,7 +293,7 @@ func DialUsername(username string) DialOption {
 // DialClientName specifies a client name to be used
 // by the Redis server connection.
 func DialClientName(name string) DialOption {
-	return DialOption{func(do *dialOpt) {
+	return DialOption{func(do *dialOptions) {
 		do.clientName = name
 	}}
 }
@@ -301,7 +301,7 @@ func DialClientName(name string) DialOption {
 // DialTLSConfig specifies the config to use when a TLS connection is dialed.
 // Has no effect when not dialing a TLS connection.
 func DialTLSConfig(c *tls.Config) DialOption {
-	return DialOption{func(do *dialOpt) {
+	return DialOption{func(do *dialOptions) {
 		do.tlsConfig = c
 	}}
 }
@@ -309,7 +309,7 @@ func DialTLSConfig(c *tls.Config) DialOption {
 // DialTLSSkipVerify disables server name verification when connecting over
 // TLS. Has no effect when not dialing a TLS connection.
 func DialTLSSkipVerify(skip bool) DialOption {
-	return DialOption{func(do *dialOpt) {
+	return DialOption{func(do *dialOptions) {
 		do.skipVerify = skip
 	}}
 }
@@ -317,7 +317,7 @@ func DialTLSSkipVerify(skip bool) DialOption {
 // DialUseTLS specifies whether TLS should be used when connecting to the
 // server. This option is ignore by DialURL.
 func DialUseTLS(useTLS bool) DialOption {
-	return DialOption{func(do *dialOpt) {
+	return DialOption{func(do *dialOptions) {
 		do.useTLS = useTLS
 	}}
 }
@@ -341,7 +341,7 @@ func DialCtx(ctx context.Context, network, address string, options ...DialOption
 }
 
 func dialCtx(ctx context.Context, network, address string, options ...DialOption) (connWithCtx, error) {
-	do := dialOpt{
+	do := dialOptions{
 		protocol: RESP3,
 		dialer: &net.Dialer{
 			Timeout:   time.Second * 30,

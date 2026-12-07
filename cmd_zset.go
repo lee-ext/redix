@@ -44,7 +44,7 @@ func (r replyData) nestedPairs() bool {
 // Sorted sets.
 
 // CmdZAdd prepares ZADD. Option methods return a copy of the command.
-type CmdZAdd struct{ cmdKeyOpt }
+type CmdZAdd struct{ cmdKeyOptions }
 
 func (_CmdAPI) ZAdd(key string, entries ...any) CmdZAdd {
 	return CmdZAdd{newCmdKeyOpt("ZADD", cmdArgs([]any{key}, entries))}

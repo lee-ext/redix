@@ -67,7 +67,7 @@ func (r *StreamInfoRes) MGetT2[R0, R1 RedisType]() ([]T2[T2[R0, R1], [2]bool], e
 // Streams.
 
 // CmdXAdd prepares XADD. Option methods return a copy of the command.
-type CmdXAdd struct{ cmdKeyOpt }
+type CmdXAdd struct{ cmdKeyOptions }
 
 func (_CmdAPI) XAdd(key, id string, fields ...any) CmdXAdd {
 	return CmdXAdd{newCmdKeyOpt("XADD", cmdArgs([]any{key, id}, fields))}

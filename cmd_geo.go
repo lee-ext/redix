@@ -35,7 +35,7 @@ func (r *GeoSearchRes) MGetT4[R0, R1, R2, R3 RedisType]() ([]T2[T4[R0, R1, R2, R
 // Geospatial.
 
 // CmdGeoAdd prepares GEOADD. Option methods return a copy of the command.
-type CmdGeoAdd struct{ cmdKeyOpt }
+type CmdGeoAdd struct{ cmdKeyOptions }
 
 func (_CmdAPI) GeoAdd(key string, entries ...any) CmdGeoAdd {
 	return CmdGeoAdd{newCmdKeyOpt("GEOADD", cmdArgs([]any{key}, entries))}

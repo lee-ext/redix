@@ -371,7 +371,7 @@ func TestClusterRefreshAllFail(t *testing.T) {
 
 	c := &Cluster{
 		StartupNodes: []string{s.Addr},
-		DialOpt:      []DialOption{DialProtocol(RESP2)},
+		DialOptions:  []DialOption{DialProtocol(RESP2)},
 	}
 	defer func() { _ = c.Close() }()
 
@@ -433,7 +433,7 @@ func testClusterNeedsRefresh(t *testing.T, ports []string) {
 func testClusterClose(t *testing.T, ports []string) {
 	c := &Cluster{
 		StartupNodes: []string{ports[0]},
-		DialOpt:      []DialOption{DialConnectTimeout(2 * time.Second)},
+		DialOptions:  []DialOption{DialConnectTimeout(2 * time.Second)},
 		CreatePool:   createPool,
 	}
 	defer func() { _ = c.Close() }()
@@ -643,7 +643,7 @@ func TestClusterCommands(t *testing.T) {
 	}
 	c := &Cluster{
 		StartupNodes: ports,
-		DialOpt:      []DialOption{DialConnectTimeout(2 * time.Second)},
+		DialOptions:  []DialOption{DialConnectTimeout(2 * time.Second)},
 		CreatePool:   createPool,
 	}
 	defer func() { _ = c.Close() }()
