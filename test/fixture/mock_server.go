@@ -7,8 +7,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/stretchr/testify/require"
 )
 
 // MockServer is a mock redis server.
@@ -29,7 +27,9 @@ type MockServer struct {
 func StartMockServer(t *testing.T, handler func(cmd string, args ...string) any) *MockServer {
 	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err, "net.Listen")
+	if err != nil {
+		t.Fatalf("net.Listen: %v", err)
+	}
 
 	_, port, _ := net.SplitHostPort(l.Addr().String())
 	s := &MockServer{
@@ -51,7 +51,9 @@ func (s *MockServer) Close() {
 	default:
 	}
 
-	require.NoError(s.t, s.l.Close(), "Close listener")
+	if err := s.l.Close(); err != nil {
+		s.t.Fatalf("close listener: %v", err)
+	}
 	<-s.done
 	exit := make(chan struct{})
 	go func() {

@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/lee-ext/redix"
-	"github.com/stretchr/testify/require"
+	"github.com/lee-ext/redix/test/check"
 )
 
 func TestLuaScript(t *testing.T) {
@@ -14,14 +14,14 @@ func TestLuaScript(t *testing.T) {
 			pool := integrationPool(t, protocol)
 			ctx := t.Context()
 			conn, err := pool.GetConnWithCtx(ctx)
-			require.NoError(t, err)
+			check.Require.NoError(t, err)
 			t.Cleanup(conn.Close)
 
 			key := integrationKey("lua:counter")
 			t.Cleanup(func() {
 				delRes := redix.Cmd.Del(key).Exec(conn)
 				_, _, err := delRes.Get[int64]()
-				require.NoError(t, err)
+				check.Require.NoError(t, err)
 			})
 
 			script := redix.Script.Lua(1, `
@@ -32,16 +32,16 @@ return {previous, current}
 
 			result := redix.Cmd.Eval(script, key, 3).ExecWithCtx(ctx, conn)
 			counts, present, err := result.GetT2[int64, int64]()
-			require.NoError(t, err)
-			require.Equal(t, [2]bool{true, true}, present)
-			require.Equal(t, redix.T2[int64, int64]{V0: 0, V1: 3}, counts)
+			check.Require.NoError(t, err)
+			check.Require.Equal(t, [2]bool{true, true}, present)
+			check.Require.Equal(t, redix.T2[int64, int64]{V0: 0, V1: 3}, counts)
 
 			// The script can now be executed by hash on the same server.
 			result = redix.Cmd.EvalSHA(script.Hash(), 1, key, 2).Exec(conn)
 			counts, present, err = result.GetT2[int64, int64]()
-			require.NoError(t, err)
-			require.Equal(t, [2]bool{true, true}, present)
-			require.Equal(t, redix.T2[int64, int64]{V0: 3, V1: 5}, counts)
+			check.Require.NoError(t, err)
+			check.Require.Equal(t, [2]bool{true, true}, present)
+			check.Require.Equal(t, redix.T2[int64, int64]{V0: 3, V1: 5}, counts)
 		})
 	}
 }

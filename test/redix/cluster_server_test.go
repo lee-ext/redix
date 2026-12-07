@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stretchr/testify/require"
+	"github.com/lee-ext/redix/test/check"
 )
 
 // ClusterConfig is the configuration to use for servers started in
@@ -74,12 +74,12 @@ func StartClusterWithReplicas(t testing.TB, w io.Writer) (func(), []string) {
 	}
 
 	// wait for the cluster to stabilize
-	require.True(t, waitForCluster(t, 10*time.Second, replicaPorts...), "wait for cluster replicas")
+	check.Require.True(t, waitForCluster(t, 10*time.Second, replicaPorts...), "wait for cluster replicas")
 	for _, port := range replicaPorts {
 		setupReplica(t, port, mapping[replicaMaster[port]])
 	}
 	// Wait until the replicas are available in the slot map seen by clients.
-	require.True(t, waitForReplicas(t, 10*time.Second, append(ports, replicaPorts...)...), "wait for cluster replicas")
+	check.Require.True(t, waitForReplicas(t, 10*time.Second, append(ports, replicaPorts...)...), "wait for cluster replicas")
 
 	return func() {
 		for _, c := range replicaCmds {
@@ -129,7 +129,7 @@ func StartCluster(t testing.TB, w io.Writer) (func(), []string) {
 	}
 
 	// wait for the cluster to catch up
-	require.True(t, waitForCluster(t, 10*time.Second, ports...), "wait for cluster")
+	check.Require.True(t, waitForCluster(t, 10*time.Second, ports...), "wait for cluster")
 
 	return func() {
 		for _, c := range cmds {
@@ -140,12 +140,12 @@ func StartCluster(t testing.TB, w io.Writer) (func(), []string) {
 
 func joinCluster(t testing.TB, nodePort, clusterPort string) {
 	conn, err := dial("tcp", ":"+nodePort)
-	require.NoError(t, err, "Dial to node")
+	check.Require.NoError(t, err, "Dial to node")
 	defer func() { _ = conn.Close() }()
 
 	// join the cluster
 	_, err = conn.Do("CLUSTER", "MEET", "127.0.0.1", clusterPort)
-	require.NoError(t, err, "CLUSTER MEET")
+	check.Require.NoError(t, err, "CLUSTER MEET")
 }
 
 func getClusterNodeIDs(t testing.TB, ports ...string) map[string]string {
@@ -154,13 +154,13 @@ func getClusterNodeIDs(t testing.TB, ports ...string) map[string]string {
 	}
 
 	conn, err := dial("tcp", ":"+ports[0])
-	require.NoError(t, err, "Dial to node")
+	check.Require.NoError(t, err, "Dial to node")
 	defer func() { _ = conn.Close() }()
 
 	reply, err := conn.Do("CLUSTER", "NODES")
-	require.NoError(t, err, "CLUSTER NODES")
+	check.Require.NoError(t, err, "CLUSTER NODES")
 	nodes, err := stringReply(reply)
-	require.NoError(t, err, "CLUSTER NODES")
+	check.Require.NoError(t, err, "CLUSTER NODES")
 
 	mapping := make(map[string]string)
 	s := bufio.NewScanner(strings.NewReader(nodes))
@@ -174,22 +174,22 @@ func getClusterNodeIDs(t testing.TB, ports ...string) map[string]string {
 			}
 		}
 	}
-	require.Equal(t, len(ports), len(mapping), "Find IDs for all ports")
+	check.Require.Equal(t, len(ports), len(mapping), "Find IDs for all ports")
 	return mapping
 }
 
 func setupReplica(t testing.TB, replicaPort, masterID string) {
 	conn, err := dial("tcp", ":"+replicaPort)
-	require.NoError(t, err, "Dial to replica node")
+	check.Require.NoError(t, err, "Dial to replica node")
 	defer func() { _ = conn.Close() }()
 
 	_, err = conn.Do("CLUSTER", "REPLICATE", masterID)
-	require.NoError(t, err, "CLUSTER REPLICATE")
+	check.Require.NoError(t, err, "CLUSTER REPLICATE")
 }
 
 func setupClusterNode(t testing.TB, port string, start, count int) {
 	conn, err := dial("tcp", ":"+port)
-	require.NoError(t, err, "Dial to cluster node")
+	check.Require.NoError(t, err, "Dial to cluster node")
 	defer func() { _ = conn.Close() }()
 
 	args := []any{"ADDSLOTS"}
@@ -198,7 +198,7 @@ func setupClusterNode(t testing.TB, port string, start, count int) {
 	}
 
 	_, err = conn.Do("CLUSTER", args...)
-	require.NoError(t, err, "CLUSTER ADDSLOTS")
+	check.Require.NoError(t, err, "CLUSTER ADDSLOTS")
 }
 
 func waitForReplicas(t testing.TB, timeout time.Duration, ports ...string) bool {
@@ -206,19 +206,19 @@ func waitForReplicas(t testing.TB, timeout time.Duration, ports ...string) bool 
 
 	for _, port := range ports {
 		conn, err := dial("tcp", ":"+port)
-		require.NoError(t, err, "Dial")
+		check.Require.NoError(t, err, "Dial")
 
 		ready := false
 		for time.Now().Before(deadline) {
 			reply, err := conn.Do("CLUSTER", "SLOTS")
-			require.NoError(t, err, "CLUSTER SLOTS")
+			check.Require.NoError(t, err, "CLUSTER SLOTS")
 			slots, err := valuesReply(reply)
-			require.NoError(t, err, "CLUSTER SLOTS")
+			check.Require.NoError(t, err, "CLUSTER SLOTS")
 
 			withReplica := 0
 			for _, slot := range slots {
 				entry, err := valuesReply(slot)
-				require.NoError(t, err, "CLUSTER SLOTS entry")
+				check.Require.NoError(t, err, "CLUSTER SLOTS entry")
 				// Each entry has a start slot, end slot, master and replica.
 				if len(entry) == 4 {
 					withReplica++
@@ -245,13 +245,13 @@ func waitForCluster(t testing.TB, timeout time.Duration, ports ...string) bool {
 
 	for _, port := range ports {
 		conn, err := dial("tcp", ":"+port)
-		require.NoError(t, err, "Dial")
+		check.Require.NoError(t, err, "Dial")
 
 		for time.Now().Before(deadline) {
 			reply, err := conn.Do("CLUSTER", "INFO")
-			require.NoError(t, err, "CLUSTER INFO")
+			check.Require.NoError(t, err, "CLUSTER INFO")
 			vals, err := bytesReply(reply)
-			require.NoError(t, err, "CLUSTER INFO")
+			check.Require.NoError(t, err, "CLUSTER INFO")
 			if bytes.Contains(vals, []byte("cluster_state:ok")) {
 				break
 			}
@@ -285,10 +285,10 @@ func startServerWithConfig(t testing.TB, port string, w io.Writer, conf string) 
 	}
 
 	// start the server
-	require.NoError(t, c.Start(), "start redis-server")
+	check.Require.NoError(t, c.Start(), "start redis-server")
 
 	// wait for the server to start accepting connections
-	require.True(t, waitForPort(port, 10*time.Second), "wait for redis-server")
+	check.Require.True(t, waitForPort(port, 10*time.Second), "wait for redis-server")
 
 	t.Logf("redis-server started on port %s", port)
 	return c
@@ -324,9 +324,9 @@ func getClusterFreePort(t testing.TB) string {
 
 func getFreePort(t testing.TB) string {
 	l, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err, "listen on port 0")
+	check.Require.NoError(t, err, "listen on port 0")
 	defer func() { _ = l.Close() }()
 	_, p, err := net.SplitHostPort(l.Addr().String())
-	require.NoError(t, err, "parse host and port")
+	check.Require.NoError(t, err, "parse host and port")
 	return p
 }

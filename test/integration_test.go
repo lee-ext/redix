@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/lee-ext/redix"
-	"github.com/stretchr/testify/require"
+	"github.com/lee-ext/redix/test/check"
 )
 
 const integrationTimeout = 3 * time.Second
@@ -23,8 +23,8 @@ func integrationPool(t *testing.T, protocol redix.Protocol) *redix.Pool {
 	if username == "" && password == "" {
 		t.Skip("set REDIGOX_TEST_USERNAME and REDIGOX_TEST_PASSWORD to run integration tests")
 	}
-	require.NotEmpty(t, username, "REDIGOX_TEST_USERNAME")
-	require.NotEmpty(t, password, "REDIGOX_TEST_PASSWORD")
+	check.Require.True(t, len(username) > 0, "REDIGOX_TEST_USERNAME")
+	check.Require.True(t, len(password) > 0, "REDIGOX_TEST_PASSWORD")
 
 	options := []redix.DialOption{
 		redix.DialUsername(username),
@@ -37,8 +37,8 @@ func integrationPool(t *testing.T, protocol redix.Protocol) *redix.Pool {
 		options = append(options, redix.DialProtocol(redix.RESP2))
 	}
 	pool, err := redix.DialPool("tcp", "127.0.0.1:6379", options...)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, pool.Close()) })
+	check.Require.NoError(t, err)
+	t.Cleanup(func() { check.Require.NoError(t, pool.Close()) })
 	return pool
 }
 

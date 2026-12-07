@@ -5,47 +5,47 @@ package redix
 import (
 	"testing"
 
-	"github.com/stretchr/testify/require"
+	"github.com/lee-ext/redix/test/check"
 )
 
 func TestResultReadOnce(t *testing.T) {
 	result := receivedRes(Value{raw: []byte("$5\r\nhello\r\n")}, nil)
 	alias := result
-	require.Equal(t, resPending, result.state)
-	require.NoError(t, result.Err())
+	check.Require.Equal(t, resPending, result.state)
+	check.Require.NoError(t, result.Err())
 
 	value, present, err := result.Get[Value]()
-	require.NoError(t, err)
-	require.True(t, present)
-	require.Nil(t, alias.data.raw)
-	require.Equal(t, resRead, alias.state)
+	check.Require.NoError(t, err)
+	check.Require.True(t, present)
+	check.Require.Nil(t, alias.data.raw)
+	check.Require.Equal(t, resRead, alias.state)
 	_, _, err = alias.Get[string]()
-	require.ErrorIs(t, err, ErrResultRead)
+	check.Require.ErrorIs(t, err, ErrResultRead)
 	_, err = alias.GetMap[string, string]()
-	require.ErrorIs(t, err, ErrResultRead)
-	require.NoError(t, result.Err())
+	check.Require.ErrorIs(t, err, ErrResultRead)
+	check.Require.NoError(t, result.Err())
 
 	text, err := value.ToString()
-	require.NoError(t, err)
-	require.Equal(t, "hello", text)
+	check.Require.NoError(t, err)
+	check.Require.Equal(t, "hello", text)
 }
 
 func TestResultReadOnceOnError(t *testing.T) {
 	const serverErr = Error("ERR failed")
 	result := receivedRes(Value{}, serverErr)
-	require.ErrorIs(t, result.Err(), serverErr)
+	check.Require.ErrorIs(t, result.Err(), serverErr)
 	_, _, err := result.Get[int64]()
-	require.ErrorIs(t, err, serverErr)
+	check.Require.ErrorIs(t, err, serverErr)
 	_, _, err = result.GetT2[int64, int64]()
-	require.ErrorIs(t, err, ErrResultRead)
-	require.ErrorIs(t, result.Err(), serverErr)
+	check.Require.ErrorIs(t, err, ErrResultRead)
+	check.Require.ErrorIs(t, result.Err(), serverErr)
 
 	result = receivedRes(Value{raw: []byte("+bad number\r\n")}, nil)
 	_, _, err = result.Get[int64]()
-	require.Error(t, err)
+	check.Require.Error(t, err)
 	_, _, err = result.Get[string]()
-	require.ErrorIs(t, err, ErrResultRead)
-	require.Nil(t, result.data.raw)
+	check.Require.ErrorIs(t, err, ErrResultRead)
+	check.Require.Nil(t, result.data.raw)
 }
 
 func TestResultNullAndEmptyArrays(t *testing.T) {
@@ -53,23 +53,23 @@ func TestResultNullAndEmptyArrays(t *testing.T) {
 	empty := Value{raw: []byte("*0\r\n")}
 
 	values, present, err := null.MGet[string]()
-	require.NoError(t, err)
-	require.Nil(t, values)
-	require.Nil(t, present)
+	check.Require.NoError(t, err)
+	check.Require.Nil(t, values)
+	check.Require.Nil(t, present)
 	rows, err := receivedRes(nullData, nil).MGetT2[string, int64]()
-	require.NoError(t, err)
-	require.Nil(t, rows)
+	check.Require.NoError(t, err)
+	check.Require.Nil(t, rows)
 
 	values, present, err = receivedRes(empty, nil).MGet[string]()
-	require.NoError(t, err)
-	require.Equal(t, []string{}, values)
-	require.Equal(t, []bool{}, present)
+	check.Require.NoError(t, err)
+	check.Require.Equal(t, []string{}, values)
+	check.Require.Equal(t, []bool{}, present)
 	rows, err = receivedRes(empty, nil).MGetT2[string, int64]()
-	require.NoError(t, err)
-	require.NotNil(t, rows)
-	require.Empty(t, rows)
+	check.Require.NoError(t, err)
+	check.Require.NotNil(t, rows)
+	check.Require.Equal(t, 0, len(rows))
 	_, _, err = receivedRes(empty, nil).GetT2[string, int64]()
-	require.ErrorContains(t, err, "expected 2 tuple fields, got 0")
+	check.Require.ErrorContains(t, err, "expected 2 tuple fields, got 0")
 }
 
 func TestResultTupleShapes(t *testing.T) {
@@ -83,51 +83,51 @@ func TestResultTupleShapes(t *testing.T) {
 	}
 
 	rows, err := resultFromTestReply(nested, nil).MGetT2[string, int64]()
-	require.NoError(t, err)
-	require.Equal(t, want, rows)
+	check.Require.NoError(t, err)
+	check.Require.Equal(t, want, rows)
 	rows, err = resultFromTestReply(flat, nil).MGetT2Flat[string, int64]()
-	require.NoError(t, err)
-	require.Equal(t, want, rows)
+	check.Require.NoError(t, err)
+	check.Require.Equal(t, want, rows)
 	row, present, err := resultFromTestReply(second, nil).GetT2[string, int64]()
-	require.NoError(t, err)
-	require.Equal(t, want[1].V0, row)
-	require.Equal(t, want[1].V1, present)
+	check.Require.NoError(t, err)
+	check.Require.Equal(t, want[1].V0, row)
+	check.Require.Equal(t, want[1].V1, present)
 
 	_, err = resultFromTestReply(flat, nil).MGetT2[string, int64]()
-	require.ErrorContains(t, err, "tuple row 0")
+	check.Require.ErrorContains(t, err, "tuple row 0")
 	_, err = resultFromTestReply(nested, nil).MGetT2Flat[string, int64]()
-	require.ErrorContains(t, err, "tuple field 0")
+	check.Require.ErrorContains(t, err, "tuple field 0")
 	_, err = resultFromTestReply([]any{first[0], first[1], second[0]}, nil).MGetT2Flat[string, int64]()
-	require.ErrorContains(t, err, "expected a multiple of 2 tuple elements, got 3")
+	check.Require.ErrorContains(t, err, "expected a multiple of 2 tuple elements, got 3")
 	_, err = resultFromTestReply([]any{[]any{first[0]}}, nil).MGetT2[string, int64]()
-	require.ErrorContains(t, err, "expected 2 tuple fields, got 1")
+	check.Require.ErrorContains(t, err, "expected 2 tuple fields, got 1")
 }
 
 func TestResultTupleWideAndFieldErrors(t *testing.T) {
 	values := []any{[]byte("a"), int64(2), int64(3), int64(4), int64(5), int64(6), int64(7), int64(8)}
 	row, present, err := resultFromTestReply(values, nil).GetT8[string, int64, int64, int64, int64, int64, int64, int64]()
-	require.NoError(t, err)
-	require.Equal(t, T8[string, int64, int64, int64, int64, int64, int64, int64]{"a", 2, 3, 4, 5, 6, 7, 8}, row)
-	require.Equal(t, [8]bool{true, true, true, true, true, true, true, true}, present)
+	check.Require.NoError(t, err)
+	check.Require.Equal(t, T8[string, int64, int64, int64, int64, int64, int64, int64]{"a", 2, 3, 4, 5, 6, 7, 8}, row)
+	check.Require.Equal(t, [8]bool{true, true, true, true, true, true, true, true}, present)
 	nested, err := resultFromTestReply([]any{values, values}, nil).MGetT8[string, int64, int64, int64, int64, int64, int64, int64]()
-	require.NoError(t, err)
+	check.Require.NoError(t, err)
 	flat, err := resultFromTestReply(append(values, values...), nil).MGetT8Flat[string, int64, int64, int64, int64, int64, int64, int64]()
-	require.NoError(t, err)
-	require.Equal(t, nested, flat)
-	require.Len(t, flat, 2)
-	require.Equal(t, row, flat[1].V0)
-	require.Equal(t, present, flat[1].V1)
+	check.Require.NoError(t, err)
+	check.Require.Equal(t, nested, flat)
+	check.Require.Equal(t, 2, len(flat))
+	check.Require.Equal(t, row, flat[1].V0)
+	check.Require.Equal(t, present, flat[1].V1)
 
 	first, second, third := Error("ERR first"), Error("ERR second"), Error("ERR third")
 	_, _, err = resultFromTestReply([]any{first, second}, nil).GetT2[string, int64]()
-	require.ErrorIs(t, err, first)
-	require.ErrorIs(t, err, second)
+	check.Require.ErrorIs(t, err, first)
+	check.Require.ErrorIs(t, err, second)
 	_, err = resultFromTestReply([]any{first, second, nil, third}, nil).MGetT2Flat[string, int64]()
-	require.ErrorIs(t, err, first)
-	require.ErrorIs(t, err, second)
-	require.ErrorIs(t, err, third)
-	require.ErrorContains(t, err, "tuple row 1")
-	require.ErrorContains(t, err, "tuple field 1")
+	check.Require.ErrorIs(t, err, first)
+	check.Require.ErrorIs(t, err, second)
+	check.Require.ErrorIs(t, err, third)
+	check.Require.ErrorContains(t, err, "tuple row 1")
+	check.Require.ErrorContains(t, err, "tuple field 1")
 }
 
 func TestResultMapShapes(t *testing.T) {
@@ -137,27 +137,27 @@ func TestResultMapShapes(t *testing.T) {
 	flat := []any{"a", int64(42), "b", nil, nil, int64(7), "a", int64(7), "", int64(0)}
 	want := map[string]int64{"a": 7, "": 0}
 	got, err := resultFromTestReply(nested, nil).GetMap[string, int64]()
-	require.NoError(t, err)
-	require.Equal(t, want, got)
+	check.Require.NoError(t, err)
+	check.Require.Equal(t, want, got)
 	got, err = resultFromTestReply(flat, nil).GetMapFlat[string, int64]()
-	require.NoError(t, err)
-	require.Equal(t, want, got)
+	check.Require.NoError(t, err)
+	check.Require.Equal(t, want, got)
 
 	_, err = resultFromTestReply(flat, nil).GetMap[string, int64]()
-	require.ErrorContains(t, err, "map row 0")
+	check.Require.ErrorContains(t, err, "map row 0")
 	_, err = resultFromTestReply(nested, nil).GetMapFlat[string, int64]()
-	require.ErrorContains(t, err, "expected a multiple of 2")
+	check.Require.ErrorContains(t, err, "expected a multiple of 2")
 	_, err = resultFromTestReply([]any{[]any{"key", "null"}}, nil).GetMap[string, int64]()
-	require.ErrorContains(t, err, "tuple field 1")
+	check.Require.ErrorContains(t, err, "tuple field 1")
 	_, err = resultFromTestReply([]any{"key", "null"}, nil).GetMapFlat[string, int64]()
-	require.ErrorContains(t, err, "tuple field 1")
+	check.Require.ErrorContains(t, err, "tuple field 1")
 
 	for _, reply := range []any{nil, []any{}} {
 		got, err := resultFromTestReply(reply, nil).GetMap[string, int64]()
-		require.NoError(t, err)
-		require.Equal(t, map[string]int64{}, got)
+		check.Require.NoError(t, err)
+		check.Require.Equal(t, map[string]int64{}, got)
 		got, err = resultFromTestReply(reply, nil).GetMapFlat[string, int64]()
-		require.NoError(t, err)
-		require.Equal(t, map[string]int64{}, got)
+		check.Require.NoError(t, err)
+		check.Require.Equal(t, map[string]int64{}, got)
 	}
 }

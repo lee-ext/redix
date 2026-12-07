@@ -8,7 +8,7 @@ import (
 	"log/slog"
 	"testing"
 
-	"github.com/stretchr/testify/require"
+	"github.com/lee-ext/redix/test/check"
 )
 
 type cleanupTestConn struct {
@@ -36,9 +36,9 @@ func TestDefaultErrLogUsesSlog(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&output, nil)))
 	reportErr(errors.New("close failed"))
 
-	require.Contains(t, output.String(), `"level":"ERROR"`)
-	require.Contains(t, output.String(), `"msg":"redix: default error log"`)
-	require.Contains(t, output.String(), `"err":"close failed"`)
+	check.Require.Contains(t, output.String(), `"level":"ERROR"`)
+	check.Require.Contains(t, output.String(), `"msg":"redix: default error log"`)
+	check.Require.Contains(t, output.String(), `"err":"close failed"`)
 }
 
 func TestQueryConnReportsCloseErrors(t *testing.T) {
@@ -59,14 +59,14 @@ func TestQueryConnReportsCloseErrors(t *testing.T) {
 		closeErr: closeErr,
 	}}
 	failRes := Cmd.Raw("FAIL").Exec(conn)
-	require.ErrorIs(t, failRes.Err(), cmdErr)
+	check.Require.ErrorIs(t, failRes.Err(), cmdErr)
 	conn.Close()
-	require.Len(t, reported, 1)
-	require.ErrorIs(t, <-reported, closeErr)
+	check.Require.Equal(t, 1, len(reported))
+	check.Require.ErrorIs(t, <-reported, closeErr)
 
 	SetErrLog(nil)
 	conn.Close()
-	require.Empty(t, reported)
+	check.Require.Equal(t, 0, len(reported))
 }
 
 func TestPoolQueryReportsDiscardError(t *testing.T) {
@@ -85,11 +85,11 @@ func TestPoolQueryReportsDiscardError(t *testing.T) {
 		},
 	}
 	reply, err := cmdOnBorrowed(getPoolConn(p), "PING")
-	require.NoError(t, err)
-	require.Equal(t, "PONG", reply)
-	require.Zero(t, p.ActiveCount())
-	require.Len(t, reported, 1)
-	require.ErrorIs(t, <-reported, closeErr)
+	check.Require.NoError(t, err)
+	check.Require.Equal(t, "PONG", reply)
+	check.Require.Zero(t, p.ActiveCount())
+	check.Require.Equal(t, 1, len(reported))
+	check.Require.ErrorIs(t, <-reported, closeErr)
 }
 
 func TestClusterDiscardsConnectionOnModeError(t *testing.T) {
@@ -100,14 +100,14 @@ func TestClusterDiscardsConnectionOnModeError(t *testing.T) {
 			return cleanupTestConn{do: func(string) (any, error) { return nil, modeErr }}, nil
 		},
 	}
-	t.Cleanup(func() { require.NoError(t, p.Close()) })
+	t.Cleanup(func() { check.Require.NoError(t, p.Close()) })
 	cluster := &Cluster{CreatePool: func(string, ...DialOption) (*Pool, error) { return p, nil }}
 	conn, err := cluster.getNodeConn(baseCtx(), "host:6379", false, true)
-	require.ErrorIs(t, err, modeErr)
-	require.Nil(t, conn)
-	require.Zero(t, p.ActiveCount())
+	check.Require.ErrorIs(t, err, modeErr)
+	check.Require.Nil(t, conn)
+	check.Require.Zero(t, p.ActiveCount())
 
 	bound := &clusterConn{rc: getPoolConn(p).conn, readOnly: true}
-	require.ErrorIs(t, bound.Close(), modeErr)
-	require.Zero(t, p.ActiveCount())
+	check.Require.ErrorIs(t, bound.Close(), modeErr)
+	check.Require.Zero(t, p.ActiveCount())
 }

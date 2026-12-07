@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/stretchr/testify/require"
+	"github.com/lee-ext/redix/test/check"
 )
 
 func TestDialProtocol(t *testing.T) {
@@ -30,14 +30,14 @@ func TestDialProtocol(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var written bytes.Buffer
 			query, err := Dial("tcp", "", append(tc.options, dialTestConn(tc.replies, &written))...)
-			require.NoError(t, err)
+			check.Require.NoError(t, err)
 			t.Cleanup(query.Close)
 			pingRes := Cmd.Raw("PING").Exec(query)
 			pong, present, err := pingRes.Get[string]()
-			require.NoError(t, err)
-			require.True(t, present)
-			require.Equal(t, "PONG", pong)
-			require.Equal(t, tc.want, written.String())
+			check.Require.NoError(t, err)
+			check.Require.True(t, present)
+			check.Require.Equal(t, "PONG", pong)
+			check.Require.Equal(t, tc.want, written.String())
 		})
 	}
 
@@ -47,8 +47,8 @@ func TestDialProtocol(t *testing.T) {
 		return nil, errors.New("unexpected network dial")
 	})
 	_, err := Dial("tcp", "", dial, DialProtocol(4))
-	require.ErrorContains(t, err, "invalid RESP version 4")
-	require.False(t, called)
+	check.Require.ErrorContains(t, err, "invalid RESP version 4")
+	check.Require.False(t, called)
 }
 
 func TestRESPCachedIntegers(t *testing.T) {
@@ -56,8 +56,8 @@ func TestRESPCachedIntegers(t *testing.T) {
 		reader := bufio.NewReader(strings.NewReader(":0\r\n:1\r\n:-1\r\n"))
 		for _, shared := range []Value{zeroIntData, oneIntData, negOneIntData} {
 			value, err := read(reader)
-			require.NoError(t, err)
-			require.Same(t, &shared.raw[0], &value.raw[0])
+			check.Require.NoError(t, err)
+			check.Require.True(t, &shared.raw[0] == &value.raw[0], "want identical pointers")
 		}
 	}
 }
@@ -66,16 +66,16 @@ func TestRESP2Bounds(t *testing.T) {
 	reader := bufio.NewReader(strings.NewReader(":-9223372036854775808\r\n:9223372036854775807\r\n:9223372036854775808\r\n:abc\r\n"))
 	for _, want := range []int64{math.MinInt64, math.MaxInt64} {
 		value, err := readRESP2(reader)
-		require.NoError(t, err)
+		check.Require.NoError(t, err)
 		number, err := value.ToInt64()
-		require.NoError(t, err)
-		require.Equal(t, want, number)
+		check.Require.NoError(t, err)
+		check.Require.Equal(t, want, number)
 	}
 	for _, wantErr := range []error{strconv.ErrRange, strconv.ErrSyntax} {
 		result := receivedRes(readRESP2(reader))
-		require.NoError(t, result.Err())
+		check.Require.NoError(t, result.Err())
 		_, _, err := result.Get[int64]()
-		require.ErrorIs(t, err, wantErr)
+		check.Require.ErrorIs(t, err, wantErr)
 	}
 	for _, wire := range []string{
 		"$999999999999999999999\r\n",
@@ -85,30 +85,30 @@ func TestRESP2Bounds(t *testing.T) {
 		"#t\r\n",
 	} {
 		_, err := readRESP2(bufio.NewReader(strings.NewReader(wire)))
-		require.Error(t, err)
+		check.Require.Error(t, err)
 	}
 }
 
 func TestRESP2ResultPreservesWireBytes(t *testing.T) {
 	const first = "*3\r\n:00042\r\n$5\r\na\r\nbc\r\n$-1\r\n"
 	c, err := Dial("tcp", "", DialProtocol(RESP2), dialTestConn(first+"+PONG\r\n", io.Discard))
-	require.NoError(t, err)
+	check.Require.NoError(t, err)
 	t.Cleanup(c.Close)
 	result := Cmd.Raw("MGET", "x", "y", "z").Exec(c)
 	value, present, err := result.Get[Value]()
-	require.NoError(t, err)
-	require.True(t, present)
-	require.Equal(t, first, string(value.raw))
+	check.Require.NoError(t, err)
+	check.Require.True(t, present)
+	check.Require.Equal(t, first, string(value.raw))
 	array, err := value.AsArray()
-	require.NoError(t, err)
+	check.Require.NoError(t, err)
 	text, err := array.at(1).ToString()
-	require.NoError(t, err)
-	require.Equal(t, "a\r\nbc", text)
+	check.Require.NoError(t, err)
+	check.Require.Equal(t, "a\r\nbc", text)
 	pingRes := Cmd.Raw("PING").Exec(c)
 	text, present, err = pingRes.Get[string]()
-	require.NoError(t, err)
-	require.True(t, present)
-	require.Equal(t, "PONG", text)
+	check.Require.NoError(t, err)
+	check.Require.True(t, present)
+	check.Require.Equal(t, "PONG", text)
 }
 
 func TestRESPDirectBulkReply(t *testing.T) {
@@ -116,28 +116,28 @@ func TestRESPDirectBulkReply(t *testing.T) {
 	const empty = "$0\r\n\r\n"
 	reader := bufio.NewReaderSize(strings.NewReader(first+empty+"+PONG\r\n"), 16)
 	value, err := readRESP2(reader)
-	require.NoError(t, err)
+	check.Require.NoError(t, err)
 	body, err := value.ToBytes()
-	require.NoError(t, err)
-	require.Equal(t, []byte("A\r\nB"), body)
+	check.Require.NoError(t, err)
+	check.Require.Equal(t, []byte("A\r\nB"), body)
 	body[0] = 'X'
 
 	next, err := readRESP3(reader)
-	require.NoError(t, err)
-	require.Equal(t, empty, string(next.raw))
+	check.Require.NoError(t, err)
+	check.Require.Equal(t, empty, string(next.raw))
 	next, err = readRESP3(reader)
-	require.NoError(t, err)
-	require.Equal(t, pongData, next)
-	require.Equal(t, first, string(value.raw))
+	check.Require.NoError(t, err)
+	check.Require.Equal(t, pongData, next)
+	check.Require.Equal(t, first, string(value.raw))
 }
 
 func TestRESPDirectBulkErrors(t *testing.T) {
 	_, err := readRESP2(bufio.NewReader(strings.NewReader("$4\r\nAB")))
-	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+	check.Require.ErrorIs(t, err, io.ErrUnexpectedEOF)
 	_, err = readRESP2(bufio.NewReader(strings.NewReader("$4\r\nABCD\r")))
-	require.ErrorIs(t, err, io.EOF)
+	check.Require.ErrorIs(t, err, io.EOF)
 	_, err = readRESP3(bufio.NewReader(strings.NewReader("$4\r\nABCDxx")))
-	require.ErrorContains(t, err, "bad bulk string format")
+	check.Require.ErrorContains(t, err, "bad bulk string format")
 }
 
 func TestRESPAggregateBufferOwnership(t *testing.T) {
@@ -158,14 +158,14 @@ func TestRESPAggregateBufferOwnership(t *testing.T) {
 			var replies [3]Value
 			for i := range replies {
 				value, err := tc.read(reader)
-				require.NoError(t, err)
+				check.Require.NoError(t, err)
 				replies[i] = value
 			}
-			require.Equal(t, tc.first, string(replies[0].raw))
-			require.Equal(t, tc.large, string(replies[1].raw))
-			require.Equal(t, tc.last, string(replies[2].raw))
+			check.Require.Equal(t, tc.first, string(replies[0].raw))
+			check.Require.Equal(t, tc.large, string(replies[1].raw))
+			check.Require.Equal(t, tc.last, string(replies[2].raw))
 			_, err := tc.read(reader)
-			require.ErrorIs(t, err, io.EOF)
+			check.Require.ErrorIs(t, err, io.EOF)
 		})
 	}
 }
@@ -187,11 +187,11 @@ func TestRESPFrameBlockBoundaries(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			reader := bufio.NewReaderSize(strings.NewReader(tc.wire+"+PONG\r\n"), 16)
 			value, err := readRESP3(reader)
-			require.NoError(t, err)
-			require.Equal(t, tc.wire, string(value.raw))
+			check.Require.NoError(t, err)
+			check.Require.Equal(t, tc.wire, string(value.raw))
 			next, err := readRESP3(reader)
-			require.NoError(t, err)
-			require.Equal(t, pongData, next)
+			check.Require.NoError(t, err)
+			check.Require.Equal(t, pongData, next)
 		})
 	}
 }

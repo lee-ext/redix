@@ -22,7 +22,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/stretchr/testify/require"
+	"github.com/lee-ext/redix/test/check"
 )
 
 func ExampleScript() {
@@ -48,7 +48,7 @@ func ExampleScript() {
 
 func TestScript(t *testing.T) {
 	raw, err := DialDefaultServer()
-	require.NoError(t, err)
+	check.Require.NoError(t, err)
 	conn := Conn{conn: raw}
 	defer conn.Close()
 
@@ -58,19 +58,19 @@ func TestScript(t *testing.T) {
 
 	evalRes := Cmd.Eval(script, args...).Exec(conn)
 	values, present, err := evalRes.MGet[string]()
-	require.NoError(t, err)
-	require.Equal(t, want, values)
-	require.Equal(t, []bool{true, true, true, true}, present)
+	check.Require.NoError(t, err)
+	check.Require.Equal(t, want, values)
+	check.Require.Equal(t, []bool{true, true, true, true}, present)
 
-	require.NoError(t, script.Load(conn))
-	require.NoError(t, script.SendHash(conn, args...))
-	require.NoError(t, script.Send(conn, args...))
-	require.NoError(t, conn.Flush())
+	check.Require.NoError(t, script.Load(conn))
+	check.Require.NoError(t, script.SendHash(conn, args...))
+	check.Require.NoError(t, script.Send(conn, args...))
+	check.Require.NoError(t, conn.Flush())
 	for range 2 {
 		values, present, err = conn.Receive().MGet[string]()
-		require.NoError(t, err)
-		require.Equal(t, want, values)
-		require.Equal(t, []bool{true, true, true, true}, present)
+		check.Require.NoError(t, err)
+		check.Require.Equal(t, want, values)
+		check.Require.Equal(t, []bool{true, true, true, true}, present)
 	}
 }
 
@@ -78,7 +78,7 @@ func TestEval(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	raw, err := DialDefaultServerCtx(ctx)
-	require.NoError(t, err)
+	check.Require.NoError(t, err)
 	conn := Conn{conn: raw}
 	defer conn.Close()
 
@@ -86,30 +86,30 @@ func TestEval(t *testing.T) {
 	key := "lua:test"
 	scriptRes := Cmd.Raw("SCRIPT", "EXISTS", script.Hash()).Exec(conn)
 	hasScript, present, err := scriptRes.MGet[bool]()
-	require.NoError(t, err)
-	require.Equal(t, []bool{false}, hasScript)
-	require.Equal(t, []bool{true}, present)
+	check.Require.NoError(t, err)
+	check.Require.Equal(t, []bool{false}, hasScript)
+	check.Require.Equal(t, []bool{true}, present)
 
 	evalRes := Cmd.Eval(script, 1, key, "42").Exec(conn)
 	tuple, fields, err := evalRes.GetT2[string, int64]()
-	require.NoError(t, err)
-	require.Equal(t, [2]bool{true, true}, fields)
-	require.Equal(t, T2[string, int64]{V0: key, V1: 42}, tuple)
+	check.Require.NoError(t, err)
+	check.Require.Equal(t, [2]bool{true, true}, fields)
+	check.Require.Equal(t, T2[string, int64]{V0: key, V1: 42}, tuple)
 
 	scriptRes2 := Cmd.Raw("SCRIPT", "EXISTS", script.Hash()).Exec(conn)
 	hasScript, _, err = scriptRes2.MGet[bool]()
-	require.NoError(t, err)
-	require.Equal(t, []bool{true}, hasScript)
+	check.Require.NoError(t, err)
+	check.Require.Equal(t, []bool{true}, hasScript)
 
 	evalRes2 := Cmd.Eval(script, 1, key, "43").Exec(conn)
 	tuple, fields, err = evalRes2.GetT2[string, int64]()
-	require.NoError(t, err)
-	require.Equal(t, [2]bool{true, true}, fields)
-	require.Equal(t, T2[string, int64]{V0: key, V1: 43}, tuple)
+	check.Require.NoError(t, err)
+	check.Require.Equal(t, [2]bool{true, true}, fields)
+	check.Require.Equal(t, T2[string, int64]{V0: key, V1: 43}, tuple)
 
 	cancel()
 	evalRes3 := Cmd.Eval(script, 1, key, "44").ExecWithCtx(ctx, conn)
 	_, _, err = evalRes3.GetT2[string, int64]()
-	require.ErrorIs(t, err, context.Canceled)
-	require.NoError(t, conn.Err())
+	check.Require.ErrorIs(t, err, context.Canceled)
+	check.Require.NoError(t, conn.Err())
 }

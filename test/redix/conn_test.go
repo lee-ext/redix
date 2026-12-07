@@ -33,7 +33,7 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/stretchr/testify/require"
+	"github.com/lee-ext/redix/test/check"
 )
 
 type testConn struct {
@@ -62,31 +62,31 @@ func dialTestConn(r string, w io.Writer) DialOption {
 
 func TestResultReplies(t *testing.T) {
 	_, _, err := (&BaseRes{}).Get[string]()
-	require.ErrorContains(t, err, "redix: no connection")
+	check.Require.ErrorContains(t, err, "redix: no connection")
 
 	raw, err := dial("tcp", "", DialProtocol(RESP2), dialTestConn("+OK\r\n$-1\r\n-ERR invalid command\r\n", io.Discard))
-	require.NoError(t, err)
+	check.Require.NoError(t, err)
 	conn := Conn{conn: raw}
 	t.Cleanup(conn.Close)
 
 	setRes := Cmd.Raw("SET", "key", "value").Exec(conn)
 	value, present, err := setRes.Get[string]()
-	require.NoError(t, err)
-	require.True(t, present)
-	require.Equal(t, "OK", value)
+	check.Require.NoError(t, err)
+	check.Require.True(t, present)
+	check.Require.Equal(t, "OK", value)
 
-	require.NoError(t, conn.Send("GET", "missing"))
-	require.NoError(t, conn.Flush())
+	check.Require.NoError(t, conn.Send("GET", "missing"))
+	check.Require.NoError(t, conn.Flush())
 	value, present, err = conn.Receive().Get[string]()
-	require.NoError(t, err)
-	require.False(t, present)
-	require.Empty(t, value)
+	check.Require.NoError(t, err)
+	check.Require.False(t, present)
+	check.Require.Equal(t, 0, len(value))
 
 	invalidRes := Cmd.Raw("INVALID").Exec(conn)
-	require.ErrorIs(t, invalidRes.Err(), Error("ERR invalid command"))
-	require.NoError(t, conn.Err())
+	check.Require.ErrorIs(t, invalidRes.Err(), Error("ERR invalid command"))
+	check.Require.NoError(t, conn.Err())
 	conn.Close()
-	require.Error(t, conn.Err())
+	check.Require.Error(t, conn.Err())
 }
 
 func TestRawCommandExec(t *testing.T) {
@@ -94,91 +94,91 @@ func TestRawCommandExec(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	conn, err := DialCtx(ctx, "tcp", "", DialProtocol(RESP2), dialTestConn("+first\r\n+second\r\n", &wire))
-	require.NoError(t, err)
+	check.Require.NoError(t, err)
 	defer conn.Close()
 
 	args := []any{"original"}
 	cmd := Cmd.Raw("ECHO", args...)
 	args[0] = "changed"
-	require.Empty(t, wire.String())
+	check.Require.Equal(t, 0, len(wire.String()))
 
 	const request = "*2\r\n$4\r\nECHO\r\n$8\r\noriginal\r\n"
 	reply := cmd.Exec(conn)
 	text, present, err := reply.Get[string]()
-	require.NoError(t, err)
-	require.True(t, present)
-	require.Equal(t, "first", text)
+	check.Require.NoError(t, err)
+	check.Require.True(t, present)
+	check.Require.Equal(t, "first", text)
 	_, _, err = reply.Get[string]()
-	require.ErrorIs(t, err, ErrResultRead)
-	require.Equal(t, request, wire.String())
+	check.Require.ErrorIs(t, err, ErrResultRead)
+	check.Require.Equal(t, request, wire.String())
 
 	cmdRes := cmd.Exec(conn)
 	text, present, err = cmdRes.Get[string]()
-	require.NoError(t, err)
-	require.True(t, present)
-	require.Equal(t, "second", text)
-	require.Equal(t, request+request, wire.String())
+	check.Require.NoError(t, err)
+	check.Require.True(t, present)
+	check.Require.Equal(t, "second", text)
+	check.Require.Equal(t, request+request, wire.String())
 
 	cancel()
 	cmdRes2 := cmd.ExecWithCtx(ctx, conn)
-	require.ErrorIs(t, cmdRes2.Err(), context.Canceled)
-	require.Equal(t, request+request, wire.String())
+	check.Require.ErrorIs(t, cmdRes2.Err(), context.Canceled)
+	check.Require.Equal(t, request+request, wire.String())
 }
 
 func TestGetTransfersBulkBytes(t *testing.T) {
 	const payload = "a\r\n\x00\xff"
 	const bulk = "$5\r\n" + payload + "\r\n"
 	conn, err := Dial("tcp", "", DialProtocol(RESP2), dialTestConn(bulk+bulk+bulk+"$0\r\n\r\n$-1\r\n+PONG\r\n", io.Discard))
-	require.NoError(t, err)
+	check.Require.NoError(t, err)
 	t.Cleanup(conn.Close)
 
 	result := Cmd.Get("key").Exec(conn)
 	frame := result.base.data.raw
 	value, present, err := result.Get[[]byte]()
-	require.NoError(t, err)
-	require.True(t, present)
-	require.Equal(t, []byte(payload), value)
-	require.Same(t, &frame[len("$5\r\n")], &value[0])
-	require.Equal(t, len(value), cap(value))
+	check.Require.NoError(t, err)
+	check.Require.True(t, present)
+	check.Require.Equal(t, []byte(payload), value)
+	check.Require.True(t, &frame[len("$5\r\n")] == &value[0], "want identical pointers")
+	check.Require.Equal(t, len(value), cap(value))
 	_, _, err = result.Get[[]byte]()
-	require.ErrorIs(t, err, ErrResultRead)
+	check.Require.ErrorIs(t, err, ErrResultRead)
 	value[0] = 'b'
 
 	raw := Cmd.Raw("get", "key").ExecWithCtx(t.Context(), conn)
-	require.Equal(t, resGetting, raw.state)
+	check.Require.Equal(t, resGetting, raw.state)
 	frame = raw.data.raw
 	value, present, err = raw.Get[[]byte]()
-	require.NoError(t, err)
-	require.True(t, present)
-	require.Equal(t, []byte(payload), value)
-	require.Same(t, &frame[len("$5\r\n")], &value[0])
-	require.Equal(t, resRead, raw.state)
+	check.Require.NoError(t, err)
+	check.Require.True(t, present)
+	check.Require.Equal(t, []byte(payload), value)
+	check.Require.True(t, &frame[len("$5\r\n")] == &value[0], "want identical pointers")
+	check.Require.Equal(t, resRead, raw.state)
 
 	other := Cmd.GetDel("key").Exec(conn)
 	frame = other.base.data.raw
 	value, _, err = other.Get[[]byte]()
-	require.NoError(t, err)
-	require.Equal(t, []byte(payload), value)
-	require.NotSame(t, &frame[len("$5\r\n")], &value[0])
+	check.Require.NoError(t, err)
+	check.Require.Equal(t, []byte(payload), value)
+	check.Require.True(t, &frame[len("$5\r\n")] != &value[0], "want distinct pointers")
 
 	getRes := Cmd.Get("empty").Exec(conn)
 	value, present, err = getRes.Get[[]byte]()
-	require.NoError(t, err)
-	require.True(t, present)
-	require.NotNil(t, value)
-	require.Empty(t, value)
+	check.Require.NoError(t, err)
+	check.Require.True(t, present)
+	check.Require.NotNil(t, value)
+	check.Require.Equal(t, 0, len(value))
 
 	getRes2 := Cmd.Get("missing").Exec(conn)
 	value, present, err = getRes2.Get[[]byte]()
-	require.NoError(t, err)
-	require.False(t, present)
-	require.Nil(t, value)
+	check.Require.NoError(t, err)
+	check.Require.False(t, present)
+	check.Require.Nil(t, value)
 
 	getRes3 := Cmd.Get("key").Exec(conn)
 	value, _, err = getRes3.Get[[]byte]()
-	require.NoError(t, err)
-	require.Equal(t, []byte("PONG"), value)
-	require.NotSame(t, &pongData.raw[1], &value[0])
+	check.Require.NoError(t, err)
+	check.Require.Equal(t, []byte("PONG"), value)
+	check.Require.True(t, &pongData.raw[1] != &value[0], "want distinct pointers")
 }
 
 func TestGetTransfersBulkString(t *testing.T) {
@@ -186,75 +186,75 @@ func TestGetTransfersBulkString(t *testing.T) {
 	const header = "$5\r\n"
 	const bulk = header + payload + "\r\n"
 	conn, err := Dial("tcp", "", dialTestConn("%1\r\n+proto\r\n:3\r\n"+bulk+bulk+"$0\r\n\r\n_\r\n", io.Discard))
-	require.NoError(t, err)
+	check.Require.NoError(t, err)
 
 	result := Cmd.Get("key").Exec(conn)
 	frame := result.base.data.raw
 	text, present, err := result.Get[string]()
-	require.NoError(t, err)
-	require.True(t, present)
-	require.Equal(t, payload, text)
-	require.Same(t, &frame[len(header)], unsafe.StringData(text))
+	check.Require.NoError(t, err)
+	check.Require.True(t, present)
+	check.Require.Equal(t, payload, text)
+	check.Require.True(t, &frame[len(header)] == unsafe.StringData(text), "want identical pointers")
 	_, _, err = result.Get[[]byte]()
-	require.ErrorIs(t, err, ErrResultRead)
+	check.Require.ErrorIs(t, err, ErrResultRead)
 
 	other := Cmd.GetDel("key").Exec(conn)
 	frame = other.base.data.raw
 	copyText, present, err := other.Get[string]()
-	require.NoError(t, err)
-	require.True(t, present)
-	require.Equal(t, payload, copyText)
-	require.NotSame(t, &frame[len(header)], unsafe.StringData(copyText))
+	check.Require.NoError(t, err)
+	check.Require.True(t, present)
+	check.Require.Equal(t, payload, copyText)
+	check.Require.True(t, &frame[len(header)] != unsafe.StringData(copyText), "want distinct pointers")
 
 	getRes := Cmd.Get("empty").Exec(conn)
 	empty, present, err := getRes.Get[string]()
-	require.NoError(t, err)
-	require.True(t, present)
-	require.Empty(t, empty)
+	check.Require.NoError(t, err)
+	check.Require.True(t, present)
+	check.Require.Equal(t, 0, len(empty))
 
 	getRes2 := Cmd.Get("missing").Exec(conn)
 	missing, present, err := getRes2.Get[string]()
-	require.NoError(t, err)
-	require.False(t, present)
-	require.Empty(t, missing)
+	check.Require.NoError(t, err)
+	check.Require.False(t, present)
+	check.Require.Equal(t, 0, len(missing))
 
 	conn.Close()
-	require.Equal(t, payload, text)
+	check.Require.Equal(t, payload, text)
 }
 
 func TestPreparedCommandExecution(t *testing.T) {
 	var wire bytes.Buffer
 	conn, err := Dial("tcp", "", DialProtocol(RESP2), dialTestConn("+OK\r\n+old\r\n*2\r\n$5\r\nvalue\r\n$-1\r\n+PONG\r\n", &wire))
-	require.NoError(t, err)
+	check.Require.NoError(t, err)
 	t.Cleanup(conn.Close)
 
 	set := Cmd.Set("key", "value").NX().PX(10000)
 	other := set.XX().EX(20).Get()
-	require.Empty(t, wire.String())
+	check.Require.Equal(t, 0, len(wire.String()))
 	ctx, cancel := context.WithCancel(t.Context())
 	canceled, err := DialCtx(ctx, "tcp", "", DialProtocol(RESP2), dialTestConn("", &wire))
-	require.NoError(t, err)
+	check.Require.NoError(t, err)
 	t.Cleanup(canceled.Close)
 	cancel()
 	setRes := Cmd.Set("key", "canceled").ExecWithCtx(ctx, canceled)
 	_, _, err = setRes.Get[string]()
-	require.ErrorIs(t, err, context.Canceled)
-	require.Empty(t, wire.String())
+	check.Require.ErrorIs(t, err, context.Canceled)
+	check.Require.Equal(t, 0, len(wire.String()))
 
 	result := set.Exec(conn)
 	status, present, err := result.Get[string]()
-	require.NoError(t, err)
-	require.True(t, present)
-	require.Equal(t, "OK", status)
-	require.Equal(t, "*6\r\n$3\r\nSET\r\n$3\r\nkey\r\n$5\r\nvalue\r\n$2\r\nNX\r\n$2\r\nPX\r\n$5\r\n10000\r\n", wire.String())
+	check.Require.NoError(t, err)
+	check.Require.True(t, present)
+	check.Require.Equal(t, "OK", status)
+	check.Require.Equal(t, "*6\r\n$3\r\nSET\r\n$3\r\nkey\r\n$5\r\nvalue\r\n$2\r\nNX\r\n$2\r\nPX\r\n$5\r\n10000\r\n", wire.String())
 
 	wire.Reset()
 	otherRes := other.Exec(conn)
 	old, present, err := otherRes.Get[string]()
-	require.NoError(t, err)
-	require.True(t, present)
-	require.Equal(t, "old", old)
-	require.Equal(t, "*7\r\n$3\r\nSET\r\n$3\r\nkey\r\n$5\r\nvalue\r\n$2\r\nXX\r\n$3\r\nGET\r\n$2\r\nEX\r\n$2\r\n20\r\n", wire.String())
+	check.Require.NoError(t, err)
+	check.Require.True(t, present)
+	check.Require.Equal(t, "old", old)
+	check.Require.Equal(t, "*7\r\n$3\r\nSET\r\n$3\r\nkey\r\n$5\r\nvalue\r\n$2\r\nXX\r\n$3\r\nGET\r\n$2\r\nEX\r\n$2\r\n20\r\n", wire.String())
 
 	keys := []string{"key", "missing"}
 	mget := Cmd.MGet(keys...)
@@ -262,16 +262,16 @@ func TestPreparedCommandExecution(t *testing.T) {
 	wire.Reset()
 	mgetRes := mget.Exec(conn)
 	values, found, err := mgetRes.MGet[string]()
-	require.NoError(t, err)
-	require.Equal(t, []string{"value", ""}, values)
-	require.Equal(t, []bool{true, false}, found)
-	require.Equal(t, "*3\r\n$4\r\nMGET\r\n$3\r\nkey\r\n$7\r\nmissing\r\n", wire.String())
+	check.Require.NoError(t, err)
+	check.Require.Equal(t, []string{"value", ""}, values)
+	check.Require.Equal(t, []bool{true, false}, found)
+	check.Require.Equal(t, "*3\r\n$4\r\nMGET\r\n$3\r\nkey\r\n$7\r\nmissing\r\n", wire.String())
 
 	pingRes := Cmd.Ping().Exec(conn)
 	pong, present, err := pingRes.Get[string]()
-	require.NoError(t, err)
-	require.True(t, present)
-	require.Equal(t, "PONG", pong)
+	check.Require.NoError(t, err)
+	check.Require.True(t, present)
+	check.Require.Equal(t, "PONG", pong)
 }
 
 type tlsTestConn struct {
@@ -638,7 +638,7 @@ func TestBlankCommand(t *testing.T) {
 		t.Fatalf("Do() returned error %v", err)
 	}
 	reply, err := valuesReply(raw)
-	require.NoError(t, err)
+	check.Require.NoError(t, err)
 	if len(reply) != len(testCommands) {
 		t.Fatalf("len(reply)=%d, want %d", len(reply), len(testCommands))
 	}
@@ -662,8 +662,8 @@ func TestRecvBeforeSend(t *testing.T) {
 		close(done)
 	}()
 	time.Sleep(time.Millisecond)
-	require.NoError(t, c.Send("PING"))
-	require.NoError(t, c.Flush())
+	check.Require.NoError(t, c.Send("PING"))
+	check.Require.NoError(t, c.Flush())
 	<-done
 	_, err = c.Do("")
 	if err != nil {
@@ -679,7 +679,7 @@ func TestError(t *testing.T) {
 	defer c.Close()
 
 	_, err = c.Do("SET", "key", "val")
-	require.NoError(t, err)
+	check.Require.NoError(t, err)
 	_, err = c.Do("HSET", "key", "fld", "val")
 	if err == nil {
 		t.Errorf("Expected err for HSET on string key.")
@@ -699,7 +699,7 @@ func TestReadTimeout(t *testing.T) {
 	defer func() {
 		close(done)
 		for err := range errs {
-			require.NoError(t, err)
+			check.Require.NoError(t, err)
 		}
 	}()
 
@@ -766,8 +766,8 @@ func TestReadTimeout(t *testing.T) {
 	}
 	defer c2.Close()
 
-	require.NoError(t, c2.Send("PING"))
-	require.NoError(t, c2.Flush())
+	check.Require.NoError(t, c2.Send("PING"))
+	check.Require.NoError(t, c2.Flush())
 	_, err = c2.Receive()
 	if err == nil {
 		t.Fatalf("c2.Receive() returned nil, expect error")
@@ -1130,12 +1130,12 @@ func TestExecError(t *testing.T) {
 	// Execute commands that fail before EXEC is called.
 
 	_, err = c.Do("DEL", "k0")
-	require.NoError(t, err)
+	check.Require.NoError(t, err)
 	_, err = c.Do("ZADD", "k0", 0, 0)
-	require.NoError(t, err)
-	require.NoError(t, c.Send("MULTI"))
-	require.NoError(t, c.Send("NOTACOMMAND", "k0", 0, 0))
-	require.NoError(t, c.Send("ZINCRBY", "k0", 0, 0))
+	check.Require.NoError(t, err)
+	check.Require.NoError(t, c.Send("MULTI"))
+	check.Require.NoError(t, c.Send("NOTACOMMAND", "k0", 0, 0))
+	check.Require.NoError(t, c.Send("ZINCRBY", "k0", 0, 0))
 	v, err := c.Do("EXEC")
 	if err == nil {
 		t.Fatalf("EXEC returned values %v, expected error", v)
@@ -1145,45 +1145,45 @@ func TestExecError(t *testing.T) {
 	// returns an error.
 
 	_, err = c.Do("DEL", "k1")
-	require.NoError(t, err)
+	check.Require.NoError(t, err)
 	_, err = c.Do("ZADD", "k1", 0, 0)
-	require.NoError(t, err)
-	require.NoError(t, c.Send("MULTI"))
-	require.NoError(t, c.Send("HSET", "k1", 0, 0))
-	require.NoError(t, c.Send("ZINCRBY", "k1", 0, 0))
+	check.Require.NoError(t, err)
+	check.Require.NoError(t, c.Send("MULTI"))
+	check.Require.NoError(t, c.Send("HSET", "k1", 0, 0))
+	check.Require.NoError(t, c.Send("ZINCRBY", "k1", 0, 0))
 	v, err = c.Do("EXEC")
 	if err != nil {
 		t.Fatalf("EXEC returned error %v", err)
 	}
 
 	vs, err := v.AsArray()
-	require.NoError(t, err)
-	require.Equal(t, 2, vs.Len())
-	require.Error(t, vs.at(0).serverError())
+	check.Require.NoError(t, err)
+	check.Require.Equal(t, 2, vs.Len())
+	check.Require.Error(t, vs.at(0).serverError())
 	score, err := vs.at(1).ToFloat64()
-	require.NoError(t, err)
-	require.Zero(t, score)
+	check.Require.NoError(t, err)
+	check.Require.Zero(t, score)
 
 	// Execute commands that fail after EXEC is called. The second command
 	// returns an error.
 
 	_, err = c.Do("ZADD", "k2", 0, 0)
-	require.NoError(t, err)
-	require.NoError(t, c.Send("MULTI"))
-	require.NoError(t, c.Send("ZINCRBY", "k2", 0, 0))
-	require.NoError(t, c.Send("HSET", "k2", 0, 0))
+	check.Require.NoError(t, err)
+	check.Require.NoError(t, c.Send("MULTI"))
+	check.Require.NoError(t, c.Send("ZINCRBY", "k2", 0, 0))
+	check.Require.NoError(t, c.Send("HSET", "k2", 0, 0))
 	v, err = c.Do("EXEC")
 	if err != nil {
 		t.Fatalf("EXEC returned error %v", err)
 	}
 
 	vs, err = v.AsArray()
-	require.NoError(t, err)
-	require.Equal(t, 2, vs.Len())
+	check.Require.NoError(t, err)
+	check.Require.Equal(t, 2, vs.Len())
 	score, err = vs.at(0).ToFloat64()
-	require.NoError(t, err)
-	require.Zero(t, score)
-	require.Error(t, vs.at(1).serverError())
+	check.Require.NoError(t, err)
+	check.Require.Zero(t, score)
+	check.Require.Error(t, vs.at(1).serverError())
 }
 
 func BenchmarkDoEmpty(b *testing.B) {
@@ -1301,7 +1301,7 @@ func TestReadDeadline(t *testing.T) {
 				}
 				conn, err := DialCtx(ctx, "tcp", "", DialReadTimeout(tc.dialTimeout),
 					DialNetDial(func(string, string) (net.Conn, error) { return raw, nil }))
-				require.NoError(t, err)
+				check.Require.NoError(t, err)
 				t.Cleanup(conn.Close)
 
 				if receive {
@@ -1311,12 +1311,15 @@ func TestReadDeadline(t *testing.T) {
 					result := Cmd.Raw("PING").ExecWithCtx(ctx, conn)
 					err = result.Err()
 				}
-				require.NoError(t, err)
+				check.Require.NoError(t, err)
 
 				if tc.want == 0 {
-					require.True(t, raw.readDeadline.IsZero())
+					check.Require.True(t, raw.readDeadline.IsZero())
 				} else {
-					require.WithinRange(t, raw.readDeadline, start.Add(tc.want), time.Now().Add(tc.want))
+					earliest, latest := start.Add(tc.want), time.Now().Add(tc.want)
+					deadline := raw.readDeadline
+					check.Require.True(t, !deadline.Before(earliest) && !deadline.After(latest),
+						"deadline %v outside [%v, %v]", deadline, earliest, latest)
 				}
 			}
 		})

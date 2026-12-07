@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/stretchr/testify/require"
+	"github.com/lee-ext/redix/test/check"
 )
 
 func TestReadRequest(t *testing.T) {
@@ -14,11 +14,11 @@ func TestReadRequest(t *testing.T) {
 		"*1\r\n$4\r\nPING\r\n"
 	r := bufio.NewReader(strings.NewReader(wire))
 	args, err := readRequest(r)
-	require.NoError(t, err)
-	require.Equal(t, []string{"ECHO", "a\r\n\x00", ""}, args)
+	check.Require.NoError(t, err)
+	check.Require.Equal(t, []string{"ECHO", "a\r\n\x00", ""}, args)
 	args, err = readRequest(r)
-	require.NoError(t, err)
-	require.Equal(t, []string{"PING"}, args)
+	check.Require.NoError(t, err)
+	check.Require.Equal(t, []string{"PING"}, args)
 }
 
 func TestReadInvalidRequest(t *testing.T) {
@@ -32,7 +32,7 @@ func TestReadInvalidRequest(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := readRequest(bufio.NewReader(strings.NewReader(wire)))
-			require.Error(t, err)
+			check.Require.Error(t, err)
 		})
 	}
 }
@@ -40,6 +40,6 @@ func TestReadInvalidRequest(t *testing.T) {
 func TestWriteReply(t *testing.T) {
 	var wire bytes.Buffer
 	err := writeReply(&wire, []any{[]any{int64(0), "ok"}, nil, Error("TRYAGAIN")})
-	require.NoError(t, err)
-	require.Equal(t, "*3\r\n*2\r\n:0\r\n$2\r\nok\r\n$-1\r\n-TRYAGAIN\r\n", wire.String())
+	check.Require.NoError(t, err)
+	check.Require.Equal(t, "*3\r\n*2\r\n:0\r\n$2\r\nok\r\n$-1\r\n-TRYAGAIN\r\n", wire.String())
 }

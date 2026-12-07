@@ -27,7 +27,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/stretchr/testify/require"
+	"github.com/lee-ext/redix/test/check"
 )
 
 const (
@@ -114,95 +114,95 @@ func (d *poolDialer) dialCtx(ctx context.Context) (connWithCtx, error) {
 func TestPoolPipeline(t *testing.T) {
 	d := poolDialer{t: t}
 	pool := &Pool{MaxIdle: 1, MaxActive: 1, dialFn: d.dial}
-	t.Cleanup(func() { require.NoError(t, pool.Close()) })
+	t.Cleanup(func() { check.Require.NoError(t, pool.Close()) })
 	conn := getPoolConn(pool)
 	t.Cleanup(conn.Close)
 
-	require.NoError(t, conn.Send("ECHO", "42"))
-	require.NoError(t, conn.Send("ECHO"))
-	require.NoError(t, conn.Send("ECHO", "tail"))
-	require.NoError(t, conn.Send("EVAL", "return nil", 0))
-	require.NoError(t, conn.Flush())
+	check.Require.NoError(t, conn.Send("ECHO", "42"))
+	check.Require.NoError(t, conn.Send("ECHO"))
+	check.Require.NoError(t, conn.Send("ECHO", "tail"))
+	check.Require.NoError(t, conn.Send("EVAL", "return nil", 0))
+	check.Require.NoError(t, conn.Flush())
 	number, commandError, tail, missing := conn.Receive(), conn.Receive(), conn.Receive(), conn.Receive()
 	d.check("after pipeline", pool, 1, 1, 1)
 
 	value, present, err := number.Get[int64]()
-	require.NoError(t, err)
-	require.True(t, present)
-	require.Equal(t, int64(42), value)
+	check.Require.NoError(t, err)
+	check.Require.True(t, present)
+	check.Require.Equal(t, int64(42), value)
 	_, _, err = commandError.Get[string]()
-	require.ErrorContains(t, err, "wrong number of arguments")
+	check.Require.ErrorContains(t, err, "wrong number of arguments")
 	last, present, err := tail.Get[string]()
-	require.NoError(t, err)
-	require.True(t, present)
-	require.Equal(t, "tail", last)
+	check.Require.NoError(t, err)
+	check.Require.True(t, present)
+	check.Require.Equal(t, "tail", last)
 	empty, present, err := missing.Get[string]()
-	require.NoError(t, err)
-	require.False(t, present)
-	require.Empty(t, empty)
+	check.Require.NoError(t, err)
+	check.Require.False(t, present)
+	check.Require.Equal(t, 0, len(empty))
 	_, err = missing.GetMapFlat[string, string]()
-	require.ErrorIs(t, err, ErrResultRead)
+	check.Require.ErrorIs(t, err, ErrResultRead)
 
-	require.NoError(t, conn.Send("ECHO", "unread"))
-	require.NoError(t, conn.Flush())
+	check.Require.NoError(t, conn.Send("ECHO", "unread"))
+	check.Require.NoError(t, conn.Flush())
 	conn.Close()
 	d.check("after returning connection with unread reply", pool, 1, 1, 0)
 
 	reply, err := cmdOnBorrowed(getPoolConn(pool), "ECHO", "next")
-	require.NoError(t, err)
+	check.Require.NoError(t, err)
 	next, err := stringReply(reply)
-	require.NoError(t, err)
-	require.Equal(t, "next", next)
+	check.Require.NoError(t, err)
+	check.Require.Equal(t, "next", next)
 	d.check("after reusing the connection", pool, 1, 1, 0)
 }
 
 func TestPoolGetConn(t *testing.T) {
-	require.Error(t, (Conn{}).Err())
+	check.Require.Error(t, (Conn{}).Err())
 
 	d := poolDialer{t: t}
 	pool := &Pool{MaxIdle: 1, MaxActive: 1, dialFn: d.dial}
-	t.Cleanup(func() { require.NoError(t, pool.Close()) })
+	t.Cleanup(func() { check.Require.NoError(t, pool.Close()) })
 
 	conn := getPoolConn(pool)
 	t.Cleanup(conn.Close)
-	require.NoError(t, conn.Err())
+	check.Require.NoError(t, conn.Err())
 	result := Cmd.Raw("ECHO", "borrowed").Exec(conn)
-	require.Equal(t, []string{"ECHO"}, d.commands)
-	require.NoError(t, result.Err())
+	check.Require.Equal(t, []string{"ECHO"}, d.commands)
+	check.Require.NoError(t, result.Err())
 
 	exhausted := getPoolConn(pool)
-	require.ErrorIs(t, exhausted.Err(), ErrPoolExhausted)
+	check.Require.ErrorIs(t, exhausted.Err(), ErrPoolExhausted)
 	pingRes := Cmd.Raw("PING").Exec(exhausted)
 	_, _, err := pingRes.Get[string]()
-	require.ErrorIs(t, err, ErrPoolExhausted)
-	require.ErrorIs(t, exhausted.Send("PING"), ErrPoolExhausted)
-	require.ErrorIs(t, exhausted.Flush(), ErrPoolExhausted)
+	check.Require.ErrorIs(t, err, ErrPoolExhausted)
+	check.Require.ErrorIs(t, exhausted.Send("PING"), ErrPoolExhausted)
+	check.Require.ErrorIs(t, exhausted.Flush(), ErrPoolExhausted)
 	_, _, err = exhausted.Receive().Get[string]()
-	require.ErrorIs(t, err, ErrPoolExhausted)
+	check.Require.ErrorIs(t, err, ErrPoolExhausted)
 
 	_, err = PubSub.Subscribe(exhausted, "events")
-	require.ErrorIs(t, err, ErrPoolExhausted)
+	check.Require.ErrorIs(t, err, ErrPoolExhausted)
 	_, err = Stream.Add(exhausted, "events", "*", "user_id", 42)
-	require.ErrorIs(t, err, ErrPoolExhausted)
+	check.Require.ErrorIs(t, err, ErrPoolExhausted)
 
 	conn.Close()
-	require.Error(t, conn.Err())
+	check.Require.Error(t, conn.Err())
 
 	value, present, err := result.Get[string]()
-	require.NoError(t, err)
-	require.True(t, present)
-	require.Equal(t, "borrowed", value)
-	require.Equal(t, []string{"ECHO"}, d.commands)
+	check.Require.NoError(t, err)
+	check.Require.True(t, present)
+	check.Require.Equal(t, "borrowed", value)
+	check.Require.Equal(t, []string{"ECHO"}, d.commands)
 
 	next, err := pool.GetConn()
-	require.NoError(t, err)
+	check.Require.NoError(t, err)
 	t.Cleanup(next.Close)
-	require.NoError(t, next.Send("PING"))
-	require.NoError(t, next.Flush())
+	check.Require.NoError(t, next.Send("PING"))
+	check.Require.NoError(t, next.Flush())
 	pong, present, err := next.Receive().Get[string]()
-	require.NoError(t, err)
-	require.True(t, present)
-	require.Equal(t, "PONG", pong)
+	check.Require.NoError(t, err)
+	check.Require.True(t, present)
+	check.Require.Equal(t, "PONG", pong)
 	next.Close()
 	d.check("after returning both query connections", pool, 1, 1, 0)
 }
@@ -214,18 +214,18 @@ func TestPoolRejectsUnusableDial(t *testing.T) {
 		Wait:      true,
 		dialFn:    func() (connWithCtx, error) { return errorConn{wantErr}, nil },
 	}
-	t.Cleanup(func() { require.NoError(t, pool.Close()) })
+	t.Cleanup(func() { check.Require.NoError(t, pool.Close()) })
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
 
 	query, err := pool.GetConnWithCtx(ctx)
-	require.ErrorIs(t, err, wantErr)
-	require.ErrorIs(t, query.Err(), wantErr)
-	require.Zero(t, pool.ActiveCount())
+	check.Require.ErrorIs(t, err, wantErr)
+	check.Require.ErrorIs(t, query.Err(), wantErr)
+	check.Require.Zero(t, pool.ActiveCount())
 
 	pool.dialFn = func() (connWithCtx, error) { return newConn(&testConn{}, RESP2, 0, 0), nil }
 	query, err = pool.GetConnWithCtx(ctx)
-	require.NoError(t, err)
+	check.Require.NoError(t, err)
 	query.Close()
 }
 
@@ -234,28 +234,28 @@ func TestPoolContextualConnections(t *testing.T) {
 		MaxIdle: 3,
 		dialFn:  func() (connWithCtx, error) { return newConn(&testConn{}, RESP2, 0, 0), nil },
 	}
-	t.Cleanup(func() { require.NoError(t, pool.Close()) })
+	t.Cleanup(func() { check.Require.NoError(t, pool.Close()) })
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 
 	cmd, err := pool.GetConnWithCtx(ctx)
-	require.NoError(t, err)
+	check.Require.NoError(t, err)
 	t.Cleanup(cmd.Close)
 	cancel()
 	getRes := Cmd.Get("key").ExecWithCtx(ctx, cmd)
 	_, _, err = getRes.Get[string]()
-	require.ErrorIs(t, err, context.Canceled)
-	require.ErrorIs(t, cmd.ReceiveWithCtx(ctx).Err(), context.Canceled)
+	check.Require.ErrorIs(t, err, context.Canceled)
+	check.Require.ErrorIs(t, cmd.ReceiveWithCtx(ctx).Err(), context.Canceled)
 	_, err = PubSub.SubscribeWithCtx(ctx, cmd, "events")
-	require.ErrorIs(t, err, context.Canceled)
+	check.Require.ErrorIs(t, err, context.Canceled)
 	_, err = Stream.ReadWithCtx(ctx, cmd, 1, 0, StreamCursor{Key: "events", ID: "0"}).Receive()
-	require.ErrorIs(t, err, context.Canceled)
-	require.NoError(t, cmd.Err())
+	check.Require.ErrorIs(t, err, context.Canceled)
+	check.Require.NoError(t, cmd.Err())
 
 	cmd.Close()
 	_, err = pool.GetConnWithCtx(ctx)
-	require.ErrorIs(t, err, context.Canceled)
-	require.Equal(t, 1, pool.IdleCount())
+	check.Require.ErrorIs(t, err, context.Canceled)
+	check.Require.Equal(t, 1, pool.IdleCount())
 }
 
 func TestPoolCloseUnblocksBorrow(t *testing.T) {
@@ -267,7 +267,7 @@ func TestPoolCloseUnblocksBorrow(t *testing.T) {
 		}
 		query := getPoolConn(pool)
 		defer query.Close()
-		require.NoError(t, query.Err())
+		check.Require.NoError(t, query.Err())
 
 		result := make(chan error, 1)
 		go func() {
@@ -275,8 +275,8 @@ func TestPoolCloseUnblocksBorrow(t *testing.T) {
 			result <- err
 		}()
 		synctest.Wait()
-		require.NoError(t, pool.Close())
-		require.ErrorIs(t, <-result, errPoolClosed)
+		check.Require.NoError(t, pool.Close())
+		check.Require.ErrorIs(t, <-result, errPoolClosed)
 	})
 }
 
@@ -333,12 +333,12 @@ func TestPoolReuse(t *testing.T) {
 	for i := 0; i < 10; i++ {
 		c1 := getPoolConn(p).conn
 		_, err := c1.Do("PING")
-		require.NoError(t, err)
+		check.Require.NoError(t, err)
 		c2 := getPoolConn(p).conn
 		_, err = c2.Do("PING")
-		require.NoError(t, err)
-		require.NoError(t, c1.Close())
-		require.NoError(t, c2.Close())
+		check.Require.NoError(t, err)
+		check.Require.NoError(t, c1.Close())
+		check.Require.NoError(t, c2.Close())
 	}
 
 	d.check("before close", p, 2, 2, 0)
@@ -357,16 +357,16 @@ func TestPoolMaxIdle(t *testing.T) {
 	for i := 0; i < 10; i++ {
 		c1 := getPoolConn(p).conn
 		_, err := c1.Do("PING")
-		require.NoError(t, err)
+		check.Require.NoError(t, err)
 		c2 := getPoolConn(p).conn
 		_, err = c2.Do("PING")
-		require.NoError(t, err)
+		check.Require.NoError(t, err)
 		c3 := getPoolConn(p).conn
 		_, err = c3.Do("PING")
-		require.NoError(t, err)
-		require.NoError(t, c1.Close())
-		require.NoError(t, c2.Close())
-		require.NoError(t, c3.Close())
+		check.Require.NoError(t, err)
+		check.Require.NoError(t, c1.Close())
+		check.Require.NoError(t, c2.Close())
+		check.Require.NoError(t, c3.Close())
 	}
 	d.check("before close", p, 12, 2, 0)
 	p.Close()
@@ -383,7 +383,7 @@ func TestPoolError(t *testing.T) {
 
 	c := getPoolConn(p).conn
 	_, err := c.Do("ERR", io.EOF)
-	require.NoError(t, err)
+	check.Require.NoError(t, err)
 	if c.Err() == nil {
 		t.Errorf("expected c.Err() != nil")
 	}
@@ -391,7 +391,7 @@ func TestPoolError(t *testing.T) {
 
 	c = getPoolConn(p).conn
 	_, err = c.Do("ERR", io.EOF)
-	require.NoError(t, err)
+	check.Require.NoError(t, err)
 	c.Close()
 
 	d.check(".", p, 2, 0, 0)
@@ -407,13 +407,13 @@ func TestPoolClose(t *testing.T) {
 
 	c1 := getPoolConn(p).conn
 	_, err := c1.Do("PING")
-	require.NoError(t, err)
+	check.Require.NoError(t, err)
 	c2 := getPoolConn(p).conn
 	_, err = c2.Do("PING")
-	require.NoError(t, err)
+	check.Require.NoError(t, err)
 	c3 := getPoolConn(p).conn
 	_, err = c3.Do("PING")
-	require.NoError(t, err)
+	check.Require.NoError(t, err)
 
 	c1.Close()
 	if _, err := c1.Do("PING"); err == nil {
@@ -486,7 +486,7 @@ func TestPoolIdleTimeout(t *testing.T) {
 
 	c := getPoolConn(p).conn
 	_, err := c.Do("PING")
-	require.NoError(t, err)
+	check.Require.NoError(t, err)
 	c.Close()
 
 	d.check("1", p, 1, 1, 0)
@@ -495,7 +495,7 @@ func TestPoolIdleTimeout(t *testing.T) {
 
 	c = getPoolConn(p).conn
 	_, err = c.Do("PING")
-	require.NoError(t, err)
+	check.Require.NoError(t, err)
 	c.Close()
 
 	d.check("2", p, 2, 1, 0)
@@ -516,7 +516,7 @@ func TestPoolMaxLifetime(t *testing.T) {
 
 	c := getPoolConn(p).conn
 	_, err := c.Do("PING")
-	require.NoError(t, err)
+	check.Require.NoError(t, err)
 	c.Close()
 
 	d.check("1", p, 1, 1, 0)
@@ -525,7 +525,7 @@ func TestPoolMaxLifetime(t *testing.T) {
 
 	c = getPoolConn(p).conn
 	_, err = c.Do("PING")
-	require.NoError(t, err)
+	check.Require.NoError(t, err)
 	c.Close()
 
 	d.check("2", p, 2, 1, 0)
@@ -543,7 +543,7 @@ func TestPoolConcurrenSendReceive(t *testing.T) {
 		_, err := c.Receive()
 		done <- err
 	}()
-	require.NoError(t, c.Send("PING"))
+	check.Require.NoError(t, c.Send("PING"))
 	c.Flush()
 	err := <-done
 	if err != nil {
@@ -579,39 +579,39 @@ func TestPoolBorrowCheck(t *testing.T) {
 			start := time.Now()
 			lastUsed := start
 			checks := 0
-			check := func(ctx context.Context, c Conn, idleSince time.Time) error {
+			checkBorrow := func(ctx context.Context, c Conn, idleSince time.Time) error {
 				checks++
-				require.True(t, idleSince.After(lastUsed))
-				require.False(t, idleSince.After(time.Now()))
+				check.Require.True(t, idleSince.After(lastUsed))
+				check.Require.False(t, idleSince.After(time.Now()))
 				lastUsed = idleSince
 				if tc.checkErr != nil {
 					return tc.checkErr
 				}
 				pingRes := Cmd.Raw("PING").ExecWithCtx(ctx, c)
 				err := pingRes.Err()
-				require.NoError(t, err)
+				check.Require.NoError(t, err)
 				return err
 			}
 			if tc.withCtx {
 				p.TestOnBorrowCtx = func(borrowCtx context.Context, c Conn, idleSince time.Time) error {
-					require.Equal(t, ctx, borrowCtx)
-					return check(borrowCtx, c, idleSince)
+					check.Require.Equal(t, ctx, borrowCtx)
+					return checkBorrow(borrowCtx, c, idleSince)
 				}
 			} else {
 				p.TestOnBorrow = func(c Conn, idleSince time.Time) error {
-					return check(baseCtx(), c, idleSince)
+					return checkBorrow(baseCtx(), c, idleSince)
 				}
 			}
 
 			for range 10 {
 				conn, err := p.GetConnWithCtx(ctx)
-				require.NoError(t, err)
+				check.Require.NoError(t, err)
 				pingRes := Cmd.Raw("PING").Exec(conn)
 				pingErr := pingRes.Err()
 				conn.Close()
-				require.NoError(t, pingErr)
+				check.Require.NoError(t, pingErr)
 			}
-			require.Equal(t, 9, checks)
+			check.Require.Equal(t, 9, checks)
 			d.check("after repeated borrowing", p, tc.wantDials, 1, 0)
 		})
 	}
@@ -624,18 +624,18 @@ func TestPoolBorrowCheck(t *testing.T) {
 		defer p.Close()
 
 		conn, err := p.GetConnWithCtx(ctx)
-		require.NoError(t, err)
+		check.Require.NoError(t, err)
 		conn.Close()
 
 		p.TestOnBorrowCtx = func(ctx context.Context, c Conn, _ time.Time) error {
 			cancel()
 			pingRes := Cmd.Raw("PING").ExecWithCtx(ctx, c)
 			err := pingRes.Err()
-			require.ErrorIs(t, err, context.Canceled)
+			check.Require.ErrorIs(t, err, context.Canceled)
 			return err
 		}
 		_, err = p.GetConnWithCtx(ctx)
-		require.ErrorIs(t, err, context.Canceled)
+		check.Require.ErrorIs(t, err, context.Canceled)
 		d.check("after canceled borrow", p, 2, 0, 0)
 	})
 }
@@ -651,10 +651,10 @@ func TestPoolMaxActive(t *testing.T) {
 
 	c1 := getPoolConn(p).conn
 	_, err := c1.Do("PING")
-	require.NoError(t, err)
+	check.Require.NoError(t, err)
 	c2 := getPoolConn(p).conn
 	_, err = c2.Do("PING")
-	require.NoError(t, err)
+	check.Require.NoError(t, err)
 
 	d.check("1", p, 2, 2, 2)
 
@@ -689,10 +689,10 @@ func TestPoolWaitStats(t *testing.T) {
 
 	c1 := getPoolConn(p).conn
 	_, err := c1.Do("PING")
-	require.NoError(t, err)
+	check.Require.NoError(t, err)
 	c2 := getPoolConn(p).conn
 	_, err = c2.Do("PING")
-	require.NoError(t, err)
+	check.Require.NoError(t, err)
 
 	d.checkAll("1", p, 2, 2, 2, 0, 0)
 
@@ -720,7 +720,7 @@ func TestPoolMonitorCleanup(t *testing.T) {
 	defer p.Close()
 
 	c := getPoolConn(p).conn
-	require.NoError(t, c.Send("MONITOR"))
+	check.Require.NoError(t, c.Send("MONITOR"))
 	c.Close()
 
 	d.check("", p, 1, 0, 0)
@@ -736,7 +736,7 @@ func TestPoolPubSubCleanup(t *testing.T) {
 	defer p.Close()
 
 	c := getPoolConn(p).conn
-	require.NoError(t, c.Send("SUBSCRIBE", "x"))
+	check.Require.NoError(t, c.Send("SUBSCRIBE", "x"))
 	c.Close()
 
 	want := []string{"SUBSCRIBE", "UNSUBSCRIBE", "PUNSUBSCRIBE", "ECHO"}
@@ -746,7 +746,7 @@ func TestPoolPubSubCleanup(t *testing.T) {
 	d.commands = nil
 
 	c = getPoolConn(p).conn
-	require.NoError(t, c.Send("PSUBSCRIBE", "x*"))
+	check.Require.NoError(t, c.Send("PSUBSCRIBE", "x*"))
 	c.Close()
 
 	want = []string{"PSUBSCRIBE", "UNSUBSCRIBE", "PUNSUBSCRIBE", "ECHO"}
@@ -767,9 +767,9 @@ func TestPoolTransactionCleanup(t *testing.T) {
 
 	c := getPoolConn(p).conn
 	_, err := c.Do("WATCH", "key")
-	require.NoError(t, err)
+	check.Require.NoError(t, err)
 	_, err = c.Do("PING")
-	require.NoError(t, err)
+	check.Require.NoError(t, err)
 	c.Close()
 
 	want := []string{"WATCH", "PING", "UNWATCH"}
@@ -780,11 +780,11 @@ func TestPoolTransactionCleanup(t *testing.T) {
 
 	c = getPoolConn(p).conn
 	_, err = c.Do("WATCH", "key")
-	require.NoError(t, err)
+	check.Require.NoError(t, err)
 	_, err = c.Do("UNWATCH")
-	require.NoError(t, err)
+	check.Require.NoError(t, err)
 	_, err = c.Do("PING")
-	require.NoError(t, err)
+	check.Require.NoError(t, err)
 	c.Close()
 
 	want = []string{"WATCH", "UNWATCH", "PING"}
@@ -795,11 +795,11 @@ func TestPoolTransactionCleanup(t *testing.T) {
 
 	c = getPoolConn(p).conn
 	_, err = c.Do("WATCH", "key")
-	require.NoError(t, err)
+	check.Require.NoError(t, err)
 	_, err = c.Do("MULTI")
-	require.NoError(t, err)
+	check.Require.NoError(t, err)
 	_, err = c.Do("PING")
-	require.NoError(t, err)
+	check.Require.NoError(t, err)
 	c.Close()
 
 	want = []string{"WATCH", "MULTI", "PING", "DISCARD"}
@@ -810,13 +810,13 @@ func TestPoolTransactionCleanup(t *testing.T) {
 
 	c = getPoolConn(p).conn
 	_, err = c.Do("WATCH", "key")
-	require.NoError(t, err)
+	check.Require.NoError(t, err)
 	_, err = c.Do("MULTI")
-	require.NoError(t, err)
+	check.Require.NoError(t, err)
 	_, err = c.Do("DISCARD")
-	require.NoError(t, err)
+	check.Require.NoError(t, err)
 	_, err = c.Do("PING")
-	require.NoError(t, err)
+	check.Require.NoError(t, err)
 	c.Close()
 
 	want = []string{"WATCH", "MULTI", "DISCARD", "PING"}
@@ -827,13 +827,13 @@ func TestPoolTransactionCleanup(t *testing.T) {
 
 	c = getPoolConn(p).conn
 	_, err = c.Do("WATCH", "key")
-	require.NoError(t, err)
+	check.Require.NoError(t, err)
 	_, err = c.Do("MULTI")
-	require.NoError(t, err)
+	check.Require.NoError(t, err)
 	_, err = c.Do("EXEC")
-	require.NoError(t, err)
+	check.Require.NoError(t, err)
 	_, err = c.Do("PING")
-	require.NoError(t, err)
+	check.Require.NoError(t, err)
 	c.Close()
 
 	want = []string{"WATCH", "MULTI", "EXEC", "PING"}
@@ -1121,10 +1121,10 @@ func TestWaitPoolDialers(t *testing.T) {
 			expired, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
 			defer cancel()
 			_, err := p.GetConnWithCtx(expired)
-			require.ErrorIs(t, err, context.DeadlineExceeded)
+			check.Require.ErrorIs(t, err, context.DeadlineExceeded)
 
 			conn, err := p.GetConnWithCtx(t.Context())
-			require.NoError(t, err)
+			check.Require.NoError(t, err)
 			conn.Close()
 			d.check("after borrowing", p, 1, 1, 0)
 		})
@@ -1187,7 +1187,7 @@ func TestWaitPoolGetCanceledContext(t *testing.T) {
 			defer p.Close()
 
 			conn, err := p.GetConnWithCtx(t.Context())
-			require.NoError(t, err)
+			check.Require.NoError(t, err)
 			t.Cleanup(conn.Close)
 			if tc.idle {
 				conn.Close()
@@ -1196,14 +1196,14 @@ func TestWaitPoolGetCanceledContext(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			cancel()
 			_, err = p.GetConnWithCtx(ctx)
-			require.ErrorIs(t, err, context.Canceled)
+			check.Require.ErrorIs(t, err, context.Canceled)
 		})
 	}
 }
 
 func TestWaitPoolGetAfterClose(t *testing.T) {
 	p := &Pool{MaxIdle: 1, MaxActive: 1, Wait: true}
-	require.NoError(t, p.Close())
+	check.Require.NoError(t, p.Close())
 	_, err := p.GetConnWithCtx(t.Context())
-	require.ErrorIs(t, err, errPoolClosed)
+	check.Require.ErrorIs(t, err, errPoolClosed)
 }

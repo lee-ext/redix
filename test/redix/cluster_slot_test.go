@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
+	"github.com/lee-ext/redix/test/check"
 )
 
 func TestSlot(t *testing.T) {
@@ -41,7 +41,7 @@ func TestSlot(t *testing.T) {
 
 	for _, c := range cases {
 		got := Slot(c.in)
-		assert.Equal(t, c.out, got, c.in)
+		check.Assert.Equal(t, c.out, got, c.in)
 	}
 }
 
@@ -71,7 +71,7 @@ func TestSplitBySlot(t *testing.T) {
 			exp[i] = strings.Split(o, ",")
 		}
 
-		assert.Equal(t, exp, got, c.in)
+		check.Assert.Equal(t, exp, got, c.in)
 		t.Logf("%#v", got)
 	}
 }
