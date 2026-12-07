@@ -234,9 +234,9 @@ func testDataTypes(t *testing.T, protocol redix.Protocol) {
 		check.Require.NoError(t, err)
 		check.Require.Equal(t, 2, len(results))
 		want := []struct {
-			member     string
-			distKM float64
-			lng, lat   float64
+			member   string
+			distKM   float64
+			lng, lat float64
 		}{
 			{"Palermo", 0, palermoLng, palermoLat},
 			{"Catania", 166.2742, cataniaLng, cataniaLat},
