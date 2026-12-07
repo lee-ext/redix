@@ -13,9 +13,6 @@ import (
 // ErrNil indicates that a reply value is null.
 var ErrNil = errors.New("redix: nil returned")
 
-// IsNilErr reports whether err is or wraps ErrNil.
-func IsNilErr(err error) bool { return errors.Is(err, ErrNil) }
-
 var (
 	respCRLF              = []byte{'\r', '\n'}
 	respStreamEnd         = []byte{'.', '\r', '\n'}

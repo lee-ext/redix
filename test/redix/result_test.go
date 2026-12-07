@@ -3,6 +3,7 @@
 package redix
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/lee-ext/redix/test/check"
@@ -59,6 +60,16 @@ func TestResultNullAndEmptyArrays(t *testing.T) {
 	rows, err := receivedRes(nullData, nil).MGetT2[string, int64]()
 	check.Require.NoError(t, err)
 	check.Require.Nil(t, rows)
+
+	wrappedNil := fmt.Errorf("decode: %w", ErrNil)
+	value, found, err := receivedRes(Value{}, wrappedNil).Get[string]()
+	check.Require.NoError(t, err)
+	check.Require.False(t, found)
+	check.Require.Zero(t, value)
+	values, present, err = receivedRes(Value{}, wrappedNil).MGet[string]()
+	check.Require.NoError(t, err)
+	check.Require.Nil(t, values)
+	check.Require.Nil(t, present)
 
 	values, present, err = receivedRes(empty, nil).MGet[string]()
 	check.Require.NoError(t, err)

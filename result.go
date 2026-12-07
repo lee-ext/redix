@@ -85,7 +85,7 @@ func (r replyData) arrayReply() (ArrayView, error) {
 	if err == nil {
 		array, err = r.data.AsArray()
 	}
-	if IsNilErr(err) {
+	if errors.Is(err, ErrNil) {
 		return ArrayView{}, nil
 	}
 	return array, err
@@ -152,7 +152,7 @@ func (r *BaseRes) Get[T RedisType]() (T, bool, error) {
 	}
 	if err != nil {
 		var zero T
-		if IsNilErr(err) {
+		if errors.Is(err, ErrNil) {
 			return zero, false, nil
 		}
 		return zero, false, err

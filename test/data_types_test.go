@@ -1,20 +1,12 @@
 package test
 
 import (
-	"fmt"
 	"strconv"
 	"testing"
 
 	"github.com/lee-ext/redix"
 	"github.com/lee-ext/redix/test/check"
 )
-
-func TestIsNilErr(t *testing.T) {
-	check.Require.True(t, redix.IsNilErr(redix.ErrNil))
-	check.Require.True(t, redix.IsNilErr(fmt.Errorf("decode: %w", redix.ErrNil)))
-	check.Require.False(t, redix.IsNilErr(nil))
-	check.Require.False(t, redix.IsNilErr(strconv.ErrSyntax))
-}
 
 // TestDataTypes runs against a local Redis or Valkey instance.
 func TestDataTypes(t *testing.T) {
