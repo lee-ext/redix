@@ -235,7 +235,7 @@ func testDataTypes(t *testing.T, protocol redix.Protocol) {
 		check.Require.Equal(t, 2, len(results))
 		want := []struct {
 			member     string
-			distanceKM float64
+			distKM float64
 			lng, lat   float64
 		}{
 			{"Palermo", 0, palermoLng, palermoLat},
@@ -246,7 +246,7 @@ func testDataTypes(t *testing.T, protocol redix.Protocol) {
 			member, distanceKM, pos := row.D()
 			check.Require.Equal(t, [3]bool{true, true, true}, present)
 			check.Require.Equal(t, want[i].member, member)
-			check.Require.InDelta(t, want[i].distanceKM, distanceKM, 0.01)
+			check.Require.InDelta(t, want[i].distKM, distanceKM, 0.01)
 			check.Require.InDelta(t, want[i].lng, pos.Lng, 0.00001)
 			check.Require.InDelta(t, want[i].lat, pos.Lat, 0.00001)
 		}
