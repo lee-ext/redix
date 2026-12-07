@@ -1,6 +1,6 @@
-# redix
+# redix AI guide
 
-Go 1.27+ Redis and Valkey client for standalone and cluster deployments. Applications import `github.com/lee-ext/redix`.
+`github.com/lee-ext/redix` is a Go 1.27+ Redis and Valkey client for standalone and cluster deployments. See [README.md](README.md) for examples and [ROADMAP.md](ROADMAP.md) for pending work.
 
 ## Connections and commands
 
@@ -17,4 +17,24 @@ Go 1.27+ Redis and Valkey client for standalone and cluster deployments. Applica
 - Use `redix.Stream.ReadWithCtx(ctx, conn, count, block, cursors...)` or `Stream.ReadGroup` to create a receiver. Call `Receive()` to read and advance its cursors. `SetBlock` controls the server wait time for the next read. Acknowledge group messages with `Stream.Ack`.
 - Stream metadata and management methods accept the connection and context directly. Decode entry fields with `msg.GetField[T](name)`.
 
-See [README.md](README.md) for examples and [ROADMAP.md](ROADMAP.md) for pending work. Run local tests in Docker with Valkey. Make `valkey-server` available as `redis-server` for the test fixtures and run `go test -race ./...`.
+## Source map
+
+| Area | Start here |
+| --- | --- |
+| Commands | `cmd_*.go` for builders by family, `cmd_base.go` for shared builders and typed results, `cmd.go` for `Cmd.Raw` |
+| Connections | `conn.go` for dialing and wire I/O, `pool.go` for borrowing and returning connections |
+| Cluster | `cluster.go` for node pools, `cluster_topology.go` for discovery, `cluster_slot.go` for hashing, `cluster_conn.go` for routing and binding, `cluster_retry.go` for retries |
+| RESP and replies | `resp2.go` and `resp3.go` for parsing, `resp_frame.go` for frame storage, `value.go` for reply views, `result.go` and `tuple.go` for typed conversion |
+| Stateful APIs | `pipe.go`, `script.go`, `pubsub.go`, and `stream.go` |
+
+## Implementation checks
+
+- For builder changes, check argument order in direct execution and pipelines, the typed decoder, and cluster key positions where relevant. Builders copy argument slices shallowly. Keep mutable arguments stable during execution.
+- For decoder changes, check RESP2 and RESP3 reply shapes and preserve the distinction between null replies and empty collections.
+- `Value` and `ArrayView` share read-only reply bytes. Keep pooled frame storage separate from returned views.
+
+## Verification
+
+- Command builder tests use a mock server in `test/cmd_build_test.go`. Run `go test ./test -run '^TestCommandBuilder'`.
+- White-box tests live in `test/redix/`. Run `go test ./test -run '^TestWhitebox$'` to compile them alongside the production package through a Go overlay.
+- Run `go test -race ./...` with `redis-server` on `PATH` to match CI. For local Valkey tests, make `valkey-server` available under that name. See the [README test section](README.md#tests) for integration tests that use an authenticated server.
