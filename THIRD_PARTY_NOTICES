@@ -1,3 +1,8 @@
+Portions of the cluster client and its tests are derived from redisc.
+https://github.com/mna/redisc
+
+BSD 3-Clause License
+
 Copyright (c) 2016, Martin Angers
 All rights reserved.
 

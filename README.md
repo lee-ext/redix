@@ -276,4 +276,4 @@ See [CONTRIBUTING.md](.github/CONTRIBUTING.md).
 
 ## License
 
-redix is licensed under the [Apache License, Version 2.0](LICENSE). See [LICENSES](LICENSES) for third-party license notices.
+[Apache-2.0](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES)
