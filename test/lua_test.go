@@ -24,11 +24,11 @@ func TestLuaScript(t *testing.T) {
 				check.Require.NoError(t, err)
 			})
 
-			script := redix.Script.Lua(1, `
+			script := redix.Script.Lua(`
 local previous = tonumber(redis.call("GET", KEYS[1]) or "0")
 local current = redis.call("INCRBY", KEYS[1], ARGV[1])
 return {previous, current}
-`)
+`, 1)
 
 			result := redix.Cmd.Eval(script, key, 3).ExecWithCtx(ctx, conn)
 			counts, present, err := result.GetT2[int64, int64]()

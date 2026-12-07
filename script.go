@@ -39,14 +39,14 @@ var errNilScript = errors.New("redix: nil script")
 
 // Lua creates a script. If keyCount is negative, pass the key count before the
 // keys and arguments when executing or sending the script.
-func (_ScriptAPI) Lua(keyCount int, src string) *LuaScript {
+func (_ScriptAPI) Lua(src string, keyCount int) *LuaScript {
 	hash := sha1.Sum([]byte(src))
 	return &LuaScript{keyCount: keyCount, src: src, hash: hex.EncodeToString(hash[:])}
 }
 
 // NewScript creates a Lua script using Script.Lua.
 func NewScript(keyCount int, src string) *LuaScript {
-	return Script.Lua(keyCount, src)
+	return Script.Lua(src, keyCount)
 }
 
 func (s *LuaScript) args(spec string, keysAndArgs []any) []any {

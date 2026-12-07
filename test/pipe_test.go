@@ -31,7 +31,7 @@ func TestPipeReceiver(t *testing.T) {
 				redix.Cmd.Set(key, "Ada").NX(),
 				redix.Cmd.Incr(key),
 				redix.Cmd.Get(key),
-				redix.Cmd.Eval(redix.Script.Lua(0, "return 7")),
+				redix.Cmd.Eval(redix.Script.Lua("return 7", 0)),
 			).SendWithCtx(ctx, conn)
 			check.Require.NoError(t, err)
 			check.Require.Equal(t, 4, recv.Remaining())

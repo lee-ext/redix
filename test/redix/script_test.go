@@ -52,7 +52,7 @@ func TestScript(t *testing.T) {
 	conn := Conn{conn: raw}
 	defer conn.Close()
 
-	script := Script.Lua(2, "--"+rand.Text()+"\nreturn {KEYS[1], KEYS[2], ARGV[1], ARGV[2]}")
+	script := Script.Lua("--"+rand.Text()+"\nreturn {KEYS[1], KEYS[2], ARGV[1], ARGV[2]}", 2)
 	args := []any{"key1", "key2", "arg1", "arg2"}
 	want := []string{"key1", "key2", "arg1", "arg2"}
 
@@ -82,7 +82,7 @@ func TestEval(t *testing.T) {
 	conn := Conn{conn: raw}
 	defer conn.Close()
 
-	script := Script.Lua(-1, "--"+rand.Text()+"\nreturn {KEYS[1], tonumber(ARGV[1])}")
+	script := Script.Lua("--"+rand.Text()+"\nreturn {KEYS[1], tonumber(ARGV[1])}", -1)
 	key := "lua:test"
 	scriptRes := Cmd.Raw("SCRIPT", "EXISTS", script.Hash()).Exec(conn)
 	hasScript, present, err := scriptRes.MGet[bool]()

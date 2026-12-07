@@ -179,7 +179,7 @@ For sharded Pub/Sub, start with `redix.PubSub.SSubscribe`, use `SUnsubscribe` on
 This script increments several hash fields and appends a pair for each field and its new count. The local `insert` alias appends to the reply array when called with two arguments. [Lua 5.1 table library](https://www.lua.org/manual/5.1/manual.html#5.5)
 
 ```go
-script := redix.Script.Lua(1, `
+script := redix.Script.Lua(`
 local insert = table.insert
 local rows = {}
 for i = 1, #ARGV, 2 do
@@ -188,7 +188,7 @@ for i = 1, #ARGV, 2 do
     insert(rows, {field, count})
 end
 return rows
-`)
+`, 1)
 conn, err := pool.GetConnWithCtx(ctx)
 if err != nil {
 	log.Print(err)

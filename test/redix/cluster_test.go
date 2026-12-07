@@ -773,11 +773,11 @@ func runStreamCommands(t *testing.T, c *Cluster) {
 
 func runScriptCommands(t *testing.T, c *Cluster) {
 	const key1, key2 = "scr{a}1", "scr{a}2"
-	script := Script.Lua(2, `
+	script := Script.Lua(`
 		redis.call("SET", KEYS[1], ARGV[1])
 		redis.call("SET", KEYS[2], ARGV[2])
 		return 1
-	`)
+	`, 2)
 
 	conn := getConn(c)
 	defer conn.Close()

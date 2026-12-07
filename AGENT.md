@@ -8,7 +8,7 @@ Go 1.27+ Redis and Valkey client for standalone and cluster deployments. Applica
 - Connections default to RESP3. Use `redix.DialProtocol(redix.RESP2)` to select RESP2.
 - Build a command with `redix.Cmd`, then call `Exec(conn)` or `ExecWithCtx(ctx, conn)` and assign the returned value to a variable. For example, `redix.Cmd.Set(key, value).NX().PX(10_000).Exec(conn)` returns a `OneRes`. Use `redix.Cmd.Raw(cmd, args...).Exec(conn)` for the full `BaseRes` API.
 - Keep a single variable for each command result and pass its address if needed. Use each result from one goroutine at a time. A subsequent decode returns `ErrResultRead`. Check the presence flag from `Get[T]()` for a null reply. Use `MGet[T]()` for arrays, `GetT2` through `GetT8` for tuples, `MGetTN` or `MGetTNFlat` for rows, and `GetMap` or `GetMapFlat` for maps.
-- Use `redix.Pipe.Batch(cmds...).Send(conn)` and read each reply with the returned receiver. Create Lua scripts with `redix.Script.Lua(keyCount, source)` and execute them with `redix.Cmd.Eval(script, keysAndArgs...).Exec(conn)`.
+- Use `redix.Pipe.Batch(cmds...).Send(conn)` and read each reply with the returned receiver. Create Lua scripts with `redix.Script.Lua(source, keyCount)` and execute them with `redix.Cmd.Eval(script, keysAndArgs...).Exec(conn)`.
 - A cluster connection selects a node on first use. Call `conn.Bind(keys...)` before a pipeline or transaction when the keys determine the node. Multi-key commands require keys in the same slot.
 
 ## Pub/Sub and Streams
