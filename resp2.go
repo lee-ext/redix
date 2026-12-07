@@ -1,0 +1,263 @@
+// Copyright 2012 Gary Burd
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package redix
+
+import (
+	"bufio"
+	"bytes"
+	"io"
+	"strconv"
+)
+
+const (
+	maxRESPDepth          = 512
+	maxDirectBulkPrealloc = 16 * 1024 * 1024
+)
+
+type protocolError string
+
+func (e protocolError) Error() string {
+	return "redix: " + string(e) + " (possible server error or unsupported concurrent read by application)"
+}
+
+var (
+	okData        = Value{raw: []byte("+OK\r\n")}
+	pongData      = Value{raw: []byte("+PONG\r\n")}
+	nullData      = Value{raw: []byte("$-1\r\n")}
+	resp3NullData = Value{raw: []byte("_\r\n")}
+	trueData      = Value{raw: []byte("#t\r\n")}
+	falseData     = Value{raw: []byte("#f\r\n")}
+	zeroIntData   = Value{raw: []byte(":0\r\n")}
+	oneIntData    = Value{raw: []byte(":1\r\n")}
+	negOneIntData = Value{raw: []byte(":-1\r\n")}
+)
+
+func readRESP2(reader *bufio.Reader) (Value, error) {
+	return readRESPReply(reader, false)
+}
+
+func readRESPReply(reader *bufio.Reader, resp3 bool) (Value, error) {
+	line, err := reader.ReadSlice('\n')
+	if err == nil {
+		switch stringView(line) {
+		case "+OK\r\n":
+			return okData, nil
+		case "+PONG\r\n":
+			return pongData, nil
+		case "$-1\r\n":
+			return nullData, nil
+		case ":0\r\n":
+			return zeroIntData, nil
+		case ":1\r\n":
+			return oneIntData, nil
+		case ":-1\r\n":
+			return negOneIntData, nil
+		case "_\r\n":
+			if resp3 {
+				return resp3NullData, nil
+			}
+		case "#t\r\n":
+			if resp3 {
+				return trueData, nil
+			}
+		case "#f\r\n":
+			if resp3 {
+				return falseData, nil
+			}
+		}
+		if len(line) >= 3 && line[0] == ':' && line[len(line)-2] == '\r' {
+			return Value{raw: bytes.Clone(line)}, nil
+		}
+		if len(line) >= 4 && line[0] == '$' && line[1] != '?' && line[len(line)-2] == '\r' {
+			length, err := parseRESPLength(line[1 : len(line)-2])
+			if err != nil {
+				return Value{}, err
+			}
+			if length <= maxDirectBulkPrealloc {
+				return readDirectBulk(reader, line, length)
+			}
+		}
+	}
+
+	var frame respFrame
+	defer frame.release()
+	if err := readRESPValue(reader, &frame, line, err, resp3, 0); err != nil {
+		return Value{}, err
+	}
+	return Value{raw: frame.copyBytes(0, frame.size)}, nil
+}
+
+// readRESPFrame reads one value into frame, preserving its wire encoding.
+func readRESPFrame(reader *bufio.Reader, frame *respFrame, resp3 bool, depth int) error {
+	if depth > maxRESPDepth {
+		return protocolError("reply nesting is too deep")
+	}
+	line, err := reader.ReadSlice('\n')
+	return readRESPValue(reader, frame, line, err, resp3, depth)
+}
+
+func readRESPValue(reader *bufio.Reader, frame *respFrame, line []byte, readErr error, resp3 bool, depth int) error {
+	line, err := readRESPLine(reader, frame, line, readErr)
+	if err != nil {
+		return err
+	}
+
+	kind, payload := DataKind(line[0]), line[1:]
+	switch kind {
+	case KindSimpleStr, KindSimpleErr, KindInt64:
+		return nil
+	case KindBulkStr, KindArray:
+		switch stringView(payload) {
+		case "-1":
+			return nil
+		case "?":
+			if resp3 {
+				if kind == KindBulkStr {
+					return readRESP3Chunks(reader, frame)
+				}
+				return readRESPItems(reader, frame, kind, resp3Streamed, true, depth)
+			}
+		}
+		length, err := parseRESPLength(payload)
+		if err != nil {
+			return err
+		}
+		if kind == KindBulkStr {
+			return readRESPBlob(reader, frame, length)
+		}
+		return readRESPItems(reader, frame, kind, length, resp3, depth)
+	default:
+		if !resp3 {
+			return protocolError("unexpected response line")
+		}
+		return readRESP3Extra(reader, frame, kind, payload, depth)
+	}
+}
+
+// readRESPLine preserves the wire bytes. The returned header is for immediate
+// parsing and may refer to the reader's buffer.
+func readRESPLine(reader *bufio.Reader, frame *respFrame, line []byte, err error) ([]byte, error) {
+	if err == nil {
+		end := len(line) - 2
+		if end < 1 || line[end] != '\r' {
+			return nil, protocolError("bad response line terminator")
+		}
+		frame.append(line)
+		return line[:end], nil
+	}
+
+	start := frame.size
+	for err == bufio.ErrBufferFull {
+		frame.append(line)
+		line, err = reader.ReadSlice('\n')
+	}
+	if err != nil {
+		return nil, err
+	}
+	frame.append(line)
+	end := frame.size - 2
+	if end <= start || frame.byteAt(end) != '\r' {
+		return nil, protocolError("bad response line terminator")
+	}
+	switch DataKind(frame.byteAt(start)) {
+	case KindSimpleStr, KindSimpleErr, KindInt64:
+		// These types need only the prefix while framing the reply.
+		end = start + 1
+	}
+	return frame.copyBytes(start, end), nil
+}
+
+func readRESPItems(reader *bufio.Reader, frame *respFrame, kind DataKind, count int, resp3 bool, depth int) error {
+	for i := 0; i < count || count == resp3Streamed; i++ {
+		if count == resp3Streamed {
+			prefix, err := reader.Peek(1)
+			if err != nil {
+				return err
+			}
+			if prefix[0] == '.' {
+				line, err := reader.ReadSlice('\n')
+				line, err = readRESPLine(reader, frame, line, err)
+				if err != nil {
+					return err
+				}
+				if stringView(line) != "." || (kind == KindMap && i%2 != 0) {
+					return protocolError("invalid RESP aggregate terminator")
+				}
+				return nil
+			}
+		}
+		if err := readRESPFrame(reader, frame, resp3, depth+1); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func parseRESPLength(payload []byte) (int, error) {
+	length, err := strconv.ParseUint(stringView(payload), 10, strconv.IntSize-1)
+	if err != nil {
+		return 0, protocolError("invalid length")
+	}
+	return int(length), nil
+}
+
+// readDirectBulk preserves the full wire frame while reading the body directly
+// into the result's owned buffer. The caller bounds length before allocation.
+func readDirectBulk(reader *bufio.Reader, header []byte, length int) (Value, error) {
+	end := len(header) + length
+	raw := make([]byte, end+len(respCRLF))
+	copy(raw, header)
+	if _, err := io.ReadFull(reader, raw[len(header):end]); err != nil {
+		return Value{}, err
+	}
+	if err := readRESPBlobEnd(reader); err != nil {
+		return Value{}, err
+	}
+	copy(raw[end:], respCRLF)
+	return Value{raw: raw}, nil
+}
+
+func readRESPBlob(reader *bufio.Reader, frame *respFrame, length int) error {
+	// Borrow one block at a time, regardless of the advertised length.
+	for remaining := length; remaining > 0; {
+		space := frame.space()
+		n := min(remaining, len(space))
+		if _, err := io.ReadFull(reader, space[:n]); err != nil {
+			if err == io.EOF && remaining != length {
+				return io.ErrUnexpectedEOF
+			}
+			return err
+		}
+		frame.size += n
+		remaining -= n
+	}
+	if err := readRESPBlobEnd(reader); err != nil {
+		return err
+	}
+	frame.append(respCRLF)
+	return nil
+}
+
+func readRESPBlobEnd(reader *bufio.Reader) error {
+	ending, err := reader.Peek(2)
+	if err != nil {
+		return err
+	}
+	if stringView(ending) != "\r\n" {
+		return protocolError("bad bulk string format")
+	}
+	_, err = reader.Discard(2)
+	return err
+}

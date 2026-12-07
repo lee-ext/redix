@@ -1,0 +1,430 @@
+//go:build redix_whitebox
+
+package redix
+
+import (
+	"context"
+	"io"
+	"net"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestScriptCommandSlot(t *testing.T) {
+	const key = "lua:{orders}"
+	require.Equal(t, Slot(key), cmdSlot("EVAL", []any{"return KEYS[1]", 1, key}))
+	require.Equal(t, Slot(key), cmdSlot("evalsha", []any{"digest", []byte("1"), []byte(key)}))
+	require.Equal(t, -1, cmdSlot("EVAL", []any{"return ARGV[1]", "0", key}))
+	require.Equal(t, -1, cmdSlot("EVALSHA", []any{"digest", int64(1)}))
+}
+
+func TestFunctionCommandSlot(t *testing.T) {
+	const key = "function:{orders}"
+	for _, cmd := range []string{"FCALL", "fcall_ro"} {
+		t.Run(cmd, func(t *testing.T) {
+			require.Equal(t, Slot(key), cmdSlot(cmd, []any{"get_order", 1, key, "arg"}))
+			require.Equal(t, -1, cmdSlot(cmd, []any{"get_order", 0, "arg"}))
+			require.Equal(t, -1, cmdSlot(cmd, []any{"get_order", 1}))
+		})
+	}
+}
+
+func TestStreamInfoCommandSlot(t *testing.T) {
+	const key = "stream:{orders}"
+	require.Equal(t, Slot(key), cmdSlot("XINFO", []any{"STREAM", key}))
+	require.Equal(t, Slot(key), cmdSlot("xinfo", []any{"groups", key}))
+	require.Equal(t, Slot(key), cmdSlot("XINFO", []any{"CONSUMERS", key, "workers"}))
+	require.Equal(t, -1, cmdSlot("XINFO", []any{"HELP"}))
+}
+
+func TestListCommandSlot(t *testing.T) {
+	const key = "{orders}:ready"
+	require.Equal(t, Slot(key), cmdSlot("LMPOP", []any{2, key, "{orders}:retry", "LEFT", "COUNT", 2}))
+	require.Equal(t, Slot(key), cmdSlot("lmpop", []any{"1", []byte(key), "RIGHT"}))
+	require.Equal(t, -1, cmdSlot("LMPOP", []any{0, "LEFT"}))
+	require.Equal(t, -1, cmdSlot("LMPOP", []any{1}))
+}
+
+func TestBitmapCommandSlot(t *testing.T) {
+	const key = "{metrics}:out"
+	require.Equal(t, Slot(key), cmdSlot("BITOP", []any{"AND", key, "{metrics}:source"}))
+	require.Equal(t, Slot(key), cmdSlot("bitop", []any{"NOT", []byte(key), "{metrics}:source"}))
+	require.Equal(t, -1, cmdSlot("BITOP", []any{"AND", key}))
+}
+
+func TestMSetExCommandSlot(t *testing.T) {
+	const key = "{orders}:first"
+	require.Equal(t, Slot(key), cmdSlot("MSETEX", []any{"2", key, "a", "{orders}:second", "b", "NX"}))
+	require.Equal(t, -1, cmdSlot("MSETEX", []any{0, key, "a", "NX"}))
+}
+
+func TestClusterExecWithCtxCancelsNodeDial(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	const key = "orders"
+	cluster := &Cluster{
+		DialOptions: []DialOption{DialCtxFunc(func(dialCtx context.Context, _, _ string) (net.Conn, error) {
+			cancel()
+			require.ErrorIs(t, dialCtx.Err(), context.Canceled)
+			return nil, dialCtx.Err()
+		})},
+	}
+	cluster.mapping[Slot(key)] = []string{"127.0.0.1:6379"}
+	conn, err := cluster.GetConn(ctx)
+	require.NoError(t, err)
+	defer conn.Close()
+	getRes := Cmd.Raw("GET", key).ExecWithCtx(ctx, conn)
+	require.ErrorIs(t, getRes.Err(), context.Canceled)
+}
+
+// Test the conn.ReadOnly behaviour in a cluster setup with 1 replica per
+// node.
+func testConnReadOnlyWithReplicas(t *testing.T, ports []string) {
+	t.Run("bind random without node", func(t *testing.T) {
+		c := &Cluster{}
+		defer func() { _ = c.Close() }()
+		testWithReplicaBindRandomWithoutNode(t, c)
+	})
+
+	t.Run("bind empty slot", func(t *testing.T) {
+		c := &Cluster{StartupNodes: []string{ports[0]}}
+		defer func() { _ = c.Close() }()
+		testWithReplicaBindEmptySlot(t, c)
+	})
+
+	t.Run("with refresh", func(t *testing.T) {
+		c := &Cluster{StartupNodes: []string{ports[0]}}
+		defer func() { _ = c.Close() }()
+		testWithReplicaClusterRefresh(t, c, ports)
+
+		// at this point the cluster has refreshed its mapping
+		testReadWriteFromReplica(t, c, ports[NumClusterNodes:])
+
+		testReadOnlyWithRandomConn(t, c, ports[NumClusterNodes:])
+
+		testRetryReadOnlyConn(t, c, ports[:NumClusterNodes], ports[NumClusterNodes:])
+	})
+}
+
+func testRetryReadOnlyConn(t *testing.T, c *Cluster, masters []string, replicas []string) {
+	conn := getConn(c).conn.(*clusterConn)
+	defer func() { _ = conn.Close() }()
+
+	assert.NoError(t, conn.setReadOnly(), "ReadOnly")
+	rc, _ := newRetryConn(conn, 4, time.Second)
+
+	// keys "a" and "b" are not in the same slot - bind to "a" and
+	// then ask for "b" to force a redirect.
+	assert.NoError(t, conn.bindKeys(baseCtx(), "a"), "Bind")
+	addr1 := assertBoundTo(t, conn, replicas)
+
+	if _, err := rc.Do("GET", "b"); assert.NoError(t, err, "GET b") {
+		addr2 := assertBoundTo(t, conn, replicas)
+		assert.NotEqual(t, addr1, addr2, "Bound to different replica")
+
+		// conn is now bound to the node serving slot "b". Send a READWRITE
+		// command and get "b" again, should re-bind to the same slot, but to
+		// the master.
+		_, err := rc.Do("READWRITE")
+		assert.NoError(t, err, "READWRITE")
+		if _, err := rc.Do("GET", "b"); assert.NoError(t, err, "GET b") {
+			addr3 := assertBoundTo(t, conn, masters)
+			assert.NotEqual(t, addr2, addr3, "Bound to the master")
+		}
+	}
+}
+
+// assert that conn is bound to one of the specified ports.
+func assertBoundTo(t *testing.T, conn *clusterConn, ports []string) string {
+	conn.mu.Lock()
+	addr := conn.boundAddr
+	conn.mu.Unlock()
+
+	found := false
+	for _, port := range ports {
+		if strings.HasSuffix(addr, port) {
+			found = true
+			break
+		}
+	}
+	assert.True(t, found, "Bound address")
+	return addr
+}
+
+func testReadOnlyWithRandomConn(t *testing.T, c *Cluster, replicas []string) {
+	conn := getConn(c).conn.(*clusterConn)
+	defer func() { _ = conn.Close() }()
+
+	assert.NoError(t, conn.setReadOnly(), "ReadOnly")
+	assert.NoError(t, conn.bindKeys(baseCtx()), "Bind")
+
+	// it should now be bound to a random replica
+	assertBoundTo(t, conn, replicas)
+}
+
+func testReadWriteFromReplica(t *testing.T, c *Cluster, replicas []string) {
+	conn1 := getConn(c).conn
+	defer func() { _ = conn1.Close() }()
+
+	_, err := conn1.Do("SET", "k1", "a")
+	assert.NoError(t, err, "SET on master")
+
+	conn2 := getConn(c).conn.(*clusterConn)
+	defer func() { _ = conn2.Close() }()
+	_ = conn2.setReadOnly()
+
+	// can read the key from the replica (may take a moment to replicate,
+	// so retry a few times)
+	var got string
+	deadline := time.Now().Add(100 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		var reply any
+		reply, err = conn2.Do("GET", "k1")
+		if err == nil {
+			got, err = stringReply(reply)
+			if err == nil && got == "a" {
+				break
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if assert.NoError(t, err, "GET from replica") {
+		assert.Equal(t, "a", got, "expected value")
+	}
+
+	// bound address should be a replica
+	assertBoundTo(t, conn2, replicas)
+
+	// write command should fail with a MOVED
+	if _, err = conn2.Do("SET", "k1", "b"); assert.Error(t, err, "SET on ReadOnly conn") {
+		assert.Contains(t, err.Error(), "MOVED", "MOVED error")
+	}
+
+	// sending READWRITE switches the connection back to read from master
+	_, err = conn2.Do("READWRITE")
+	assert.NoError(t, err, "READWRITE")
+
+	// now even a GET fails with a MOVED
+	if _, err = conn2.Do("GET", "k1"); assert.Error(t, err, "GET on replica conn after READWRITE") {
+		assert.Contains(t, err.Error(), "MOVED", "MOVED error")
+	}
+}
+
+func testWithReplicaBindEmptySlot(t *testing.T, c *Cluster) {
+	conn := getConn(c).conn
+	defer func() { _ = conn.Close() }()
+
+	// key "a" is not in node at [0], so will generate a refresh and connect
+	// to a random node (to node at [0]).
+	assert.NoError(t, conn.(*clusterConn).bindKeys(baseCtx(), "a"), "Bind to missing slot")
+	if _, err := conn.Do("GET", "a"); assert.Error(t, err, "GET") {
+		assert.Contains(t, err.Error(), "MOVED", "MOVED error")
+	}
+
+	waitForClusterRefresh(c, func() {
+		for i, v := range c.mapping {
+			if !assert.NotEmpty(t, v, "Addr for %d", i) {
+				break
+			}
+		}
+	})
+}
+
+func testWithReplicaBindRandomWithoutNode(t *testing.T, c *Cluster) {
+	conn := getConn(c).conn
+	defer func() { _ = conn.Close() }()
+	if err := conn.(*clusterConn).bindKeys(baseCtx()); assert.Error(t, err, "Bind fails") {
+		assert.Contains(t, err.Error(), "failed to get a connection", "expected message")
+	}
+}
+
+func testWithReplicaClusterRefresh(t *testing.T, c *Cluster, ports []string) {
+	err := c.Refresh()
+	if assert.NoError(t, err, "Refresh") {
+		var prev string
+		pix := -1
+		for ix, node := range c.mapping {
+			if assert.Equal(t, 2, len(node), "Mapping for slot %d must have 2 nodes", ix) {
+				if node[0] != prev || ix == len(c.mapping)-1 {
+					prev = node[0]
+					t.Logf("%5d: %s\n", ix, node[0])
+					pix++
+				}
+				if assert.NotEmpty(t, node[0]) {
+					split0, split1 := strings.Index(node[0], ":"), strings.Index(node[1], ":")
+					assert.Contains(t, ports, node[0][split0:], "expected address")
+					assert.Contains(t, ports, node[1][split1:], "expected address")
+				}
+			} else {
+				break
+			}
+		}
+	}
+}
+
+func testConnReadOnlyNoReplica(t *testing.T, ports []string) {
+	c := &Cluster{
+		StartupNodes: []string{ports[0]},
+	}
+	defer func() { _ = c.Close() }()
+	require.NoError(t, c.Refresh(), "Refresh")
+
+	conn := getConn(c).conn
+	defer func() { _ = conn.Close() }()
+	cc := conn.(*clusterConn)
+	assert.NoError(t, cc.setReadOnly(), "ReadOnly")
+
+	// both get and set work, because the connection is on a master
+	_, err := cc.Do("SET", "b", 1)
+	assert.NoError(t, err, "SET")
+	reply, err := cc.Do("GET", "b")
+	require.NoError(t, err, "GET")
+	v, err := int64Reply(reply)
+	if assert.NoError(t, err, "GET") {
+		assert.Equal(t, int64(1), v, "expected result")
+	}
+
+	conn2 := getConn(c).conn
+	defer func() { _ = conn2.Close() }()
+	cc2 := conn2.(*clusterConn)
+	assert.NoError(t, cc2.bindKeys(baseCtx()), "Bind")
+	assert.Error(t, cc2.setReadOnly(), "ReadOnly after Bind")
+}
+
+func testConnBind(t *testing.T, ports []string) {
+	c := &Cluster{
+		StartupNodes: ports,
+		DialOptions:  []DialOption{DialConnectTimeout(2 * time.Second)},
+	}
+	defer func() { _ = c.Close() }()
+	require.NoError(t, c.Refresh(), "Refresh")
+
+	conn := getConn(c).conn.(*clusterConn)
+	defer func() { _ = conn.Close() }()
+
+	if err := conn.bindKeys(baseCtx(), "A", "B"); assert.Error(t, err, "Bind with different keys") {
+		assert.Contains(t, err.Error(), "keys do not belong to the same slot", "expected message")
+	}
+	assert.NoError(t, conn.bindKeys(baseCtx(), "A"), "Bind")
+	if err := conn.bindKeys(baseCtx(), "B"); assert.Error(t, err, "Bind after Bind") {
+		assert.Contains(t, err.Error(), "connection already bound", "expected message")
+	}
+
+	conn2 := getConn(c).conn.(*clusterConn)
+	defer func() { _ = conn2.Close() }()
+
+	assert.NoError(t, conn2.bindKeys(baseCtx()), "Bind without key")
+}
+
+func testConnBlankDo(t *testing.T, ports []string) {
+	c := &Cluster{
+		StartupNodes: ports,
+		DialOptions:  []DialOption{DialConnectTimeout(2 * time.Second)},
+	}
+	defer func() { _ = c.Close() }()
+	require.NoError(t, c.Refresh(), "Refresh")
+
+	conn := getConn(c).conn
+	defer func() { _ = conn.Close() }()
+	cconn := conn.(*clusterConn)
+
+	_, err := conn.Do("")
+	assert.NoError(t, err)
+	assert.Nil(t, cconn.rc)
+
+	err = cconn.bindKeys(baseCtx(), "A")
+	assert.NoError(t, err, "Bind")
+	assert.NotNil(t, cconn.rc)
+}
+
+func testClusterReadTimeout(t *testing.T, ports []string) {
+	cluster := &Cluster{
+		StartupNodes: []string{ports[0]},
+		DialOptions: []DialOption{
+			DialConnectTimeout(2 * time.Second),
+			DialReadTimeout(time.Second),
+		},
+	}
+	defer func() { _ = cluster.Close() }()
+	require.NoError(t, cluster.Refresh())
+
+	t.Run("command uses dial timeout", func(t *testing.T) {
+		conn := getConn(cluster)
+		defer conn.Close()
+
+		var timeout net.Error
+		blpopRes := Cmd.Raw("BLPOP", "x", 2).Exec(conn)
+		require.ErrorAs(t, blpopRes.Err(), &timeout)
+		require.True(t, timeout.Timeout())
+	})
+	t.Run("context cannot extend dial timeout", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+		defer cancel()
+		conn, err := cluster.GetConn(ctx)
+		require.NoError(t, err)
+		defer conn.Close()
+
+		require.NoError(t, conn.Send("BLPOP", "x", 2))
+		require.NoError(t, conn.Flush())
+		var timeout net.Error
+		require.ErrorAs(t, conn.Receive().Err(), &timeout)
+		require.True(t, timeout.Timeout())
+	})
+}
+
+func TestConnClose(t *testing.T) {
+	c := &Cluster{
+		StartupNodes: []string{":6379"},
+	}
+	defer func() { _ = c.Close() }()
+
+	conn := getConn(c).conn
+	require.NoError(t, conn.Close(), "Close")
+
+	_, err := conn.Do("A")
+	if assert.Error(t, err, "Do after Close") {
+		assert.Contains(t, err.Error(), "redix: cluster closed", "expected message")
+	}
+	if assert.Error(t, conn.Err(), "Err after Close") {
+		assert.Contains(t, err.Error(), "redix: cluster closed", "expected message")
+	}
+	if assert.Error(t, conn.Close(), "Close after Close") {
+		assert.Contains(t, err.Error(), "redix: cluster closed", "expected message")
+	}
+	if assert.Error(t, conn.Flush(), "Flush after Close") {
+		assert.Contains(t, err.Error(), "redix: cluster closed", "expected message")
+	}
+	if assert.Error(t, conn.Send("A"), "Send after Close") {
+		assert.Contains(t, err.Error(), "redix: cluster closed", "expected message")
+	}
+	_, err = conn.Receive()
+	if assert.Error(t, err, "Receive after Close") {
+		assert.Contains(t, err.Error(), "redix: cluster closed", "expected message")
+	}
+	cc := conn.(*clusterConn)
+	if assert.Error(t, cc.bindKeys(baseCtx(), "A"), "Bind after Close") {
+		assert.Contains(t, err.Error(), "redix: cluster closed", "expected message")
+	}
+	if assert.Error(t, cc.setReadOnly(), "ReadOnly after Close") {
+		assert.Contains(t, err.Error(), "redix: cluster closed", "expected message")
+	}
+}
+
+func TestIsRedisError(t *testing.T) {
+	err := error(Error("CROSSSLOT some message"))
+	assert.True(t, IsCrossSlot(err), "CrossSlot")
+	assert.False(t, isTryAgain(err), "CrossSlot")
+	err = Error("TRYAGAIN some message")
+	assert.False(t, IsCrossSlot(err), "TryAgain")
+	assert.True(t, isTryAgain(err), "TryAgain")
+	err = io.EOF
+	assert.False(t, IsCrossSlot(err), "EOF")
+	assert.False(t, isTryAgain(err), "EOF")
+	err = Error("ERR some error")
+	assert.False(t, IsCrossSlot(err), "ERR")
+	assert.False(t, isTryAgain(err), "ERR")
+}

@@ -1,0 +1,114 @@
+package redix
+
+import (
+	"context"
+	"slices"
+)
+
+// GeoSearchRes decodes member names and optional distance, hash, and coordinates.
+type GeoSearchRes cmdReply
+
+func (r *GeoSearchRes) Get[T RedisType]() (T, bool, error) { return r.base.Get[T]() }
+
+func (r *GeoSearchRes) MGet[T RedisType]() ([]T, []bool, error) { return r.base.MGet[T]() }
+
+func (r *GeoSearchRes) MGetT2[R0, R1 RedisType]() ([]T2[T2[R0, R1], [2]bool], error) {
+	return r.base.MGetT2[R0, R1]()
+}
+
+// GetMap decodes member-value pairs produced by one WITH option.
+func (r *GeoSearchRes) GetMap[K interface {
+	comparable
+	RedisType
+}, V RedisType]() (map[K]V, error) {
+	return r.base.GetMap[K, V]()
+}
+
+func (r *GeoSearchRes) MGetT3[R0, R1, R2 RedisType]() ([]T2[T3[R0, R1, R2], [3]bool], error) {
+	return r.base.MGetT3[R0, R1, R2]()
+}
+
+func (r *GeoSearchRes) MGetT4[R0, R1, R2, R3 RedisType]() ([]T2[T4[R0, R1, R2, R3], [4]bool], error) {
+	return r.base.MGetT4[R0, R1, R2, R3]()
+}
+
+// Geospatial.
+
+// CmdGeoAdd prepares GEOADD.
+type CmdGeoAdd struct{ cmdSpec[OneRes] }
+
+func (_CmdAPI) GeoAdd(key string, entries ...any) CmdGeoAdd {
+	return CmdGeoAdd{newCmd[OneRes]("GEOADD", cmdArgs([]any{key}, entries)...)}
+}
+
+// CmdGeoPos prepares GEOPOS.
+type CmdGeoPos struct{ cmdSpec[MGetRes] }
+
+func (_CmdAPI) GeoPos(key string, members ...any) CmdGeoPos {
+	return CmdGeoPos{newCmd[MGetRes]("GEOPOS", cmdArgs([]any{key}, members)...)}
+}
+
+// CmdGeoDist prepares GEODIST.
+type CmdGeoDist struct{ cmdSpec[OneRes] }
+
+func (_CmdAPI) GeoDist(key string, first, second any, unit ...string) CmdGeoDist {
+	return CmdGeoDist{newCmd[OneRes]("GEODIST", cmdArgs([]any{key, first, second}, unit)...)}
+}
+
+// CmdGeoHash prepares GEOHASH.
+type CmdGeoHash struct{ cmdSpec[MGetRes] }
+
+func (_CmdAPI) GeoHash(key string, members ...any) CmdGeoHash {
+	return CmdGeoHash{newCmd[MGetRes]("GEOHASH", cmdArgs([]any{key}, members)...)}
+}
+
+// CmdGeoSearch prepares GEOSEARCH.
+type CmdGeoSearch struct {
+	key     string
+	options []any
+}
+
+func (_CmdAPI) GeoSearch(key string, options ...any) CmdGeoSearch {
+	return CmdGeoSearch{key: key, options: slices.Clone(options)}
+}
+
+func (c CmdGeoSearch) rawCmd() CmdRaw {
+	return CmdRaw{cmd: "GEOSEARCH", args: cmdArgs([]any{c.key}, c.options)}
+}
+
+func (c CmdGeoSearch) Exec(conn Conn) GeoSearchRes {
+	return (cmdSpec[GeoSearchRes]{raw: c.rawCmd()}).Exec(conn)
+}
+
+func (c CmdGeoSearch) ExecWithCtx(ctx context.Context, conn Conn) GeoSearchRes {
+	return (cmdSpec[GeoSearchRes]{raw: c.rawCmd()}).ExecWithCtx(ctx, conn)
+}
+
+func (c CmdGeoSearch) Send(conn Conn) error {
+	return c.rawCmd().Send(conn)
+}
+
+// WithDist includes the distance from the search center.
+func (c CmdGeoSearch) WithDist() CmdGeoSearch {
+	c.options = slices.Concat(c.options, []any{"WITHDIST"})
+	return c
+}
+
+// WithHash includes the raw geohash score.
+func (c CmdGeoSearch) WithHash() CmdGeoSearch {
+	c.options = slices.Concat(c.options, []any{"WITHHASH"})
+	return c
+}
+
+// WithCoord includes the longitude and latitude.
+func (c CmdGeoSearch) WithCoord() CmdGeoSearch {
+	c.options = slices.Concat(c.options, []any{"WITHCOORD"})
+	return c
+}
+
+// CmdGeoSearchStore prepares GEOSEARCHSTORE.
+type CmdGeoSearchStore struct{ cmdSpec[OneRes] }
+
+func (_CmdAPI) GeoSearchStore(destination, source string, options ...any) CmdGeoSearchStore {
+	return CmdGeoSearchStore{newCmd[OneRes]("GEOSEARCHSTORE", cmdArgs([]any{destination, source}, options)...)}
+}

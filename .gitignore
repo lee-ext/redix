@@ -1,0 +1,26 @@
+# Local editor settings
+/.openidea/
+/.idea/
+/.vscode/
+
+# macOS metadata
+.DS_Store
+
+# Local environment files
+.env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
+
+# Local Go workspace and generated output
+/go.work
+/go.work.sum
+*.test
+*.prof
+/coverage.out
+/coverage.html
+/dist/
+
+# Local archive
+/legacy/

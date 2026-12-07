@@ -1,0 +1,426 @@
+//go:build redix_whitebox
+
+package redix
+
+import (
+	"context"
+	"net"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/lee-ext/redix/test/fixture"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func createAskTestPool(addr string, opts ...DialOption) (*Pool, error) {
+	return &Pool{MaxActive: 1, MaxIdle: 1, Wait: true, dialCtxFn: func(ctx context.Context) (connWithCtx, error) {
+		return dialCtx(ctx, "tcp", addr, opts...)
+	}}, nil
+}
+
+func TestRetryConnAsk(t *testing.T) {
+	var s *fixture.MockServer
+	var asking int32
+
+	// test a newRetryConn that receves an ASK error, but that redirects
+	// to the same address (only to validate that ASKING is properly
+	// sent first).
+	s = fixture.StartMockServer(t, func(cmd string, args ...string) any {
+		switch cmd {
+		case "CLUSTER":
+			addr, port, _ := net.SplitHostPort(s.Addr)
+			nPort, _ := strconv.Atoi(port)
+			// reply that all slots are served by this server
+			return []any{[]any{int64(0), int64(HashSlots - 1), []any{addr, int64(nPort)}}}
+
+		case "GET":
+			// if asking wasn't sent first, reply with ASK for slot 1234 to
+			// the same current address.
+			if !atomic.CompareAndSwapInt32(&asking, 1, 0) {
+				return fixture.Error("ASK 1234 " + s.Addr)
+			}
+
+			// if asking was sent, reply with OK
+			return "ok"
+
+		case "ASKING":
+			// record that ASKING was sent
+			atomic.AddInt32(&asking, 1)
+			return nil
+		}
+
+		return fixture.Error("unexpected command " + cmd)
+	})
+	defer s.Close()
+
+	c := &Cluster{
+		StartupNodes: []string{s.Addr},
+		DialOptions:  []DialOption{DialProtocol(RESP2)},
+		CreatePool:   createAskTestPool,
+	}
+	defer func() { _ = c.Close() }()
+	require.NoError(t, c.Refresh(), "Refresh")
+
+	conn := getConn(c).conn
+
+	_, err := conn.Do("GET", "x")
+	if assert.Error(t, err, "GET without retry") {
+		re := parseRedir(err)
+		if assert.NotNil(t, re, "parseRedir") {
+			assert.Equal(t, "ASK", re.Type, "ASK")
+		}
+	}
+	require.NoError(t, conn.Close())
+
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	query, err := c.GetConn(ctx)
+	require.NoError(t, err)
+	defer query.Close()
+	getRes := Cmd.Raw("GET", "x").ExecWithCtx(ctx, query)
+	value, present, err := getRes.Get[string]()
+	require.NoError(t, err)
+	require.True(t, present)
+	require.Equal(t, "ok", value)
+}
+
+func TestRetryConnAskDistinctServers(t *testing.T) {
+	var s1, s2 *fixture.MockServer
+	var asking int32
+
+	// all slots are served by server s1, but simulate a migration on a slot
+	// and reply with ASK to s2, and make sure that s2 received the ASKING
+	// and subsequent command.
+	s1 = fixture.StartMockServer(t, func(cmd string, args ...string) any {
+		switch cmd {
+		case "CLUSTER":
+			addr, port, _ := net.SplitHostPort(s1.Addr)
+			nPort, _ := strconv.Atoi(port)
+			// reply that all slots are served by this server
+			return []any{[]any{int64(0), int64(HashSlots - 1), []any{addr, int64(nPort)}}}
+		case "GET":
+			if args[0] == "next" {
+				return "source"
+			}
+			// reply with ASK redirection
+			return fixture.Error("ASK 1234 " + s2.Addr)
+		}
+		return fixture.Error("unexpected command " + cmd)
+	})
+	defer s1.Close()
+
+	s2 = fixture.StartMockServer(t, func(cmd string, args ...string) any {
+		switch cmd {
+		case "GET":
+			if !atomic.CompareAndSwapInt32(&asking, 1, 0) {
+				return fixture.Error("ERR missing ASKING")
+			}
+			return "ok"
+		case "ASKING":
+			// record that ASKING was sent
+			atomic.AddInt32(&asking, 1)
+			return nil
+		}
+		return fixture.Error("unexpected command " + cmd)
+	})
+	defer s2.Close()
+
+	c := &Cluster{
+		StartupNodes: []string{s1.Addr},
+		DialOptions:  []DialOption{DialProtocol(RESP2)},
+		CreatePool:   createAskTestPool,
+	}
+	defer func() { _ = c.Close() }()
+	require.NoError(t, c.Refresh(), "Refresh")
+
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	conn, err := c.GetConn(ctx)
+	require.NoError(t, err)
+	defer conn.Close()
+	getRes := Cmd.Get("x").ExecWithCtx(ctx, conn)
+	reply, _, err := getRes.Get[string]()
+	require.NoError(t, err)
+	require.Equal(t, "ok", reply)
+	require.Equal(t, int32(0), atomic.LoadInt32(&asking))
+
+	stats := c.Stats()
+	require.Equal(t, 1, stats[s1.Addr].ActiveCount)
+	require.Zero(t, stats[s1.Addr].IdleCount)
+	require.Equal(t, 1, stats[s2.Addr].IdleCount)
+	getRes2 := Cmd.Get("next").ExecWithCtx(ctx, conn)
+	reply, _, err = getRes2.Get[string]()
+	require.NoError(t, err)
+	require.Equal(t, "source", reply)
+}
+
+type askTestConn struct {
+	connWithCtx
+	do     func(cmd string) (Value, error)
+	closed bool
+}
+
+func (c *askTestConn) DoCtx(_ context.Context, cmd string, _ ...any) (Value, error) {
+	return c.do(cmd)
+}
+
+func (*askTestConn) Err() error { return nil }
+
+func (c *askTestConn) Close() error {
+	c.closed = true
+	return nil
+}
+
+func TestRetryConnAskDiscardsCanceledTarget(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	const sourceAddr, targetAddr = "127.0.0.1:7000", "127.0.0.1:7001"
+	source := &askTestConn{do: func(cmd string) (Value, error) {
+		require.Equal(t, "GET", cmd)
+		return Value{}, Error("ASK 1234 " + targetAddr)
+	}}
+	target := &askTestConn{do: func(cmd string) (Value, error) {
+		require.Equal(t, "ASKING", cmd)
+		cancel()
+		return nullData, nil
+	}}
+	pool := &Pool{MaxIdle: 1, dialFn: func() (connWithCtx, error) { return target, nil }}
+	cluster := &Cluster{
+		CreatePool: func(addr string, _ ...DialOption) (*Pool, error) {
+			require.Equal(t, targetAddr, addr)
+			return pool, nil
+		},
+	}
+	t.Cleanup(func() { require.NoError(t, cluster.Close()) })
+	conn := &clusterConn{cluster: cluster, rc: source, boundAddr: sourceAddr}
+	t.Cleanup(func() { require.NoError(t, conn.Close()) })
+
+	retry := retryConn{c: conn, maxAttempts: 2}
+	_, err := retry.doWithCtx(ctx, "GET", "key")
+	require.ErrorIs(t, err, context.Canceled)
+	require.True(t, target.closed)
+	require.Zero(t, pool.ActiveCount())
+	require.Zero(t, pool.IdleCount())
+	require.False(t, source.closed)
+	require.Same(t, source, conn.rc)
+	require.Equal(t, sourceAddr, conn.boundAddr)
+}
+
+func TestRetryConnTryAgain(t *testing.T) {
+	var s *fixture.MockServer
+	var tryagain int32
+
+	s = fixture.StartMockServer(t, func(cmd string, args ...string) any {
+		switch cmd {
+		case "CLUSTER":
+			addr, port, _ := net.SplitHostPort(s.Addr)
+			nPort, _ := strconv.Atoi(port)
+			return []any{[]any{int64(0), int64(16383), []any{addr, int64(nPort)}}}
+		case "GET":
+			if atomic.LoadInt32(&tryagain) < 2 {
+				atomic.AddInt32(&tryagain, 1)
+				return fixture.Error("TRYAGAIN")
+			}
+			return "ok"
+		}
+		return fixture.Error("unexpected command " + cmd)
+	})
+	defer s.Close()
+
+	c := &Cluster{
+		StartupNodes: []string{s.Addr},
+		DialOptions:  []DialOption{DialProtocol(RESP2)},
+	}
+	defer func() { _ = c.Close() }()
+	require.NoError(t, c.Refresh(), "Refresh")
+
+	conn := getConn(c).conn
+	defer func() { _ = conn.Close() }()
+
+	_, err := conn.Do("GET", "x")
+	if assert.Error(t, err, "GET without retry") {
+		assert.True(t, isTryAgain(err), "isTryAgain")
+	}
+
+	rc, err := newRetryConn(conn, 3, 1*time.Millisecond)
+	require.NoError(t, err, "newRetryConn")
+	v, err := rc.Do("GET", "x")
+	if assert.NoError(t, err, "GET with retry") {
+		assert.Equal(t, []byte("ok"), testReplyValue(v), "expected result")
+	}
+}
+
+func testRetryConnTooManyAttempts(t *testing.T, ports []string) {
+	c := &Cluster{
+		StartupNodes: ports,
+		DialOptions:  []DialOption{DialConnectTimeout(2 * time.Second)},
+	}
+	defer func() { _ = c.Close() }()
+
+	require.NoError(t, c.Refresh(), "Refresh")
+
+	// create a connection and bind to key "a"
+	conn := getConn(c).conn
+	defer func() { _ = conn.Close() }()
+	require.NoError(t, conn.(*clusterConn).bindKeys(baseCtx(), "a"), "Bind")
+
+	// wrap it in a newRetryConn with a single attempt allowed
+	rc, err := newRetryConn(conn, 1, 100*time.Millisecond)
+	require.NoError(t, err, "newRetryConn")
+
+	_, err = rc.Do("SET", "b", "x")
+	if assert.Error(t, err, "SET b") {
+		assert.Contains(t, err.Error(), "too many attempts")
+	}
+}
+
+func testRetryConnMoved(t *testing.T, ports []string) {
+	c := &Cluster{
+		StartupNodes: ports,
+		DialOptions:  []DialOption{DialConnectTimeout(2 * time.Second)},
+	}
+	defer func() { _ = c.Close() }()
+
+	require.NoError(t, c.Refresh(), "Refresh")
+
+	// create a connection and bind to key "a"
+	conn := getConn(c).conn
+	defer func() { _ = conn.Close() }()
+	require.NoError(t, conn.(*clusterConn).bindKeys(baseCtx(), "a"), "Bind")
+
+	// cluster's mapping for "a" should be 15495, "b" is 3300, check that
+	// the MOVED did update the mapping of "b", and did not touch "a"
+	c.mu.Lock()
+	addrA := c.mapping[15495]
+	addrB := c.mapping[3300]
+	c.mapping[3300] = []string{"x"}
+	c.mu.Unlock()
+
+	// set key "b", which is on a different node (generates a MOVED) - this is NOT a newRetryConn
+	_, err := conn.Do("SET", "b", "x")
+	if assert.Error(t, err, "SET b") {
+		re := parseRedir(err)
+		if assert.NotNil(t, re, "parseRedir") {
+			assert.Equal(t, "MOVED", re.Type, "Redir type")
+		}
+	}
+
+	// cluster updated its mapping even though it did not follow the redirection
+	c.mu.Lock()
+	assert.Equal(t, addrA, c.mapping[15495], "Addr A")
+	assert.Equal(t, addrB, c.mapping[3300], "Sentinel value B")
+	c.mapping[3300] = []string{"x"}
+	c.mu.Unlock()
+
+	// now wrap it in a newRetryConn
+	rc, err := newRetryConn(conn, 3, 100*time.Millisecond)
+	require.NoError(t, err, "newRetryConn")
+
+	_, err = rc.Do("SET", "b", "x")
+	assert.NoError(t, err, "SET b")
+
+	// the cluster should've updated its mapping
+	c.mu.Lock()
+	assert.Equal(t, addrA, c.mapping[15495], "Addr A")
+	assert.Equal(t, addrB, c.mapping[3300], "Addr B")
+	c.mu.Unlock()
+
+	reply, err := rc.Do("GET", "b")
+	require.NoError(t, err, "GET b")
+	v, err := stringReply(reply)
+	if assert.NoError(t, err, "GET b") {
+		assert.Equal(t, "x", v, "GET value")
+	}
+}
+
+func testRetryConnTriggerRefreshes(t *testing.T, ports []string) {
+	var count int64
+	done := make(chan bool, 1)
+	c := &Cluster{
+		StartupNodes: []string{ports[0]},
+		DialOptions:  []DialOption{DialConnectTimeout(2 * time.Second)},
+		CreatePool:   createPool,
+		LayoutRefresh: func(old, new [HashSlots][]string) {
+			atomic.AddInt64(&count, 1)
+			select {
+			case done <- true:
+			default:
+			}
+		},
+	}
+	defer func() { _ = c.Close() }()
+
+	conn := getConn(c).conn
+	conn, _ = newRetryConn(conn, 3, 100*time.Millisecond)
+	defer func() { _ = conn.Close() }()
+
+	// set keys from different slots served by different servers
+	// (a=15495, b=3300, abc=7638).
+	_, err := conn.Do("SET", "a", 1)
+	assert.NoError(t, err, "SET a")
+	_, err = conn.Do("SET", "b", 2)
+	assert.NoError(t, err, "SET b")
+	_, err = conn.Do("SET", "abc", 3)
+	assert.NoError(t, err, "SET abc")
+	_, err = conn.Do("INCR", "a")
+	assert.NoError(t, err, "INCR a")
+	_, err = conn.Do("INCR", "b")
+	assert.NoError(t, err, "INCR b")
+	_, err = conn.Do("INCR", "abc")
+	assert.NoError(t, err, "INCR abc")
+
+	reply, err := conn.Do("GET", "a")
+	require.NoError(t, err, "GET a")
+	v, err := int64Reply(reply)
+	if assert.NoError(t, err, "GET a") {
+		assert.Equal(t, int64(2), v)
+	}
+	reply, err = conn.Do("GET", "b")
+	require.NoError(t, err, "GET b")
+	v, err = int64Reply(reply)
+	if assert.NoError(t, err, "GET b") {
+		assert.Equal(t, int64(3), v)
+	}
+	reply, err = conn.Do("GET", "abc")
+	require.NoError(t, err, "GET abc")
+	v, err = int64Reply(reply)
+	if assert.NoError(t, err, "GET abc") {
+		assert.Equal(t, int64(4), v)
+	}
+	// return the conn to the pool
+	assert.NoError(t, conn.Close(), "Close conn")
+
+	waitForClusterRefresh(c, nil)
+	<-done
+	// only the first command triggered a refresh, the rest were all known
+	assert.Equal(t, 1, int(atomic.LoadInt64(&count)))
+
+	stats := c.Stats()
+	assert.Len(t, stats, 3)
+	var inuse, idle int
+	for _, st := range stats {
+		inuse += st.ActiveCount - st.IdleCount
+		idle += st.IdleCount
+	}
+	assert.Equal(t, 0, inuse, "connections in use")
+	assert.Equal(t, len(ports), idle, "idle connections in pools")
+
+	// verify the connections count from the servers
+	var clients int
+	for addr := range stats {
+		conn, err := c.getConnForAddr(baseCtx(), addr, false)
+		require.NoError(t, err)
+		reply, err := conn.Do("CLIENT", "LIST", "TYPE", "normal")
+		closeErr := conn.Close()
+		require.NoError(t, err)
+		require.NoError(t, closeErr)
+		s, err := stringReply(reply)
+		require.NoError(t, err)
+		clients += strings.Count(s, "\n")
+	}
+	assert.Equal(t, idle, clients, "server-reported clients count")
+}

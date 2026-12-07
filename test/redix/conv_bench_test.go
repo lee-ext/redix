@@ -1,0 +1,100 @@
+//go:build redix_whitebox
+
+package redix
+
+import (
+	"runtime"
+	"testing"
+	"unsafe"
+)
+
+// unsafeConvCast mirrors the size check and pointer conversion being benchmarked.
+// Each caller selects a function whose signature matches the result type.
+func unsafeConvCast[R, T any](value T) (result R) {
+	if unsafe.Sizeof(value) != unsafe.Sizeof(result) {
+		panic("unsafeConvCast: source and destination sizes differ")
+	}
+	return *(*R)(unsafe.Pointer(&value))
+}
+
+func getUnsafeConvFunc[T RedisType]() _ConvFunc[T] {
+	switch any(*new(T)).(type) {
+	case int32:
+		return unsafeConvCast[_ConvFunc[T]](Value.ToInt32)
+	case int64:
+		return unsafeConvCast[_ConvFunc[T]](Value.ToInt64)
+	case float64:
+		return unsafeConvCast[_ConvFunc[T]](Value.ToFloat64)
+	case bool:
+		return unsafeConvCast[_ConvFunc[T]](Value.ToBool)
+	case string:
+		return unsafeConvCast[_ConvFunc[T]](Value.ToString)
+	case []byte:
+		return unsafeConvCast[_ConvFunc[T]](Value.ToBytes)
+	case GeoPos:
+		return unsafeConvCast[_ConvFunc[T]](Value.ToGeoPos)
+	case Value:
+		return unsafeConvCast[_ConvFunc[T]](Value.toValue)
+	default:
+		panic("redix: missing RedisType converter")
+	}
+}
+
+func BenchmarkConvFunc(b *testing.B) {
+	b.Run("SelectInt64/Assertion", func(b *testing.B) {
+		b.ReportAllocs()
+		var convert _ConvFunc[int64]
+		for b.Loop() {
+			convert = getConvFunc[int64]()
+		}
+		runtime.KeepAlive(convert)
+	})
+	b.Run("SelectInt64/Unsafe", func(b *testing.B) {
+		b.ReportAllocs()
+		var convert _ConvFunc[int64]
+		for b.Loop() {
+			convert = getUnsafeConvFunc[int64]()
+		}
+		runtime.KeepAlive(convert)
+	})
+	b.Run("SelectString/Assertion", func(b *testing.B) {
+		b.ReportAllocs()
+		var convert _ConvFunc[string]
+		for b.Loop() {
+			convert = getConvFunc[string]()
+		}
+		runtime.KeepAlive(convert)
+	})
+	b.Run("SelectString/Unsafe", func(b *testing.B) {
+		b.ReportAllocs()
+		var convert _ConvFunc[string]
+		for b.Loop() {
+			convert = getUnsafeConvFunc[string]()
+		}
+		runtime.KeepAlive(convert)
+	})
+
+	reply := Value{raw: []byte(":123456\r\n")}
+	b.Run("DecodeInt64/Assertion", func(b *testing.B) {
+		b.ReportAllocs()
+		var value int64
+		var err error
+		for b.Loop() {
+			value, err = getConvFunc[int64]()(reply)
+		}
+		if value != 123456 || err != nil {
+			b.Fatalf("decode = %d, %v", value, err)
+		}
+	})
+	b.Run("DecodeInt64/Unsafe", func(b *testing.B) {
+		b.ReportAllocs()
+		var value int64
+		var err error
+		for b.Loop() {
+			value, err = getUnsafeConvFunc[int64]()(reply)
+		}
+		if value != 123456 || err != nil {
+			b.Fatalf("decode = %d, %v", value, err)
+		}
+	})
+}

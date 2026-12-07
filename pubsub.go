@@ -1,0 +1,244 @@
+// Copyright 2012 Gary Burd
+//
+// Licensed under the Apache License, Version 2.0 (the "License"): you may
+// not use this file except in compliance with the License. You may obtain
+// a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS, WITHOUT
+// WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the
+// License for the specific language governing permissions and limitations
+// under the License.
+
+package redix
+
+import (
+	"context"
+	"fmt"
+)
+
+type _PubSubAPI struct{}
+
+// PubSub starts subscriptions on a dedicated connection.
+var PubSub _PubSubAPI
+
+// PubSubReceiver receives events on the connection borrowed by the caller.
+// Use one reader and one writer. Close the original Conn after both stop.
+type PubSubReceiver struct {
+	conn Conn
+	ctx  context.Context
+}
+
+// Subscribe subscribes to channels and returns their receiver.
+func (api _PubSubAPI) Subscribe(conn Conn, channels ...string) (*PubSubReceiver, error) {
+	return api.SubscribeWithCtx(baseCtx(), conn, channels...)
+}
+
+// SubscribeWithCtx subscribes to channels and uses ctx for the subscription.
+func (_PubSubAPI) SubscribeWithCtx(ctx context.Context, conn Conn, channels ...string) (*PubSubReceiver, error) {
+	return openPubSub(ctx, conn, "SUBSCRIBE", channels)
+}
+
+// PSubscribe subscribes to patterns and returns their receiver.
+func (api _PubSubAPI) PSubscribe(conn Conn, patterns ...string) (*PubSubReceiver, error) {
+	return api.PSubscribeWithCtx(baseCtx(), conn, patterns...)
+}
+
+// PSubscribeWithCtx subscribes to patterns and uses ctx for the subscription.
+func (_PubSubAPI) PSubscribeWithCtx(ctx context.Context, conn Conn, patterns ...string) (*PubSubReceiver, error) {
+	return openPubSub(ctx, conn, "PSUBSCRIBE", patterns)
+}
+
+// SSubscribe subscribes to shard channels and returns their receiver.
+func (api _PubSubAPI) SSubscribe(conn Conn, channels ...string) (*PubSubReceiver, error) {
+	return api.SSubscribeWithCtx(baseCtx(), conn, channels...)
+}
+
+// SSubscribeWithCtx subscribes to shard channels and uses ctx for the subscription.
+func (_PubSubAPI) SSubscribeWithCtx(ctx context.Context, conn Conn, channels ...string) (*PubSubReceiver, error) {
+	return openPubSub(ctx, conn, "SSUBSCRIBE", channels)
+}
+
+func openPubSub(ctx context.Context, conn Conn, cmd string, channels []string) (*PubSubReceiver, error) {
+	p := &PubSubReceiver{conn: conn, ctx: ctx}
+	if err := p.send(cmd, channels); err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+// PubSubEvent is a published message, subscription confirmation, or ping reply.
+// PubSubKind returns the event kind.
+type PubSubEvent interface {
+	PubSubKind() string
+}
+
+// PubSubMsg is a published message. Pattern is empty for a direct subscription.
+type PubSubMsg struct {
+	Channel string
+	Pattern string
+	Data    []byte
+}
+
+// PubSubKind returns "message".
+func (PubSubMsg) PubSubKind() string { return "message" }
+
+// Get converts the message payload to T. Byte slices and strings are independent of Data.
+func (m PubSubMsg) Get[T RedisType]() (T, error) {
+	return convertPayload[T](m.Data)
+}
+
+// Subscribe reports a subscription change and the remaining subscription count.
+// Channel holds the channel or pattern, or is empty for a null channel reply.
+type Subscribe struct {
+	Action  string
+	Channel string
+	Count   int
+}
+
+// PubSubKind returns the subscription action.
+func (s Subscribe) PubSubKind() string { return s.Action }
+
+// PubSubPong is a response to Ping.
+type PubSubPong struct{ Data string }
+
+// PubSubKind returns "pong".
+func (PubSubPong) PubSubKind() string { return "pong" }
+
+// Subscribe requests subscriptions to channels. Read acknowledgments with Receive.
+func (p *PubSubReceiver) Subscribe(channels ...string) error {
+	return p.send("SUBSCRIBE", channels)
+}
+
+// PSubscribe requests subscriptions to patterns. Read acknowledgments with Receive.
+func (p *PubSubReceiver) PSubscribe(patterns ...string) error {
+	return p.send("PSUBSCRIBE", patterns)
+}
+
+// SSubscribe requests subscriptions to shard channels. Read acknowledgments with Receive.
+// In a cluster, each call requires channels in one slot. Subscribe before other
+// operations to bind the connection to the node serving that slot.
+func (p *PubSubReceiver) SSubscribe(channels ...string) error {
+	return p.send("SSUBSCRIBE", channels)
+}
+
+// Unsubscribe removes the selected channel subscriptions, or all if none are specified.
+func (p *PubSubReceiver) Unsubscribe(channels ...string) error {
+	return p.send("UNSUBSCRIBE", channels)
+}
+
+// PUnsubscribe removes the selected pattern subscriptions, or all if none are specified.
+func (p *PubSubReceiver) PUnsubscribe(patterns ...string) error {
+	return p.send("PUNSUBSCRIBE", patterns)
+}
+
+// SUnsubscribe removes the selected shard subscriptions, or all if none are specified.
+func (p *PubSubReceiver) SUnsubscribe(channels ...string) error {
+	return p.send("SUNSUBSCRIBE", channels)
+}
+
+// Ping sends a ping while subscribed. Read the PubSubPong with Receive.
+func (p *PubSubReceiver) Ping(data string) error {
+	return p.send("PING", []string{data})
+}
+
+func (p *PubSubReceiver) send(cmd string, channels []string) error {
+	if err := p.conn.sendWithCtx(p.ctx, cmd, cmdArgs(nil, channels)...); err != nil {
+		return err
+	}
+	if err := p.conn.flushWithCtx(p.ctx); err != nil {
+		// The command may still be buffered. Drop the connection instead of
+		// returning it to the pool with a pending subscription change.
+		abortConn(p.conn.conn, err)
+		return err
+	}
+	return nil
+}
+
+// Receive reads the next event using the connection's read timeout.
+func (p *PubSubReceiver) Receive() (PubSubEvent, error) {
+	if p.conn.conn == nil {
+		return nil, errNoConn
+	}
+	reply, err := receiveConn(p.conn.conn, p.ctx)
+	if err != nil {
+		return nil, err
+	}
+	return decodePubSubEvent(reply)
+}
+
+func decodePubSubEvent(reply Value) (PubSubEvent, error) {
+	var fields ArrayView
+	var err error
+	switch reply.Kind() {
+	case KindPush:
+		fields, err = reply.indexItems(KindPush)
+	case KindSimpleStr, KindBulkStr:
+		// RESP3 PING replies as a regular string on a subscribed connection.
+		data, err := reply.ToString()
+		return PubSubPong{Data: data}, err
+	default:
+		fields, err = reply.AsArray()
+	}
+	if err != nil {
+		return nil, err
+	}
+	kind, err := pubSubField[string](fields, 0)
+	if err != nil {
+		return nil, err
+	}
+	switch kind {
+	case "message", "smessage", "pmessage":
+		var msg PubSubMsg
+		channelIndex := 1
+		if kind == "pmessage" {
+			msg.Pattern, err = pubSubField[string](fields, 1)
+			if err != nil {
+				return nil, err
+			}
+			channelIndex++
+		}
+		msg.Channel, err = pubSubField[string](fields, channelIndex)
+		if err != nil {
+			return nil, err
+		}
+		msg.Data, err = pubSubField[[]byte](fields, channelIndex+1)
+		if err != nil {
+			return nil, err
+		}
+		return msg, nil
+	case "subscribe", "psubscribe", "ssubscribe", "unsubscribe", "punsubscribe", "sunsubscribe":
+		channel, err := pubSubField[string](fields, 1)
+		if err != nil {
+			return nil, err
+		}
+		count, err := pubSubField[int64](fields, 2)
+		if err != nil {
+			return nil, err
+		}
+		return Subscribe{Action: kind, Channel: channel, Count: int(count)}, nil
+	case "pong":
+		data, err := pubSubField[string](fields, 1)
+		if err != nil {
+			return nil, err
+		}
+		return PubSubPong{Data: data}, nil
+	default:
+		return nil, fmt.Errorf("redix: unknown pubsub event %q", kind)
+	}
+}
+
+func pubSubField[T RedisType](fields ArrayView, index int) (T, error) {
+	var zero T
+	field, ok := fields.Get(index)
+	if !ok {
+		return zero, fmt.Errorf("redix: missing pubsub field %d", index)
+	}
+	value, err := getConvFunc[T]()(field)
+	if err == ErrNil {
+		return zero, nil
+	}
+	return value, err
+}
