@@ -176,8 +176,19 @@ For sharded Pub/Sub, start with `redix.PubSub.SSubscribe`, use `SUnsubscribe` on
 
 ## Lua scripts
 
+This script increments several hash fields and appends each field and its new count to the reply array. The local `append` alias falls back to `table.insert`, which appends when called with two arguments. [Lua 5.1 table library](https://www.lua.org/manual/5.1/manual.html#5.5)
+
 ```go
-script := redix.Script.Lua(1, "return {KEYS[1], tonumber(ARGV[1])}")
+script := redix.Script.Lua(1, `
+local append = table.append or table.insert
+local rows = {}
+for i = 1, #ARGV, 2 do
+    local field = ARGV[i]
+    local count = redis.call("HINCRBY", KEYS[1], field, ARGV[i + 1])
+    append(rows, {field, count})
+end
+return rows
+`)
 conn, err := pool.GetConnWithCtx(ctx)
 if err != nil {
 	log.Print(err)
@@ -185,14 +196,15 @@ if err != nil {
 }
 defer conn.Close()
 
-result := redix.Cmd.Eval(script, "orders:42", "7").Exec(conn)
-row, present, err := result.GetT2[string, int64]()
+result := redix.Cmd.Eval(script, "orders:42:counts", "pending", 2, "shipped", 1).Exec(conn)
+rows, err := result.MGetT2[string, int64]()
 if err != nil {
 	log.Print(err)
 	return
 }
-if present[0] && present[1] {
-	fmt.Println(row.V0, row.V1)
+for _, row := range rows {
+	item := row.V0
+	fmt.Println(item.V0, item.V1)
 }
 ```
 
