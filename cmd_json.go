@@ -16,14 +16,13 @@ func (r *JSONGetRes) Get[T RedisType]() (T, bool, error) { return r.base.Get[T](
 // flag is false for a null Redis reply. JSON null is decoded as a present value.
 // A decode attempt consumes the reply.
 func (r *JSONGetRes) GetJSON[T any]() (T, bool, error) {
-	var zero T
+	var result T
 	payload, present, err := r.base.Get[[]byte]()
 	if err != nil || !present {
-		return zero, false, err
+		return result, false, err
 	}
-	var result T
 	if err := jsonv2.Unmarshal(payload, &result); err != nil {
-		return zero, false, fmt.Errorf("redix: decode JSON: %w", err)
+		return *new(T), false, fmt.Errorf("redix: decode JSON: %w", err)
 	}
 	return result, true, nil
 }
