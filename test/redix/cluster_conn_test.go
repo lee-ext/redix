@@ -62,6 +62,15 @@ func TestMSetExCommandSlot(t *testing.T) {
 	check.Require.Equal(t, -1, cmdSlot("MSETEX", []any{0, key, "a", "NX"}))
 }
 
+func TestModuleCommandSlot(t *testing.T) {
+	const key = "{catalog}:product"
+	check.Require.Equal(t, Slot(key), cmdSlot("JSON.GET", []any{key, "$"}))
+	check.Require.Equal(t, Slot(key), cmdSlot("BF.EXISTS", []any{key, "sku"}))
+	check.Require.Equal(t, -1, cmdSlot("FT.CREATE", []any{"catalog", "ON", "JSON"}))
+	check.Require.Equal(t, -1, cmdSlot("ft.search", []any{"catalog", "*"}))
+	check.Require.Equal(t, -1, cmdSlot("FT.INFO", []any{"catalog"}))
+}
+
 func TestClusterExecWithCtxCancelsNodeDial(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()

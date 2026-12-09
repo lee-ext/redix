@@ -11,6 +11,8 @@ type _CmdAPI struct{}
 // Cmd builds Redis commands. Builders copy argument slices shallowly.
 // Keep mutable argument values such as []byte stable during execution.
 //
+// The JSON, Bloom, and Search command groups are experimental and may change.
+//
 // # Deprecated commands
 //
 // Redis or Valkey marks the following commands as deprecated. Use the listed

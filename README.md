@@ -95,6 +95,14 @@ result := redix.Cmd.MSetEx(firstKey, "Ada", secondKey, "Grace").NX().PX(60_000).
 written, present, err := result.Get[int64]() // 1 when written, 0 when the condition failed
 ```
 
+### Experimental JSON, Bloom, and Search commands
+
+These `Cmd` APIs are experimental and may change. They require a server with the corresponding feature, such as Redis 8 or Valkey with the matching modules enabled.
+
+- `JSONSet` takes encoded JSON bytes and supports `NX()` and `XX()`. `JSONGet` returns JSON text through `Get[[]byte]()` or decodes it into a Go value through `GetJSON[T]()`, using `encoding/json/v2`. Match `T` to the reply shape. For example, read `$` into `[]Product` and a legacy root path `.` into `Product`. `JSONDel` returns the number of deleted values. [JSON commands](https://redis.io/docs/latest/commands/?group=json)
+- `BFReserve` creates a Bloom filter. `BFAdd` and `BFExists` support `Get[bool]()`. Use `MGet[bool]()` with `BFMAdd` and `BFMExists` to read replies in input order. A positive membership result means the item may be present. [Bloom commands](https://redis.io/docs/latest/commands/?group=bf)
+- `FTCreate` creates a search index. `FTSearch` and `FTInfo` return `BaseRes` from `Exec`. Use `Get[redix.Value]()` to inspect the reply kind when supporting both Redis and Valkey. On a cluster connection, the index name does not select a hash slot. [Search commands](https://redis.io/docs/latest/commands/?group=search)
+
 ## Reply conversion
 
 Cleanup and background errors use the default `log/slog` logger at error level. Use `redix.SetErrLog` to supply a custom handler, or pass `nil` to disable error logging.

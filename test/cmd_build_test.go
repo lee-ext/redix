@@ -78,6 +78,23 @@ func TestCommandBuilderWire(t *testing.T) {
 	checkCmd(t, conn, requests, redix.Cmd.GetRange("a", 1, -2).Exec, "GETRANGE", "a", "1", "-2")
 	checkCmd(t, conn, requests, redix.Cmd.SetRange("a", 4, "x").Exec, "SETRANGE", "a", "4", "x")
 
+	jsonSet := redix.Cmd.JSONSet("doc", "$", []byte(`{"price":18}`))
+	checkCmd(t, conn, requests, jsonSet.NX().Exec, "JSON.SET", "doc", "$", `{"price":18}`, "NX")
+	checkCmd(t, conn, requests, jsonSet.NX().XX().Exec, "JSON.SET", "doc", "$", `{"price":18}`, "XX")
+	checkCmd(t, conn, requests, jsonSet.Exec, "JSON.SET", "doc", "$", `{"price":18}`)
+	checkCmd(t, conn, requests, redix.Cmd.JSONGet("doc", "$.price", "$.name").Exec, "JSON.GET", "doc", "$.price", "$.name")
+	checkCmd(t, conn, requests, redix.Cmd.JSONDel("doc", "$.price").Exec, "JSON.DEL", "doc", "$.price")
+	checkCmd(t, conn, requests, redix.Cmd.BFReserve("filter", 0.01, 1000, "NONSCALING").Exec, "BF.RESERVE", "filter", "0.01", "1000", "NONSCALING")
+	checkCmd(t, conn, requests, redix.Cmd.BFAdd("filter", "a").Exec, "BF.ADD", "filter", "a")
+	checkCmd(t, conn, requests, redix.Cmd.BFExists("filter", "a").Exec, "BF.EXISTS", "filter", "a")
+	checkCmd(t, conn, requests, redix.Cmd.BFMAdd("filter", "a", "b").Exec, "BF.MADD", "filter", "a", "b")
+	checkCmd(t, conn, requests, redix.Cmd.BFMExists("filter", "a", "b").Exec, "BF.MEXISTS", "filter", "a", "b")
+	checkCmd(t, conn, requests, redix.Cmd.FTCreate("idx", "ON", "JSON", "SCHEMA", "$.price", "AS", "price", "NUMERIC").Exec,
+		"FT.CREATE", "idx", "ON", "JSON", "SCHEMA", "$.price", "AS", "price", "NUMERIC")
+	checkCmd(t, conn, requests, redix.Cmd.FTSearch("idx", "@price:[10 +inf]", "LIMIT", 0, 10).Exec,
+		"FT.SEARCH", "idx", "@price:[10 +inf]", "LIMIT", "0", "10")
+	checkCmd(t, conn, requests, redix.Cmd.FTInfo("idx").Exec, "FT.INFO", "idx")
+
 	checkCmd(t, conn, requests, redix.Cmd.HSet("h", "a", "x", "b", "y").Exec, "HSET", "h", "a", "x", "b", "y")
 	checkCmd(t, conn, requests, redix.Cmd.HSetNX("h", "a", "x").Exec, "HSETNX", "h", "a", "x")
 	checkCmd(t, conn, requests, redix.Cmd.HGet("h", "a").Exec, "HGET", "h", "a")
@@ -228,6 +245,57 @@ func TestCommandBuilderWire(t *testing.T) {
 	checkCmd(t, conn, requests, redix.Cmd.EvalSHA("sha", 1, "a", "x").Exec, "EVALSHA", "sha", "1", "a", "x")
 	checkCmd(t, conn, requests, redix.Cmd.Publish("channel", "message").Exec, "PUBLISH", "channel", "message")
 	checkCmd(t, conn, requests, redix.Cmd.SPublish("channel", "message").Exec, "SPUBLISH", "channel", "message")
+}
+
+func TestJSONGetResult(t *testing.T) {
+	replies := map[string]any{
+		"document": `[{"price":18}]`,
+		"empty":    `[]`,
+		"null":     `null`,
+		"invalid":  `[{"price":18,"price":20}]`,
+		"error":    fixture.Error("ERR JSON.GET failed"),
+	}
+	server := fixture.StartMockServer(t, func(_ string, args ...string) any {
+		return replies[args[0]]
+	})
+	t.Cleanup(server.Close)
+	conn, err := redix.Dial("tcp", server.Addr, redix.DialProtocol(redix.RESP2), redix.DialReadTimeout(integrationTimeout))
+	check.Require.NoError(t, err)
+	t.Cleanup(conn.Close)
+
+	type product struct {
+		Price int `json:"price"`
+	}
+	result := redix.Cmd.JSONGet("document", "$").ExecWithCtx(t.Context(), conn)
+	products, present, err := result.GetJSON[[]product]()
+	check.Require.NoError(t, err)
+	check.Require.True(t, present)
+	check.Require.Equal(t, []product{{Price: 18}}, products)
+	_, _, err = result.Get[[]byte]()
+	check.Require.ErrorIs(t, err, redix.ErrResultRead)
+
+	for _, tc := range []struct {
+		key     string
+		want    []product
+		present bool
+		wantErr bool
+	}{
+		{key: "missing"},
+		{key: "empty", want: []product{}, present: true},
+		{key: "null", present: true},
+		{key: "invalid", wantErr: true},
+		{key: "error", wantErr: true},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			result := redix.Cmd.JSONGet(tc.key, "$").Exec(conn)
+			products, present, err := result.GetJSON[[]product]()
+			check.Require.Equal(t, tc.wantErr, err != nil)
+			check.Require.Equal(t, tc.present, present)
+			check.Require.Equal(t, tc.want, products)
+			_, _, err = result.GetJSON[[]product]()
+			check.Require.ErrorIs(t, err, redix.ErrResultRead)
+		})
+	}
 }
 
 func checkCmd[R any](t *testing.T, conn redix.Conn, requests <-chan []string, exec func(redix.Conn) R, want ...string) {
