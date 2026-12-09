@@ -175,12 +175,18 @@ func testClusterQueries(t *testing.T, ports []string) {
 	})
 
 	t.Run("list pop routes by the first key", func(t *testing.T) {
+		reply, err := cmdOnBorrowed(getConn(cluster), "COMMAND", "INFO", "LMPOP")
+		check.Require.NoError(t, err)
+		if reply.([]any)[0] == nil {
+			t.Skip("server does not support LMPOP")
+		}
+
 		const ready, retry = "{typed-b}:ready", "{typed-b}:retry"
 		t.Cleanup(func() {
 			_, err := cmdOnBorrowed(getConn(cluster), "DEL", ready, retry)
 			check.Require.NoError(t, err)
 		})
-		_, err := cmdOnBorrowed(getConn(cluster), "RPUSH", retry, "10", "20")
+		_, err = cmdOnBorrowed(getConn(cluster), "RPUSH", retry, "10", "20")
 		check.Require.NoError(t, err)
 
 		conn, err := cluster.GetConn(t.Context())

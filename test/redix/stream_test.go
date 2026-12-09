@@ -83,6 +83,9 @@ func TestRESP3StreamReply(t *testing.T) {
 }
 
 func TestStreamManagement(t *testing.T) {
+	serverVersion, err := redisServerVersion()
+	check.Require.NoError(t, err)
+	supportsAutoClaim := serverVersion.major > 6 || serverVersion.major == 6 && serverVersion.minor >= 2
 	for _, protocol := range []struct {
 		name    string
 		version Protocol
@@ -126,9 +129,11 @@ func TestStreamManagement(t *testing.T) {
 			check.Require.Equal(t, "worker-1", entries[0].Consumer)
 			check.Require.True(t, entries[0].Idle >= int64(0), "expected a value at least zero")
 			check.Require.EqualValues(t, 1, entries[0].Deliveries)
-			entries, err = Stream.PendingEntries(stream, key, group, "-", "+", 10, time.Hour, "")
-			check.Require.NoError(t, err)
-			check.Require.Equal(t, 0, len(entries))
+			if supportsAutoClaim {
+				entries, err = Stream.PendingEntries(stream, key, group, "-", "+", 10, time.Hour, "")
+				check.Require.NoError(t, err)
+				check.Require.Equal(t, 0, len(entries))
+			}
 
 			info, err = Stream.Info(stream, key)
 			check.Require.NoError(t, err)
@@ -153,6 +158,9 @@ func TestStreamManagement(t *testing.T) {
 			check.Require.Equal(t, "worker-1", consumers[0].Name)
 			check.Require.EqualValues(t, 2, consumers[0].Pending)
 
+			if !supportsAutoClaim {
+				return
+			}
 			claimed, err := Stream.AutoClaim(stream, key, group, "worker-2", 0, "0-0", 1)
 			check.Require.NoError(t, err)
 			check.Require.Equal(t, "2-0", claimed.NextId)
@@ -171,6 +179,12 @@ func TestStreamManagement(t *testing.T) {
 			check.Require.NoError(t, err)
 			ids, err = Stream.AutoClaimIds(stream, key, group, "worker-2", 0, "2-0", 1)
 			check.Require.NoError(t, err)
+			if serverVersion.major < 7 {
+				// Redis 6.2 JUSTID can return an ID whose stream entry was deleted.
+				check.Require.Equal(t, []string{"2-0"}, ids.Entries)
+				check.Require.Nil(t, ids.DeletedIds)
+				return
+			}
 			check.Require.Equal(t, 0, len(ids.Entries))
 			check.Require.Equal(t, []string{"2-0"}, ids.DeletedIds)
 		})

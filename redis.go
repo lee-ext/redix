@@ -115,7 +115,7 @@ func closeConn(c connWithCtx) {
 func abortConn(c connWithCtx, err error) {
 	switch c := c.(type) {
 	case *conn:
-		c.fatal(err)
+		_ = c.fatal(err)
 	case *activeConn:
 		if pc := c.pc; pc != nil {
 			abortConn(pc.c, err)

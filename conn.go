@@ -717,7 +717,7 @@ func (c *conn) writeWithCtx(ctx context.Context, write func() error) error {
 	stopped := make(chan struct{})
 	stop := context.AfterFunc(ctx, func() {
 		defer close(stopped)
-		c.fatal(ctx.Err())
+		_ = c.fatal(ctx.Err())
 	})
 	err := write()
 	if !stop() {

@@ -84,7 +84,7 @@ func (s *MockServer) serve() {
 
 func (s *MockServer) serveConn(c net.Conn) {
 	defer s.wg.Done()
-	defer c.Close()
+	defer func() { _ = c.Close() }()
 
 	finished := make(chan struct{})
 	defer close(finished)
