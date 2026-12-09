@@ -3,7 +3,6 @@ package redix
 import (
 	"context"
 	"slices"
-	"strings"
 )
 
 type _CmdAPI struct{}
@@ -55,11 +54,7 @@ func (c CmdRaw) ExecWithCtx(ctx context.Context, conn Conn) BaseRes {
 }
 
 func (c CmdRaw) exec(ctx context.Context, conn Conn) BaseRes {
-	state := resPending
-	if strings.EqualFold(c.cmd, "GET") {
-		state = resGetting
-	}
-	return BaseRes{state: state, replyData: newReplyData(conn.exec(ctx, c.cmd, c.args...))}
+	return newBaseRes(conn.exec(ctx, c.cmd, c.args...))
 }
 
 // Send writes the command to the connection's output buffer.

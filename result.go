@@ -9,7 +9,8 @@ import (
 var ErrResultRead = errors.New("redix: result already read")
 
 // BaseRes holds a command result that can be decoded once.
-// Keep one variable per result and pass its address to helpers.
+// Keep one variable per result and pass its address to helpers to preserve
+// exclusive ownership of the reply.
 // Use each result from one goroutine at a time.
 type BaseRes struct {
 	state resState
@@ -21,7 +22,6 @@ type resState uint8
 const (
 	resUnset resState = iota
 	resPending
-	resGetting
 	resRead
 )
 
@@ -45,6 +45,7 @@ func newReplyData(reply Value, err error) replyData {
 	return replyData{data: reply, err: err}
 }
 
+// newBaseRes takes ownership of top-level bulk string reply bytes.
 func newBaseRes(reply Value, err error) BaseRes {
 	return BaseRes{state: resPending, replyData: newReplyData(reply, err)}
 }
@@ -54,28 +55,26 @@ func receivedRes(reply Value, err error) *BaseRes {
 	return &result
 }
 
-// On success, take returns the reply and its state before it was consumed.
-func (r *BaseRes) take() (replyData, resState) {
+// take transfers the reply out of the result and marks it as read.
+func (r *BaseRes) take() replyData {
 	if r == nil || r.state == resUnset {
-		return replyData{err: errNoConn}, resUnset
+		return replyData{err: errNoConn}
 	}
 	if r.state == resRead {
-		return replyData{err: ErrResultRead}, resRead
+		return replyData{err: ErrResultRead}
 	}
-	reply, state := r.replyData, r.state
+	reply := r.replyData
 	r.data = Value{}
 	r.state = resRead
-	return reply, state
+	return reply
 }
 
 func (r *BaseRes) arrayReply() (ArrayView, error) {
-	reply, _ := r.take()
-	return reply.arrayReply()
+	return r.take().arrayReply()
 }
 
 func (r *BaseRes) flatArrayReply() (ArrayView, error) {
-	reply, _ := r.take()
-	return reply.flatArrayReply()
+	return r.take().flatArrayReply()
 }
 
 // arrayReply returns a zero ArrayView for null replies. Empty arrays retain
@@ -133,18 +132,19 @@ func getConvFunc[T RedisType]() _ConvFunc[T] {
 
 // Get decodes the result to one value of type T.
 // A null reply or ErrNil returns the zero value, false, and a nil error.
-// For a standalone GET executed with Exec or ExecWithCtx, Get[[]byte] and
-// Get[string] return the bulk string payload without copying it.
+// For a bulk string result, Get[[]byte] and Get[string] take ownership of its
+// payload without copying it. The returned value remains valid after the
+// connection closes, and a returned []byte belongs to the caller.
 func (r *BaseRes) Get[T RedisType]() (T, bool, error) {
-	reply, state := r.take()
+	reply := r.take()
 	var value T
 	err := reply.err
 	if err == nil {
 		convert := getConvFunc[T]()
-		if state == resGetting && reply.data.Kind() == KindBulkStr {
+		if reply.data.Kind() == KindBulkStr {
 			if bytesView, ok := any(Value.toBytesView).(_ConvFunc[T]); ok {
 				convert = bytesView
-			} else if stringView, ok := any(Value.toStringView).(_ConvFunc[T]); ok {
+			} else if stringView, ok := any(Value.transferString).(_ConvFunc[T]); ok {
 				convert = stringView
 			}
 		}
@@ -163,8 +163,7 @@ func (r *BaseRes) Get[T RedisType]() (T, bool, error) {
 // MGet decodes an array or set and returns a presence flag for each item.
 // A null item leaves the corresponding value at its zero value.
 func (r *BaseRes) MGet[T RedisType]() ([]T, []bool, error) {
-	reply, _ := r.take()
-	return reply.mget[T]()
+	return r.take().mget[T]()
 }
 
 func (r replyData) mget[T RedisType]() ([]T, []bool, error) {
@@ -208,7 +207,7 @@ func (r *BaseRes) GetMap[K interface {
 	comparable
 	RedisType
 }, V RedisType]() (map[K]V, error) {
-	reply, _ := r.take()
+	reply := r.take()
 	return reply.getMap[K, V]()
 }
 
@@ -245,7 +244,7 @@ func (r *BaseRes) GetMapFlat[K interface {
 	comparable
 	RedisType
 }, V RedisType]() (map[K]V, error) {
-	reply, _ := r.take()
+	reply := r.take()
 	return reply.getMapFlat[K, V]()
 }
 
@@ -289,7 +288,7 @@ func (r *BaseRes) GetT2[R0, R1 RedisType]() (T2[R0, R1], [2]bool, error) {
 // MGetT2 decodes an RESP map or nested 2-field tuples in reply order.
 // Each returned tuple includes its field presence flags.
 func (r *BaseRes) MGetT2[R0, R1 RedisType]() ([]T2[T2[R0, R1], [2]bool], error) {
-	reply, _ := r.take()
+	reply := r.take()
 	return reply.mgetT2[R0, R1]()
 }
 
@@ -319,7 +318,7 @@ func (r replyData) mgetT2[R0, R1 RedisType]() ([]T2[T2[R0, R1], [2]bool], error)
 
 // MGetT2Flat groups a flat reply into 2-field tuples with presence flags.
 func (r *BaseRes) MGetT2Flat[R0, R1 RedisType]() ([]T2[T2[R0, R1], [2]bool], error) {
-	reply, _ := r.take()
+	reply := r.take()
 	return reply.mgetT2Flat[R0, R1]()
 }
 

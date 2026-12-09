@@ -539,9 +539,9 @@ func (v Value) ToBytes() ([]byte, error) {
 	return v.ownedPayload(payload), nil
 }
 
-// toStringView aliases the reply payload when possible. The underlying bytes
-// must remain immutable for the lifetime of the string.
-func (v Value) toStringView() (string, error) {
+// transferString takes ownership of the bulk string payload. The caller must
+// own the reply exclusively and give up writable access to its bytes.
+func (v Value) transferString() (string, error) {
 	payload, err := v.toBytesView()
 	if err != nil {
 		return "", err

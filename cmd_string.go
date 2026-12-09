@@ -94,8 +94,7 @@ func (s CmdSet) Send(conn Conn) error {
 // CmdGet prepares GET.
 type CmdGet struct{ cmdSpec[OneRes] }
 
-// Get prepares GET. Decode its Exec or ExecWithCtx result with Get[[]byte]
-// or Get[string] to use the reply payload without copying it.
+// Get prepares GET.
 func (_CmdAPI) Get(key string) CmdGet {
 	return CmdGet{newCmd[OneRes]("GET", key)}
 }

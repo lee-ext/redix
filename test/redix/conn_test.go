@@ -128,7 +128,7 @@ func TestRawCommandExec(t *testing.T) {
 func TestGetTransfersBulkBytes(t *testing.T) {
 	const payload = "a\r\n\x00\xff"
 	const bulk = "$5\r\n" + payload + "\r\n"
-	conn, err := Dial("tcp", "", DialProtocol(RESP2), dialTestConn(bulk+bulk+bulk+"$0\r\n\r\n$-1\r\n+PONG\r\n", io.Discard))
+	conn, err := Dial("tcp", "", DialProtocol(RESP2), dialTestConn(bulk+bulk+bulk+"$0\r\n\r\n$-1\r\n+PONG\r\n"+bulk+bulk, io.Discard))
 	check.Require.NoError(t, err)
 	t.Cleanup(conn.Close)
 
@@ -145,7 +145,6 @@ func TestGetTransfersBulkBytes(t *testing.T) {
 	value[0] = 'b'
 
 	raw := Cmd.Raw("get", "key").ExecWithCtx(t.Context(), conn)
-	check.Require.Equal(t, resGetting, raw.state)
 	frame = raw.data.raw
 	value, present, err = raw.Get[[]byte]()
 	check.Require.NoError(t, err)
@@ -159,7 +158,7 @@ func TestGetTransfersBulkBytes(t *testing.T) {
 	value, _, err = other.Get[[]byte]()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, []byte(payload), value)
-	check.Require.True(t, &frame[len("$5\r\n")] != &value[0], "want distinct pointers")
+	check.Require.True(t, &frame[len("$5\r\n")] == &value[0], "want identical pointers")
 
 	getRes := Cmd.Get("empty").Exec(conn)
 	value, present, err = getRes.Get[[]byte]()
@@ -179,6 +178,24 @@ func TestGetTransfersBulkBytes(t *testing.T) {
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, []byte("PONG"), value)
 	check.Require.True(t, &pongData.raw[1] != &value[0], "want distinct pointers")
+
+	pipe, err := Pipe.Batch(Cmd.JSONGet("key", "$"), Cmd.Echo("message")).Send(conn)
+	check.Require.NoError(t, err)
+	first := pipe.Receive()
+	frame = first.data.raw
+	value, present, err = first.Get[[]byte]()
+	check.Require.NoError(t, err)
+	check.Require.True(t, present)
+	check.Require.Equal(t, []byte(payload), value)
+	check.Require.True(t, &frame[len("$5\r\n")] == &value[0], "want identical pointers")
+	value[0] = 'b'
+	second := pipe.Receive()
+	secondValue, present, err := second.Get[[]byte]()
+	check.Require.NoError(t, err)
+	check.Require.True(t, present)
+	check.Require.Equal(t, []byte(payload), secondValue)
+	conn.Close()
+	check.Require.Equal(t, byte('b'), value[0])
 }
 
 func TestGetTransfersBulkString(t *testing.T) {
@@ -200,11 +217,11 @@ func TestGetTransfersBulkString(t *testing.T) {
 
 	other := Cmd.GetDel("key").Exec(conn)
 	frame = other.base.data.raw
-	copyText, present, err := other.Get[string]()
+	otherText, present, err := other.Get[string]()
 	check.Require.NoError(t, err)
 	check.Require.True(t, present)
-	check.Require.Equal(t, payload, copyText)
-	check.Require.True(t, &frame[len(header)] != unsafe.StringData(copyText), "want distinct pointers")
+	check.Require.Equal(t, payload, otherText)
+	check.Require.True(t, &frame[len(header)] == unsafe.StringData(otherText), "want identical pointers")
 
 	getRes := Cmd.Get("empty").Exec(conn)
 	empty, present, err := getRes.Get[string]()

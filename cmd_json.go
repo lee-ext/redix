@@ -17,12 +17,8 @@ func (r *JSONGetRes) Get[T RedisType]() (T, bool, error) { return r.base.Get[T](
 // A decode attempt consumes the reply.
 func (r *JSONGetRes) GetJSON[T any]() (T, bool, error) {
 	var zero T
-	value, present, err := r.base.Get[Value]()
+	payload, present, err := r.base.Get[[]byte]()
 	if err != nil || !present {
-		return zero, false, err
-	}
-	payload, err := value.toBytesView()
-	if err != nil {
 		return zero, false, err
 	}
 	var result T

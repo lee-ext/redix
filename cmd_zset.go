@@ -13,7 +13,7 @@ func (r *ScoredRes) Get[T RedisType]() (T, bool, error) { return r.base.Get[T]()
 func (r *ScoredRes) MGet[T RedisType]() ([]T, []bool, error) { return r.base.MGet[T]() }
 
 func (r *ScoredRes) MGetT2[R0, R1 RedisType]() ([]T2[T2[R0, R1], [2]bool], error) {
-	reply, _ := r.base.take()
+	reply := r.base.take()
 	if reply.nestedPairs() {
 		return reply.mgetT2[R0, R1]()
 	}
@@ -29,7 +29,7 @@ func (r *ScoredRes) GetMap[K interface {
 	comparable
 	RedisType
 }, V RedisType]() (map[K]V, error) {
-	reply, _ := r.base.take()
+	reply := r.base.take()
 	if reply.nestedPairs() {
 		return reply.getMap[K, V]()
 	}

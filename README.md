@@ -111,7 +111,7 @@ Cleanup and background errors use the default `log/slog` logger at error level. 
 
 `Exec` and `ExecWithCtx` return result values. Assign each result to a variable before decoding it. Keep one variable per result and pass its address if needed. Use each result from one goroutine at a time. Decoding releases the result's reference to the raw reply, even if conversion fails. A subsequent decode returns `redix.ErrResultRead`. `BaseRes.Err()` checks the command error without consuming the result. Use `Get[redix.Value]()` to retain the read-only reply for inspection.
 
-After executing a standalone `GET` with `Exec` or `ExecWithCtx`, use `Get[[]byte]()` or `Get[string]()` to read the reply payload without copying it. The returned value can be retained after the connection closes. The byte slice is caller-owned and can be modified.
+Use `Get[[]byte]()` or `Get[string]()` to take ownership of a top-level bulk string reply without an extra payload copy. This also applies to replies read from a pipeline. The returned value can be retained after the connection closes. The byte slice is caller-owned and can be modified.
 
 Use `Get[redix.Value]()` to inspect a reply before converting it. `Value` retains the reply's RESP bytes. `Value.Kind()` describes the value, `Value.AsArray()` returns an `ArrayView` of array elements or map entries, and `Value.ToFloat64()` and related methods convert individual values.
 

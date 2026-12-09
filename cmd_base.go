@@ -103,7 +103,7 @@ func (r *MapRes) GetMap[K interface {
 	comparable
 	RedisType
 }, V RedisType]() (map[K]V, error) {
-	reply, _ := r.base.take()
+	reply := r.base.take()
 	if reply.data.Kind() == KindMap {
 		return reply.getMap[K, V]()
 	}
@@ -112,7 +112,7 @@ func (r *MapRes) GetMap[K interface {
 
 // MGetT2 returns each key-value pair and its presence flags in reply order.
 func (r *MapRes) MGetT2[R0, R1 RedisType]() ([]T2[T2[R0, R1], [2]bool], error) {
-	reply, _ := r.base.take()
+	reply := r.base.take()
 	if reply.data.Kind() == KindMap {
 		return reply.mgetT2[R0, R1]()
 	}
