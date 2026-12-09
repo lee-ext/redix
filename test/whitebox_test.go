@@ -2,7 +2,7 @@ package test
 
 import (
 	"embed"
-	"encoding/json"
+	"encoding/json/v2"
 	"flag"
 	"os"
 	"os/exec"

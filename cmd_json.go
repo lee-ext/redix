@@ -2,7 +2,7 @@ package redix
 
 import (
 	"context"
-	jsonv2 "encoding/json/v2"
+	"encoding/json/v2"
 	"fmt"
 )
 
@@ -21,7 +21,7 @@ func (r *JSONGetRes) GetJSON[T any]() (T, bool, error) {
 	if err != nil || !present {
 		return result, false, err
 	}
-	if err := jsonv2.Unmarshal(payload, &result); err != nil {
+	if err := json.Unmarshal(payload, &result); err != nil {
 		return *new(T), false, fmt.Errorf("redix: decode JSON: %w", err)
 	}
 	return result, true, nil
