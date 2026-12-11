@@ -37,4 +37,4 @@
 
 - Command builder tests use a mock server in `test/cmd_build_test.go`. Run `go test ./test -run '^TestCommandBuilder'`.
 - White-box tests live in `test/redix/`. Run `go test ./test -run '^TestWhitebox$'` to compile them alongside the production package through a Go overlay.
-- Run `go test -race ./...` with `redis-server` on `PATH` to match CI. For local Valkey tests, make `valkey-server` available under that name. See the [README test section](README.md#tests) for integration tests that use an authenticated server.
+- Use Redis for local verification. Run `go test -race ./...` with `redis-server` on `PATH` to match CI. See the [README test section](README.md#tests) for integration tests that use an authenticated server.
