@@ -23,6 +23,7 @@ import (
 	"io"
 	"net"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -386,6 +387,37 @@ func TestPoolSelectDoesNotLeakDatabase(t *testing.T) {
 	check.Require.NoError(t, err)
 	check.Require.True(t, present)
 	check.Require.Equal(t, "db1", got)
+}
+
+func TestPoolDrainsPendingRepliesBeforeReset(t *testing.T) {
+	const push = "|0\r\n>2\r\n+invalidate\r\n*1\r\n+key\r\n"
+	body := strings.Repeat("x", 3*respBlockSize)
+	first := fmt.Sprintf("$%d\r\n%s\r\n", len(body), body)
+	for _, tc := range []struct {
+		name     string
+		protocol Protocol
+		push     string
+		reset    string
+		wantErr  error
+	}{
+		{"RESP2", RESP2, "", "+OK\r\n", nil},
+		{"RESP3 with attributed push", RESP3, push, "+OK\r\n", nil},
+		{"reset error", RESP3, push, "-ERR reset failed\r\n", Error("ERR reset failed")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			wire := first + tc.push + "-ERR previous command\r\n" + tc.reset + "+PONG\r\n"
+			raw := newConn(&testConn{Reader: strings.NewReader(wire), Writer: io.Discard}, tc.protocol, 0, 0)
+			defer raw.Close()
+			check.Require.NoError(t, raw.Send("GET", "key"))
+			check.Require.NoError(t, raw.Send("GET", "other"))
+			active := activeConn{state: connWatchState}
+			err := active.reset(raw)
+			check.Require.ErrorIs(t, err, tc.wantErr)
+			reply, err := raw.Do("PING")
+			check.Require.NoError(t, err)
+			check.Require.Equal(t, pongData, reply)
+		})
+	}
 }
 
 func TestPoolMaxIdle(t *testing.T) {

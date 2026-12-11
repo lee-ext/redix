@@ -768,15 +768,21 @@ func (c *conn) ReceiveCtx(ctx context.Context) (Value, error) {
 	}
 }
 
-func (c *conn) receiveWithReadTimeout(timeout time.Duration) (reply Value, err error) {
+func (c *conn) setReadTimeout(timeout time.Duration) error {
 	var deadline time.Time
 	if timeout != 0 {
 		deadline = time.Now().Add(timeout)
 	}
 	if err := c.conn.SetReadDeadline(deadline); err != nil {
-		return Value{}, c.fatal(err)
+		return c.fatal(err)
 	}
+	return nil
+}
 
+func (c *conn) receiveWithReadTimeout(timeout time.Duration) (reply Value, err error) {
+	if err := c.setReadTimeout(timeout); err != nil {
+		return Value{}, err
+	}
 	if reply, err = c.readValue(); err != nil {
 		return Value{}, c.fatal(err)
 	}
@@ -822,12 +828,16 @@ func (c *conn) DoCtx(ctx context.Context, cmd string, args ...any) (Value, error
 	return reply, err
 }
 
-func (c *conn) do(readTimeout time.Duration, cmd string, args ...any) (Value, error) {
+func (c *conn) takePending() int {
 	c.mu.Lock()
 	pending := c.pending
 	c.pending = 0
 	c.mu.Unlock()
+	return pending
+}
 
+func (c *conn) do(readTimeout time.Duration, cmd string, args ...any) (Value, error) {
+	pending := c.takePending()
 	if cmd == "" && pending == 0 {
 		return nullData, nil
 	}
@@ -848,12 +858,8 @@ func (c *conn) do(readTimeout time.Duration, cmd string, args ...any) (Value, er
 		return Value{}, c.fatal(err)
 	}
 
-	var deadline time.Time
-	if readTimeout != 0 {
-		deadline = time.Now().Add(readTimeout)
-	}
-	if err := c.conn.SetReadDeadline(deadline); err != nil {
-		return Value{}, c.fatal(err)
+	if err := c.setReadTimeout(readTimeout); err != nil {
+		return Value{}, err
 	}
 
 	if cmd == "" {
@@ -889,6 +895,60 @@ func (c *conn) do(readTimeout time.Duration, cmd string, args ...any) (Value, er
 		}
 	}
 	return reply, err
+}
+
+// drainReplies runs on a connection being returned to its pool. Earlier Redis
+// errors are discarded. If checkLast is set, the last reply belongs to a reset
+// command and its server error must be reported to the pool.
+func (c *conn) drainReplies(checkLast bool) error {
+	pending := c.takePending()
+	if pending == 0 {
+		return nil
+	}
+	if err := c.Flush(); err != nil {
+		return err
+	}
+	if err := c.setReadTimeout(c.readTimeout); err != nil {
+		return err
+	}
+	if checkLast {
+		pending--
+	}
+
+	var frame respFrame
+	defer frame.release()
+	for range pending {
+		if err := c.discardCmdReply(&frame); err != nil {
+			return c.fatal(err)
+		}
+		frame.size = 0
+	}
+	if checkLast {
+		reply, err := c.readCmdReply()
+		if err != nil {
+			return c.fatal(err)
+		}
+		return reply.serverError()
+	}
+	return nil
+}
+
+func (c *conn) discardCmdReply(frame *respFrame) error {
+	resp3 := c.protocol == RESP3
+	if resp3 {
+		prefix, err := c.br.Peek(1)
+		if err != nil {
+			return err
+		}
+		switch DataKind(prefix[0]) {
+		case KindPush, KindAttributes:
+			// Attributes can decorate pushes. Use the ordinary reply reader
+			// to identify and skip out-of-band frames in either case.
+			_, err := c.readCmdReply()
+			return err
+		}
+	}
+	return readRESPFrame(c.br, frame, resp3, 0)
 }
 
 func (c *conn) readValue() (Value, error) {

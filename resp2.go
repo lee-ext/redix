@@ -230,6 +230,9 @@ func readDirectBulk(reader *bufio.Reader, header []byte, length int) (Value, err
 }
 
 func readRESPBlob(reader *bufio.Reader, frame *respFrame, length int) error {
+	if length >= minRESPBlobReserve {
+		frame.reserveBlob(length)
+	}
 	// Borrow one block at a time, regardless of the advertised length.
 	for remaining := length; remaining > 0; {
 		space := frame.space()

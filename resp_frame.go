@@ -1,36 +1,56 @@
 package redix
 
-import "sync"
+import (
+	"slices"
+	"sync"
+)
 
-const respBlockSize = 2 * 1024
+const (
+	respBlockSize      = 2 * 1024
+	minRESPBlobReserve = 16 * 1024
+	maxRESPBlobReserve = 256 * 1024
+)
 
 type respBlock [respBlockSize]byte
 
 var respBlocks = sync.Pool{New: func() any { return new(respBlock) }}
 
-// respFrame accumulates wire bytes in pooled blocks. Its size also records
-// how much of the final block is in use.
+// respFrame accumulates wire bytes in pooled blocks. Resetting size lets a
+// reader reuse the blocks for another frame before releasing them.
 type respFrame struct {
-	first *respBlock
-	more  []*respBlock
-	size  int
+	first   *respBlock
+	more    []*respBlock
+	current *respBlock
+	size    int
 }
 
 func (f *respFrame) space() []byte {
 	offset := f.size % respBlockSize
-	switch {
-	case offset == 0:
-		block := respBlocks.Get().(*respBlock)
+	if offset != 0 {
+		return f.current[offset:]
+	}
+	index := f.size / respBlockSize
+	if index == 0 {
 		if f.first == nil {
-			f.first = block
-		} else {
-			f.more = append(f.more, block)
+			f.first = respBlocks.Get().(*respBlock)
 		}
-		return block[:]
-	case len(f.more) == 0:
-		return f.first[offset:]
-	default:
-		return f.more[len(f.more)-1][offset:]
+		f.current = f.first
+	} else {
+		if index > len(f.more) {
+			f.more = append(f.more, respBlocks.Get().(*respBlock))
+		}
+		f.current = f.more[index-1]
+	}
+	return f.current[:]
+}
+
+// reserveBlob reserves only block pointers for large, known-length bodies.
+// Bound the reservation before adding the current block offset.
+func (f *respFrame) reserveBlob(length int) {
+	last := f.size%respBlockSize + min(length, maxRESPBlobReserve) + len(respCRLF) - 1
+	more := f.size/respBlockSize + last/respBlockSize
+	if more > cap(f.more) {
+		f.more = slices.Grow(f.more, more-len(f.more))
 	}
 }
 

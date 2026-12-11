@@ -477,8 +477,8 @@ func (ac *activeConn) Close() error {
 	return errors.Join(err, closeErr)
 }
 
-func (ac *activeConn) reset(conn connWithCtx) error {
-	if err := conn.Err(); err != nil {
+func (ac *activeConn) reset(underlying connWithCtx) error {
+	if err := underlying.Err(); err != nil {
 		return err
 	}
 	var resetCmd string
@@ -490,19 +490,19 @@ func (ac *activeConn) reset(conn connWithCtx) error {
 		ac.state &^= connWatchState
 	}
 	if resetCmd != "" {
-		if err := conn.Send(resetCmd); err != nil {
+		if err := underlying.Send(resetCmd); err != nil {
 			return err
 		}
 	}
 	if ac.state&connSubscribeState != 0 {
 		for _, cmd := range []string{"UNSUBSCRIBE", "PUNSUBSCRIBE"} {
-			if err := conn.Send(cmd); err != nil {
+			if err := underlying.Send(cmd); err != nil {
 				return err
 			}
 		}
 	}
 	if ac.state&connShardSubscribeState != 0 {
-		if err := conn.Send("SUNSUBSCRIBE"); err != nil {
+		if err := underlying.Send("SUNSUBSCRIBE"); err != nil {
 			return err
 		}
 	}
@@ -511,14 +511,14 @@ func (ac *activeConn) reset(conn connWithCtx) error {
 		// To detect the end of the message stream, ask the server to echo
 		// a sentinel value and read until we see that value.
 		sentinel := resetSentinel()
-		if err := conn.Send("ECHO", sentinel); err != nil {
+		if err := underlying.Send("ECHO", sentinel); err != nil {
 			return err
 		}
-		if err := conn.Flush(); err != nil {
+		if err := underlying.Flush(); err != nil {
 			return err
 		}
 		for {
-			p, err := conn.Receive()
+			p, err := underlying.Receive()
 			if err != nil {
 				return err
 			}
@@ -529,7 +529,10 @@ func (ac *activeConn) reset(conn connWithCtx) error {
 		}
 	}
 	// The reset command follows any pending replies left by the borrower.
-	reply, err := conn.Do("")
+	if raw, ok := underlying.(*conn); ok {
+		return raw.drainReplies(resetCmd != "")
+	}
+	reply, err := underlying.Do("")
 	if err != nil {
 		return err
 	}

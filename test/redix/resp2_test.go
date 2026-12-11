@@ -195,3 +195,13 @@ func TestRESPFrameBlockBoundaries(t *testing.T) {
 		})
 	}
 }
+
+func TestRESPBlobBoundsReservationBeforeReading(t *testing.T) {
+	var frame respFrame
+	defer frame.release()
+	frame.append([]byte("$" + strconv.Itoa(math.MaxInt) + "\r\n"))
+	err := readRESPBlob(bufio.NewReader(strings.NewReader("")), &frame, math.MaxInt)
+	check.Require.ErrorIs(t, err, io.EOF)
+	check.Require.Zero(t, len(frame.more), "no additional data blocks were borrowed")
+	check.Require.True(t, cap(frame.more) > 0 && cap(frame.more) <= 256, "bounded pointer reservation")
+}
