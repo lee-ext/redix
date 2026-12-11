@@ -103,9 +103,9 @@ These `Cmd` APIs are experimental and may change. They require a server with the
 - `BFReserve` creates a Bloom filter. `BFAdd` and `BFExists` support `Get[bool]()`. Use `MGet[bool]()` with `BFMAdd` and `BFMExists` to read replies in input order. A positive membership result means the item may be present. [Bloom commands](https://redis.io/docs/latest/commands/?group=bf)
 - `FTCreate` creates a search index. `FTSearch` and `FTInfo` return `BaseRes` from `Exec`. Use `Get[redix.Value]()` to inspect the reply kind when supporting both Redis and Valkey. On a cluster connection, the index name does not select a hash slot. [Search commands](https://redis.io/docs/latest/commands/?group=search)
 
-### Time Series commands
+### Experimental Time Series commands
 
-The `Cmd.TS*` builders require a server with Time Series enabled. `TSAdd` writes a numeric sample at a millisecond timestamp, or at the server's current time with `"*"`. Decode `TSGet` with `GetT2[int64, float64]()` and ordinary `TSRange` replies with `MGetT2[int64, float64]()`. Use `Get[redix.Value]()` to inspect multi-series replies or rows with multiple aggregators. `TSRead`, `TSNRange`, `TSNRevRange`, and `TSQueryLabels` require Redis 8.10 or later. [Time Series commands](https://redis.io/docs/latest/commands/?group=timeseries)
+The `Cmd.TS*` APIs are experimental and may change. They require a server with Time Series enabled. `TSAdd` writes a numeric sample at a millisecond timestamp, or at the server's current time with `"*"`. Decode `TSGet` with `GetT2[int64, float64]()` and ordinary `TSRange` replies with `MGetT2[int64, float64]()`. Use `Get[redix.Value]()` to inspect multi-series replies or rows with multiple aggregators. `TSRead`, `TSNRange`, `TSNRevRange`, and `TSQueryLabels` require Redis 8.10 or later. [Time Series commands](https://redis.io/docs/latest/commands/?group=timeseries)
 
 ## Reply conversion
 
