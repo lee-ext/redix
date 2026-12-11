@@ -247,6 +247,66 @@ func TestCommandBuilderWire(t *testing.T) {
 	checkCmd(t, conn, requests, redix.Cmd.SPublish("channel", "message").Exec, "SPUBLISH", "channel", "message")
 }
 
+func TestCommandBuilderTimeSeries(t *testing.T) {
+	requests := make(chan []string, 8)
+	server := fixture.StartMockServer(t, func(cmd string, args ...string) any {
+		requests <- append([]string{cmd}, args...)
+		return "OK"
+	})
+	t.Cleanup(server.Close)
+	conn, err := redix.Dial("tcp", server.Addr, redix.DialProtocol(redix.RESP2), redix.DialReadTimeout(integrationTimeout))
+	check.Require.NoError(t, err)
+	t.Cleanup(conn.Close)
+
+	c := redix.Cmd
+	checkCmd(t, conn, requests, c.TSCreate("ts", "RETENTION", 9000).Exec, "TS.CREATE", "ts", "RETENTION", "9000")
+	checkCmd(t, conn, requests, c.TSAlter("ts", "LABELS", "type", "temp").Exec, "TS.ALTER", "ts", "LABELS", "type", "temp")
+	checkCmd(t, conn, requests, c.TSAdd("ts", "*", 18.5, "ON_DUPLICATE", "LAST").Exec, "TS.ADD", "ts", "*", "18.5", "ON_DUPLICATE", "LAST")
+	checkCmd(t, conn, requests, c.TSMAdd("ts", 1, 2.5, "other", 3, 4.5).Exec, "TS.MADD", "ts", "1", "2.5", "other", "3", "4.5")
+	checkCmd(t, conn, requests, c.TSIncrBy("ts", 0.5, "TIMESTAMP", 2).Exec, "TS.INCRBY", "ts", "0.5", "TIMESTAMP", "2")
+	checkCmd(t, conn, requests, c.TSDecrBy("ts", 0.5).Exec, "TS.DECRBY", "ts", "0.5")
+	checkCmd(t, conn, requests, c.TSDel("ts", 1, 2).Exec, "TS.DEL", "ts", "1", "2")
+	checkCmd(t, conn, requests, c.TSCreateRule("ts", "avg", "AVG", 1000, 50).Exec, "TS.CREATERULE", "ts", "avg", "AGGREGATION", "AVG", "1000", "50")
+	checkCmd(t, conn, requests, c.TSDeleteRule("ts", "avg").Exec, "TS.DELETERULE", "ts", "avg")
+	checkCmd(t, conn, requests, c.TSGet("ts", "LATEST").Exec, "TS.GET", "ts", "LATEST")
+	checkCmd(t, conn, requests, c.TSRange("ts", "-", "+", "COUNT", 5).Exec, "TS.RANGE", "ts", "-", "+", "COUNT", "5")
+	checkCmd(t, conn, requests, c.TSRevRange("ts", 1, 2).Exec, "TS.REVRANGE", "ts", "1", "2")
+	checkCmd(t, conn, requests, c.TSRead("ts", 1, "BLOCK", 100, 1, "MAX_COUNT", 5).Exec, "TS.READ", "ts", "1", "BLOCK", "100", "1", "MAX_COUNT", "5")
+	checkCmd(t, conn, requests, c.TSMGet("WITHLABELS", "FILTER", "type=temp").Exec, "TS.MGET", "WITHLABELS", "FILTER", "type=temp")
+	checkCmd(t, conn, requests, c.TSMRange("-", "+", "FILTER", "type=temp").Exec, "TS.MRANGE", "-", "+", "FILTER", "type=temp")
+	checkCmd(t, conn, requests, c.TSMRevRange("-", "+", "FILTER", "type=temp").Exec, "TS.MREVRANGE", "-", "+", "FILTER", "type=temp")
+	keys := []string{"ts", "other"}
+	rangeCmd := c.TSNRange(keys, "-", "+", "COUNT", 5)
+	keys[0] = "changed"
+	checkCmd(t, conn, requests, rangeCmd.Exec, "TS.NRANGE", "2", "ts", "other", "-", "+", "COUNT", "5")
+	checkCmd(t, conn, requests, c.TSNRevRange([]string{"ts"}, "-", "+").Exec, "TS.NREVRANGE", "1", "ts", "-", "+")
+	checkCmd(t, conn, requests, c.TSInfo("ts", "DEBUG").Exec, "TS.INFO", "ts", "DEBUG")
+	checkCmd(t, conn, requests, c.TSQueryIndex("type=temp").Exec, "TS.QUERYINDEX", "type=temp")
+	checkCmd(t, conn, requests, c.TSQueryLabels("VALUES", "type", "FILTER", "type=temp").Exec, "TS.QUERYLABELS", "VALUES", "type", "FILTER", "type=temp")
+
+	batch, err := redix.Pipe.Batch(c.TSAdd("ts", "*", 18.5), rangeCmd).Send(conn)
+	check.Require.NoError(t, err)
+	check.Require.NoError(t, batch.Receive().Err())
+	check.Require.NoError(t, batch.Receive().Err())
+	check.Require.Equal(t, []string{"TS.ADD", "ts", "*", "18.5"}, <-requests)
+	check.Require.Equal(t, []string{"TS.NRANGE", "2", "ts", "other", "-", "+", "COUNT", "5"}, <-requests)
+}
+
+func TestTimeSeriesGetEmptyResult(t *testing.T) {
+	server := fixture.StartMockServer(t, func(_ string, _ ...string) any { return []any{} })
+	t.Cleanup(server.Close)
+	conn, err := redix.Dial("tcp", server.Addr, redix.DialProtocol(redix.RESP2), redix.DialReadTimeout(integrationTimeout))
+	check.Require.NoError(t, err)
+	t.Cleanup(conn.Close)
+
+	result := redix.Cmd.TSGet("empty").Exec(conn)
+	_, present, err := result.GetT2[int64, float64]()
+	check.Require.NoError(t, err)
+	check.Require.Equal(t, [2]bool{}, present)
+	_, _, err = result.GetT2[int64, float64]()
+	check.Require.ErrorIs(t, err, redix.ErrResultRead)
+}
+
 func TestJSONGetResult(t *testing.T) {
 	replies := map[string]any{
 		"document": `[{"price":18}]`,

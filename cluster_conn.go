@@ -101,12 +101,14 @@ func cmdSlot(cmd string, args []any) int {
 	switch strings.ToUpper(cmd) {
 	case "FT.CREATE", "FT.SEARCH", "FT.INFO":
 		return -1 // The first argument names an index rather than a key.
+	case "TS.MGET", "TS.MRANGE", "TS.MREVRANGE", "TS.QUERYINDEX", "TS.QUERYLABELS":
+		return -1 // These commands select series by labels.
 	case "EVAL", "EVALSHA", "EVAL_RO", "EVALSHA_RO", "FCALL", "FCALL_RO":
 		if len(args) < 3 || !hasKeyCount(args[1]) {
 			return -1
 		}
 		args = args[2:]
-	case "LMPOP", "MSETEX":
+	case "LMPOP", "MSETEX", "TS.NRANGE", "TS.NREVRANGE":
 		if len(args) < 3 || !hasKeyCount(args[0]) {
 			return -1
 		}

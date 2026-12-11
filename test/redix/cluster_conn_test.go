@@ -71,6 +71,17 @@ func TestModuleCommandSlot(t *testing.T) {
 	check.Require.Equal(t, -1, cmdSlot("FT.INFO", []any{"catalog"}))
 }
 
+func TestTimeSeriesCommandSlot(t *testing.T) {
+	const key = "{sensor}:temperature"
+	check.Require.Equal(t, Slot(key), cmdSlot("TS.ADD", []any{key, 0, 18.5}))
+	check.Require.Equal(t, Slot(key), cmdSlot("TS.MADD", []any{key, 0, 18.5, key, 1, 19.0}))
+	check.Require.Equal(t, Slot(key), cmdSlot("TS.NRANGE", []any{2, key, "{sensor}:humidity", "-", "+"}))
+	check.Require.Equal(t, Slot(key), cmdSlot("ts.nrevrange", []any{"1", []byte(key), "-", "+"}))
+	for _, cmd := range []string{"TS.MGET", "TS.MRANGE", "TS.MREVRANGE", "TS.QUERYINDEX", "TS.QUERYLABELS"} {
+		check.Require.Equal(t, -1, cmdSlot(cmd, []any{"FILTER", "sensor=lab"}), cmd)
+	}
+}
+
 func TestClusterExecWithCtxCancelsNodeDial(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
