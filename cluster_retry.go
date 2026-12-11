@@ -10,11 +10,21 @@ import (
 
 // doQueryWithCtx follows redirects while selecting the initial node for a query.
 func (c *clusterConn) doQueryWithCtx(ctx context.Context, cmd string, args ...any) (Value, error) {
-	if !c.unbound() {
-		return doConn(c, ctx, cmd, args...)
+	return c.doQueryAtSlot(ctx, cmdSlot(cmd, args), c.unbound(), cmd, args...)
+}
+
+func (c *clusterConn) doQueryAtSlot(ctx context.Context, slot int, followRedirects bool, cmd string, args ...any) (Value, error) {
+	if ctx == nil {
+		ctx = baseCtx()
+	}
+	if !followRedirects {
+		if err := ctx.Err(); err != nil {
+			return Value{}, err
+		}
+		return c.doCtx(ctx, slot, cmd, args...)
 	}
 	retry := retryConn{c: c, maxAttempts: 4, tryAgainDelay: 25 * time.Millisecond}
-	return retry.doWithCtx(ctx, cmd, args...)
+	return retry.doWithCtx(ctx, slot, cmd, args...)
 }
 
 type retryConn struct {
@@ -24,15 +34,18 @@ type retryConn struct {
 	tryAgainDelay time.Duration
 }
 
-func (rc *retryConn) doWithCtx(ctx context.Context, cmd string, args ...any) (Value, error) {
+func (rc *retryConn) doWithCtx(ctx context.Context, slot int, cmd string, args ...any) (Value, error) {
 	var askAddr string
 	var lastErr error
 	for attempt := 1; rc.maxAttempts <= 0 || attempt <= rc.maxAttempts; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return Value{}, err
+		}
 		var reply Value
 		var err error
 		source := askAddr
 		if source == "" {
-			reply, err = doConn(rc.c, ctx, cmd, args...)
+			reply, err = rc.c.doCtx(ctx, slot, cmd, args...)
 		} else {
 			var askErr error
 			reply, err, askErr = rc.c.doAsk(ctx, source, cmd, args...)

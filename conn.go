@@ -204,9 +204,8 @@ func DialProtocol(protocol Protocol) DialOption {
 	}}
 }
 
-// DialTLSHandshakeTimeout specifies the maximum amount of time waiting to
-// wait for a TLS handshake. Zero means no timeout.
-// If no DialTLSHandshakeTimeout option is specified then the default is 30 seconds.
+// DialTLSHandshakeTimeout limits a TLS handshake to d. Zero uses only the
+// caller's context. The default is 10 seconds.
 func DialTLSHandshakeTimeout(d time.Duration) DialOption {
 	return DialOption{func(do *dialOptions) {
 		do.tlsHandshakeTimeout = d
@@ -381,19 +380,17 @@ func dialCtx(ctx context.Context, network, address string, options ...DialOption
 		}
 
 		tlsConn := tls.Client(netConn, tlsConfig)
-		errc := make(chan error, 2) // buffered so we don't block timeout or Handshake
+		handshakeCtx := ctx
 		if d := do.tlsHandshakeTimeout; d != 0 {
-			timer := time.AfterFunc(d, func() {
-				errc <- tlsHandshakeTimeoutError{}
-			})
-			defer timer.Stop()
+			var cancel context.CancelFunc
+			handshakeCtx, cancel = context.WithTimeoutCause(ctx, d, tlsHandshakeTimeoutError{})
+			defer cancel()
 		}
-		go func() {
-			errc <- tlsConn.Handshake()
-		}()
-		if err := <-errc; err != nil {
-			// Timeout or Handshake error.
+		if err := tlsConn.HandshakeContext(handshakeCtx); err != nil {
 			reportErr(netConn.Close())
+			if context.Cause(handshakeCtx) == (tlsHandshakeTimeoutError{}) {
+				return nil, tlsHandshakeTimeoutError{}
+			}
 			return nil, err
 		}
 
@@ -497,10 +494,8 @@ func dialURLCtx(ctx context.Context, rawurl string, options ...DialOption) (conn
 
 	// As per the IANA draft spec, the host defaults to localhost and
 	// the port defaults to 6379.
-	host, port, err := net.SplitHostPort(u.Host)
-	if err != nil {
-		// assume port is missing
-		host = u.Host
+	host, port := u.Hostname(), u.Port()
+	if port == "" {
 		port = "6379"
 	}
 	if host == "" {
@@ -703,14 +698,16 @@ func (c *conn) Flush() error {
 }
 
 func (c *conn) sendWithCtx(ctx context.Context, cmd string, args ...any) error {
-	return c.writeWithCtx(ctx, func() error { return c.Send(cmd, args...) })
+	return c.withCancel(ctx, func() error { return c.Send(cmd, args...) })
 }
 
 func (c *conn) flushWithCtx(ctx context.Context) error {
-	return c.writeWithCtx(ctx, c.Flush)
+	return c.withCancel(ctx, c.Flush)
 }
 
-func (c *conn) writeWithCtx(ctx context.Context, write func() error) error {
+// withCancel interrupts socket I/O while keeping the operation in the
+// caller's goroutine so it finishes using caller-owned data before returning.
+func (c *conn) withCancel(ctx context.Context, run func() error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -719,7 +716,7 @@ func (c *conn) writeWithCtx(ctx context.Context, write func() error) error {
 		defer close(stopped)
 		_ = c.fatal(ctx.Err())
 	})
-	err := write()
+	err := run()
 	if !stop() {
 		<-stopped
 		return ctx.Err()
@@ -810,24 +807,19 @@ func (c *conn) DoCtx(ctx context.Context, cmd string, args ...any) (Value, error
 	if err != nil {
 		return Value{}, c.fatal(err)
 	}
-	done := ctx.Done()
-	if done == nil {
+	if ctx.Done() == nil {
 		return c.do(timeout, cmd, args...)
 	}
-	endch := make(chan struct{})
-	var r Value
-	var e error
-	go func() {
-		defer close(endch)
-
-		r, e = c.do(timeout, cmd, args...)
-	}()
-	select {
-	case <-done:
-		return Value{}, c.fatal(ctx.Err())
-	case <-endch:
-		return r, e
+	var reply Value
+	err = c.withCancel(ctx, func() error {
+		var err error
+		reply, err = c.do(timeout, cmd, args...)
+		return err
+	})
+	if ctxErr := ctx.Err(); ctxErr != nil && errors.Is(err, ctxErr) {
+		return Value{}, err
 	}
+	return reply, err
 }
 
 func (c *conn) do(readTimeout time.Duration, cmd string, args ...any) (Value, error) {

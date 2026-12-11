@@ -288,7 +288,7 @@ type retryTestConn struct {
 }
 
 func (c retryTestConn) Do(cmd string, args ...any) (Value, error) {
-	return c.retry.doWithCtx(baseCtx(), cmd, args...)
+	return c.retry.doWithCtx(baseCtx(), cmdSlot(cmd, args), cmd, args...)
 }
 
 func newRetryConn(c connWithCtx, attempts int, delay time.Duration) (connWithCtx, error) {

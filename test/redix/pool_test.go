@@ -19,6 +19,7 @@ package redix
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"reflect"
@@ -344,6 +345,47 @@ func TestPoolReuse(t *testing.T) {
 	d.check("before close", p, 2, 2, 0)
 	p.Close()
 	d.check("after close", p, 2, 0, 0)
+}
+
+func TestPoolSelectDoesNotLeakDatabase(t *testing.T) {
+	addr, err := DefaultServerAddr()
+	check.Require.NoError(t, err)
+	pool, err := DialPool("tcp", addr, DialDatabase(2))
+	check.Require.NoError(t, err)
+	defer pool.Close()
+
+	for _, buffered := range []bool{false, true} {
+		conn, err := pool.GetConn()
+		check.Require.NoError(t, err)
+		key := fmt.Sprintf("redix:test:pool-select:%t", buffered)
+		if buffered {
+			check.Require.NoError(t, conn.Send("SELECT", 1))
+			check.Require.NoError(t, conn.Send("SET", key, "db1"))
+		} else {
+			selectRes := Cmd.Raw("SELECT", 1).Exec(conn)
+			check.Require.NoError(t, selectRes.Err())
+			setRes := Cmd.Raw("SET", key, "db1").Exec(conn)
+			check.Require.NoError(t, setRes.Err())
+		}
+		conn.Close()
+		check.Require.Zero(t, pool.IdleCount())
+
+		next, err := pool.GetConn()
+		check.Require.NoError(t, err)
+		res := Cmd.Get(key).Exec(next)
+		next.Close()
+		_, present, err := res.Get[string]()
+		check.Require.NoError(t, err)
+		check.Require.Equal(t, false, present)
+	}
+	db, err := Dial("tcp", addr, DialDatabase(1))
+	check.Require.NoError(t, err)
+	defer db.Close()
+	res := Cmd.Get("redix:test:pool-select:true").Exec(db)
+	got, present, err := res.Get[string]()
+	check.Require.NoError(t, err)
+	check.Require.True(t, present)
+	check.Require.Equal(t, "db1", got)
 }
 
 func TestPoolMaxIdle(t *testing.T) {

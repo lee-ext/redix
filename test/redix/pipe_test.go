@@ -12,6 +12,13 @@ import (
 	"github.com/lee-ext/redix/test/check"
 )
 
+func TestPipeRejectsTypedNilCommand(t *testing.T) {
+	var cmd *CmdRaw
+	receiver, err := Pipe.Batch(Cmd.Ping(), cmd).Send(Conn{})
+	check.Require.Nil(t, receiver)
+	check.Require.ErrorContains(t, err, "pipe command 2: nil command")
+}
+
 func TestPipeSkipsRESP3Push(t *testing.T) {
 	const wire = "%1\r\n+proto\r\n:3\r\n" +
 		">2\r\n+invalidate\r\n*1\r\n+key\r\n+PONG\r\n"

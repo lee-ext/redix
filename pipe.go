@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"reflect"
 )
 
 type _PipeAPI struct{}
@@ -28,7 +29,8 @@ type Pipeline struct {
 func (_PipeAPI) Batch(cmds ...PipeCmd) Pipeline {
 	raw := make([]CmdRaw, len(cmds))
 	for i, cmd := range cmds {
-		if cmd == nil {
+		value := reflect.ValueOf(cmd)
+		if cmd == nil || (value.Kind() == reflect.Pointer && value.IsNil()) {
 			return Pipeline{err: fmt.Errorf("redix: pipe command %d: nil command", i+1)}
 		}
 		raw[i] = cmd.rawCmd()

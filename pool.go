@@ -398,6 +398,7 @@ const (
 	connSubscribeState
 	connMonitorState
 	connShardSubscribeState
+	connSelectedDBState
 )
 
 type cmdInfo struct {
@@ -415,6 +416,9 @@ var cmdInfos = map[string]cmdInfo{
 	"SUBSCRIBE":  {Set: connSubscribeState},
 	"SSUBSCRIBE": {Set: connShardSubscribeState},
 	"MONITOR":    {Set: connMonitorState},
+	// A borrowed connection can change its database. Discard it after draining
+	// pending commands so the next borrower starts with the configured database.
+	"SELECT": {Set: connSelectedDBState},
 }
 
 func init() {

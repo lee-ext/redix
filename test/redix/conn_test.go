@@ -30,6 +30,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 	"unsafe"
 
@@ -895,6 +896,16 @@ func TestDialURLPort(t *testing.T) {
 	}
 }
 
+func TestDialURLIPv6(t *testing.T) {
+	var address string
+	_, err := DialURL("redis://[::1]", DialProtocol(RESP2), DialNetDial(func(_, addr string) (net.Conn, error) {
+		address = addr
+		return nil, io.EOF
+	}))
+	check.Require.ErrorIs(t, err, io.EOF)
+	check.Require.Equal(t, "[::1]:6379", address)
+}
+
 func TestDialURLHost(t *testing.T) {
 	checkHost := func(network, address string) (net.Conn, error) {
 		if address != "localhost:6379" {
@@ -990,43 +1001,67 @@ func TestDialUseTLS(t *testing.T) {
 	checkPingPong(t, &buf, c)
 }
 
-type blockedReader struct {
-	ch chan struct{}
-}
-
-func (b blockedReader) Read(p []byte) (n int, err error) {
-	<-b.ch
-	return 0, io.EOF
-}
-
-func dialTestBlockedConn(ch chan struct{}, w io.Writer) DialOption {
-	return DialNetDial(func(network, addr string) (net.Conn, error) {
-		return &testConn{Reader: blockedReader{ch: ch}, Writer: w}, nil
+func TestDialTLSHandshakeTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client, peer := net.Pipe()
+		defer peer.Close()
+		_, err := Dial("tcp", "example.com:6379", DialUseTLS(true),
+			DialTLSHandshakeTimeout(time.Millisecond),
+			DialNetDial(func(_, _ string) (net.Conn, error) { return client, nil }))
+		check.Require.ErrorIs(t, err, tlsHandshakeTimeoutError{})
 	})
 }
 
-func TestDialTLSHandshakeTimeout(t *testing.T) {
-	var buf bytes.Buffer
-	ch := make(chan struct{})
-	var err error
-	go func() {
-		_, err = dial("tcp", "example.com:6379",
-			DialTLSConfig(&clientTLSConfig),
-			DialTLSHandshakeTimeout(time.Millisecond),
-			dialTestBlockedConn(ch, &buf),
-			DialUseTLS(true))
-		close(ch)
-	}()
-	select {
-	case <-time.After(time.Second):
-		t.Fatal("dial didn't timeout")
-	case <-ch:
-		if err == nil {
-			t.Fatal("dial didn't error")
-		} else if err.Error() != "TLS handshake timeout" {
-			t.Fatal("dial unexpected error:", err)
+func TestDialTLSHandshakeContextDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client, peer := net.Pipe()
+		defer peer.Close()
+		ctx, cancel := context.WithTimeout(t.Context(), time.Millisecond)
+		defer cancel()
+		_, err := DialCtx(ctx, "tcp", "example.com:6379", DialUseTLS(true),
+			DialTLSHandshakeTimeout(time.Minute),
+			DialNetDial(func(_, _ string) (net.Conn, error) { return client, nil }))
+		check.Require.ErrorIs(t, err, context.DeadlineExceeded)
+	})
+}
+
+type blockedRedisArgument struct {
+	started chan struct{}
+	release chan struct{}
+}
+
+func (a blockedRedisArgument) RedisArg() any {
+	close(a.started)
+	<-a.release
+	return "value"
+}
+
+func TestExecWithCtxWaitsForArgumentOnCancel(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client, peer := net.Pipe()
+		defer peer.Close()
+		conn := Conn{conn: newConn(client, RESP2, 0, 0)}
+		defer conn.Close()
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		arg := blockedRedisArgument{started: make(chan struct{}), release: make(chan struct{})}
+		done := make(chan error, 1)
+		go func() {
+			res := Cmd.Raw("SET", "key", arg).ExecWithCtx(ctx, conn)
+			done <- res.Err()
+		}()
+		<-arg.started
+		cancel()
+		synctest.Wait()
+		select {
+		case err := <-done:
+			close(arg.release)
+			t.Fatalf("returned %v before releasing RedisArg", err)
+		default:
+			close(arg.release)
 		}
-	}
+		check.Require.ErrorIs(t, <-done, context.Canceled)
+	})
 }
 
 func TestDialTLSSKipVerify(t *testing.T) {

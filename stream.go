@@ -438,6 +438,7 @@ func (s *StreamReceiver) Receive() ([]StreamBatch, error) {
 
 	cluster, clustered := s.conn.conn.(*clusterConn)
 	slot := -1
+	followRedirects := false
 	if clustered {
 		slot = Slot(s.cursors[0].Key)
 		for _, cursor := range s.cursors[1:] {
@@ -445,6 +446,8 @@ func (s *StreamReceiver) Receive() ([]StreamBatch, error) {
 				return nil, Error("CROSSSLOT Keys in request don't hash to the same slot")
 			}
 		}
+		// Resolving "$" can bind the connection before the first XREAD.
+		followRedirects = cluster.unbound()
 	}
 	// Resolve "$" once so entries arriving between timed reads are visible.
 	if s.cmd == "XREAD" {
@@ -453,7 +456,14 @@ func (s *StreamReceiver) Receive() ([]StreamBatch, error) {
 			if cursor.ID != "$" {
 				continue
 			}
-			data, err := s.conn.exec(s.ctx, "XREVRANGE", cursor.Key, "+", "-", "COUNT", 1)
+			args := []any{cursor.Key, "+", "-", "COUNT", 1}
+			var data Value
+			var err error
+			if clustered {
+				data, err = cluster.doQueryAtSlot(s.ctx, slot, followRedirects, "XREVRANGE", args...)
+			} else {
+				data, err = s.conn.exec(s.ctx, "XREVRANGE", args...)
+			}
 			rows, err := (replyData{data: data, err: err}).mgetT2[string, Value]()
 			if err != nil {
 				return nil, err
@@ -486,7 +496,7 @@ func (s *StreamReceiver) Receive() ([]StreamBatch, error) {
 	var reply Value
 	var err error
 	if clustered {
-		reply, err = cluster.doCtx(s.ctx, slot, s.cmd, args...)
+		reply, err = cluster.doQueryAtSlot(s.ctx, slot, followRedirects, s.cmd, args...)
 	} else {
 		reply, err = doConn(s.conn.conn, s.ctx, s.cmd, args...)
 	}

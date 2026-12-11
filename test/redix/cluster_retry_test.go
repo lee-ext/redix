@@ -21,6 +21,52 @@ func createAskTestPool(addr string, opts ...DialOption) (*Pool, error) {
 	}}, nil
 }
 
+func TestClusterStreamRetriesInitialMoved(t *testing.T) {
+	t.Run("explicit cursor", func(t *testing.T) { testClusterStreamRetriesInitialMoved(t, "0") })
+	t.Run("latest cursor", func(t *testing.T) { testClusterStreamRetriesInitialMoved(t, "$") })
+}
+
+func testClusterStreamRetriesInitialMoved(t *testing.T, cursorID string) {
+	t.Helper()
+	const key = "events"
+	target := fixture.StartMockServer(t, func(cmd string, args ...string) any {
+		if cmd == "XREAD" {
+			return []any{[]any{key, []any{[]any{"1-0", []any{"field", "value"}}}}}
+		}
+		return fixture.Error("unexpected " + cmd)
+	})
+	defer target.Close()
+
+	var source *fixture.MockServer
+	source = fixture.StartMockServer(t, func(cmd string, args ...string) any {
+		switch cmd {
+		case "CLUSTER":
+			_, port, _ := net.SplitHostPort(source.Addr)
+			n, _ := strconv.Atoi(port)
+			return []any{[]any{int64(0), int64(HashSlots - 1), []any{"127.0.0.1", int64(n)}}}
+		case "XREAD":
+			return fixture.Error("MOVED " + strconv.Itoa(Slot(key)) + " 127.0.0.1" + target.Addr)
+		case "XREVRANGE":
+			return []any{}
+		}
+		return fixture.Error("unexpected " + cmd)
+	})
+	defer source.Close()
+
+	cluster, err := DialCluster([]string{source.Addr}, DialProtocol(RESP2))
+	check.Require.NoError(t, err)
+	defer cluster.Close()
+	conn, err := cluster.GetConn(t.Context())
+	check.Require.NoError(t, err)
+	defer conn.Close()
+	receiver := Stream.ReadWithCtx(t.Context(), conn, 0, 0, StreamCursor{Key: key, ID: cursorID})
+	batches, err := receiver.Receive()
+	check.Require.NoError(t, err)
+	check.Require.Equal(t, 1, len(batches))
+	check.Require.Equal(t, 1, len(batches[0].Msgs))
+	check.Require.Equal(t, "1-0", batches[0].Msgs[0].ID)
+}
+
 func TestRetryConnAsk(t *testing.T) {
 	var s *fixture.MockServer
 	var asking int32
@@ -199,7 +245,7 @@ func TestRetryConnAskDiscardsCanceledTarget(t *testing.T) {
 	t.Cleanup(func() { check.Require.NoError(t, conn.Close()) })
 
 	retry := retryConn{c: conn, maxAttempts: 2}
-	_, err := retry.doWithCtx(ctx, "GET", "key")
+	_, err := retry.doWithCtx(ctx, Slot("key"), "GET", "key")
 	check.Require.ErrorIs(t, err, context.Canceled)
 	check.Require.True(t, target.closed)
 	check.Require.Zero(t, pool.ActiveCount())
