@@ -19,7 +19,7 @@ func TestMockServer(t *testing.T) {
 	c, err := redix.DialPool("tcp", s.Addr, redix.DialProtocol(redix.RESP2))
 	check.Require.NoError(t, err, "DialPool")
 
-	defer c.Close()
+	defer func() { check.Require.NoError(t, c.Close()) }()
 	echoRes := redix.Cmd.Raw("ECHO", "a").Exec(c)
 	v, present, err := echoRes.Get[string]()
 	check.Require.True(t, present)
@@ -44,7 +44,7 @@ func TestPoolExecutor(t *testing.T) {
 	defer server.Close()
 	pool, err := redix.DialPool("tcp", server.Addr, redix.DialProtocol(redix.RESP2))
 	check.Require.NoError(t, err)
-	defer pool.Close()
+	defer func() { check.Require.NoError(t, pool.Close()) }()
 	pool.MaxActive = 1
 
 	first := redix.Cmd.Echo("first").Exec(pool)

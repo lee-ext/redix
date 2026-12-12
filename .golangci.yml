@@ -1,0 +1,8 @@
+version: "2"
+
+linters:
+  exclusions:
+    rules:
+      # Private package errors follow the same _Name convention as other globals.
+      - linters: [staticcheck]
+        text: '^ST1012: error var _Err[A-Z][a-zA-Z0-9]* '

@@ -13,13 +13,12 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
 
       - name: Setup golang
         uses: actions/setup-go@v5
         with:
           go-version: '1.27.x'
+          cache-dependency-path: go.mod
 
       - name: Validate go mod
         run: |
@@ -30,5 +29,3 @@ jobs:
         uses: golangci/golangci-lint-action@v9
         with:
           version: v2.15.0
-          # Report issues on lines changed since the Go 1.27 migration began.
-          args: --new-from-rev=57c8b99ccb90c3401bec6e09289081e8b78b3bde
