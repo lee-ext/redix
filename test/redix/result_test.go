@@ -4,7 +4,9 @@ package redix
 
 import (
 	"fmt"
+	"math"
 	"testing"
+	"unsafe"
 
 	"github.com/lee-ext/redix/test/check"
 )
@@ -26,9 +28,103 @@ func TestResultReadOnce(t *testing.T) {
 	check.Require.ErrorIs(t, err, ErrResultRead)
 	check.Require.NoError(t, result.Err())
 
-	text, err := value.ToString()
+	text, present, err := value.Get[string]()
 	check.Require.NoError(t, err)
+	check.Require.True(t, present)
 	check.Require.Equal(t, "hello", text)
+}
+
+func TestResultGetCopiesBulkStrings(t *testing.T) {
+	reply := bulkData([]byte("hello"))
+	start := &reply.raw[len("$5\r\n")]
+	text, present, err := receivedRes(reply, nil).Get[string]()
+	check.Require.NoError(t, err)
+	check.Require.True(t, present)
+	check.Require.True(t, unsafe.StringData(text) != start)
+	data, present, err := receivedRes(reply, nil).Get[[]byte]()
+	check.Require.NoError(t, err)
+	check.Require.True(t, present)
+	check.Require.True(t, &data[0] != start)
+	data[0] = 'H'
+	check.Require.Equal(t, "hello", text)
+	check.Require.Equal(t, byte('h'), *start)
+}
+
+func TestValueGetAndTake(t *testing.T) {
+	root := testData([]any{[]byte("alpha"), []byte("beta")})
+	values, flags, err := root.MGet[Value]()
+	check.Require.NoError(t, err)
+	check.Require.Equal(t, []bool{true, true}, flags)
+	start := &values[0].raw[len("$5\r\n")]
+	data, present, err := values[0].Get[[]byte]()
+	check.Require.NoError(t, err)
+	check.Require.True(t, present)
+	data[0] = 'X'
+	text, present, err := values[0].Get[string]()
+	check.Require.NoError(t, err)
+	check.Require.True(t, present)
+	check.Require.Equal(t, "alpha", text)
+	check.Require.True(t, unsafe.StringData(text) != start)
+
+	owned, present, err := values[0].Take[[]byte]()
+	check.Require.NoError(t, err)
+	check.Require.True(t, present)
+	check.Require.True(t, &owned[0] == start)
+	check.Require.Equal(t, len(owned), cap(owned))
+	owned[0] = 'A'
+	check.Require.Equal(t, "alpha", text)
+	check.Require.Equal(t, KindInvalid, values[0].Kind())
+	_, _, err = values[0].Get[string]()
+	check.Require.ErrorIs(t, err, ErrResultRead)
+	_, _, err = values[0].Take[[]byte]()
+	check.Require.ErrorIs(t, err, ErrResultRead)
+
+	start = &values[1].raw[len("$4\r\n")]
+	text, present, err = values[1].Take[string]()
+	check.Require.NoError(t, err)
+	check.Require.True(t, present)
+	check.Require.Equal(t, "beta", text)
+	check.Require.True(t, unsafe.StringData(text) == start)
+}
+
+func TestValueTakeNullAndError(t *testing.T) {
+	missing := nullData
+	data, present, err := missing.Take[[]byte]()
+	check.Require.NoError(t, err)
+	check.Require.False(t, present)
+	check.Require.Nil(t, data)
+	_, _, err = missing.Take[string]()
+	check.Require.ErrorIs(t, err, ErrResultRead)
+
+	array := testData([]any{"hello"})
+	_, _, err = array.Take[string]()
+	check.Require.Error(t, err)
+	_, _, err = array.MGet[string]()
+	check.Require.ErrorIs(t, err, ErrResultRead)
+
+	result := receivedRes(Value{}, Error("ERR failed"))
+	_, _, err = result.Take[string]()
+	check.Require.ErrorIs(t, err, Error("ERR failed"))
+	_, _, err = result.Get[string]()
+	check.Require.ErrorIs(t, err, ErrResultRead)
+}
+
+func TestValueUnsignedCursor(t *testing.T) {
+	page := testData([]any{[]byte("18446744073709551615"), []any{}})
+	row, flags, err := page.GetT2[uint64, Value]()
+	check.Require.NoError(t, err)
+	check.Require.Equal(t, [2]bool{true, true}, flags)
+	check.Require.Equal(t, uint64(math.MaxUint64), row.V0)
+	rows, err := row.V1.MGetT2Flat[string, float64]()
+	check.Require.NoError(t, err)
+	check.Require.NotNil(t, rows)
+	check.Require.Zero(t, len(rows))
+	for _, invalid := range []any{"18446744073709551616", int64(-1), 1.5, float64(0x1p64)} {
+		number, present, err := testData(invalid).Get[uint64]()
+		check.Require.Error(t, err)
+		check.Require.False(t, present)
+		check.Require.Zero(t, number)
+	}
 }
 
 func TestResultReadOnceOnError(t *testing.T) {

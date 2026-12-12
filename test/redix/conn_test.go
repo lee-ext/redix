@@ -126,7 +126,7 @@ func TestRawCommandExec(t *testing.T) {
 	check.Require.Equal(t, request+request, wire.String())
 }
 
-func TestGetTransfersBulkBytes(t *testing.T) {
+func TestTakeBulkBytes(t *testing.T) {
 	const payload = "a\r\n\x00\xff"
 	const bulk = "$5\r\n" + payload + "\r\n"
 	conn, err := Dial("tcp", "", DialProtocol(RESP2), dialTestConn(bulk+bulk+bulk+"$0\r\n\r\n$-1\r\n+PONG\r\n"+bulk+bulk, io.Discard))
@@ -135,7 +135,7 @@ func TestGetTransfersBulkBytes(t *testing.T) {
 
 	result := Cmd.Get("key").Exec(conn)
 	frame := result.base.data.raw
-	value, present, err := result.Get[[]byte]()
+	value, present, err := result.Take[[]byte]()
 	check.Require.NoError(t, err)
 	check.Require.True(t, present)
 	check.Require.Equal(t, []byte(payload), value)
@@ -147,7 +147,7 @@ func TestGetTransfersBulkBytes(t *testing.T) {
 
 	raw := Cmd.Raw("get", "key").ExecWithCtx(t.Context(), conn)
 	frame = raw.data.raw
-	value, present, err = raw.Get[[]byte]()
+	value, present, err = raw.Take[[]byte]()
 	check.Require.NoError(t, err)
 	check.Require.True(t, present)
 	check.Require.Equal(t, []byte(payload), value)
@@ -156,26 +156,26 @@ func TestGetTransfersBulkBytes(t *testing.T) {
 
 	other := Cmd.GetDel("key").Exec(conn)
 	frame = other.base.data.raw
-	value, _, err = other.Get[[]byte]()
+	value, _, err = other.Take[[]byte]()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, []byte(payload), value)
 	check.Require.True(t, &frame[len("$5\r\n")] == &value[0], "want identical pointers")
 
 	getRes := Cmd.Get("empty").Exec(conn)
-	value, present, err = getRes.Get[[]byte]()
+	value, present, err = getRes.Take[[]byte]()
 	check.Require.NoError(t, err)
 	check.Require.True(t, present)
 	check.Require.NotNil(t, value)
 	check.Require.Equal(t, 0, len(value))
 
 	getRes2 := Cmd.Get("missing").Exec(conn)
-	value, present, err = getRes2.Get[[]byte]()
+	value, present, err = getRes2.Take[[]byte]()
 	check.Require.NoError(t, err)
 	check.Require.False(t, present)
 	check.Require.Nil(t, value)
 
 	getRes3 := Cmd.Get("key").Exec(conn)
-	value, _, err = getRes3.Get[[]byte]()
+	value, _, err = getRes3.Take[[]byte]()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, []byte("PONG"), value)
 	check.Require.True(t, &pongData.raw[1] != &value[0], "want distinct pointers")
@@ -184,14 +184,14 @@ func TestGetTransfersBulkBytes(t *testing.T) {
 	check.Require.NoError(t, err)
 	first := pipe.Receive()
 	frame = first.data.raw
-	value, present, err = first.Get[[]byte]()
+	value, present, err = first.Take[[]byte]()
 	check.Require.NoError(t, err)
 	check.Require.True(t, present)
 	check.Require.Equal(t, []byte(payload), value)
 	check.Require.True(t, &frame[len("$5\r\n")] == &value[0], "want identical pointers")
 	value[0] = 'b'
 	second := pipe.Receive()
-	secondValue, present, err := second.Get[[]byte]()
+	secondValue, present, err := second.Take[[]byte]()
 	check.Require.NoError(t, err)
 	check.Require.True(t, present)
 	check.Require.Equal(t, []byte(payload), secondValue)
@@ -199,7 +199,7 @@ func TestGetTransfersBulkBytes(t *testing.T) {
 	check.Require.Equal(t, byte('b'), value[0])
 }
 
-func TestGetTransfersBulkString(t *testing.T) {
+func TestTakeBulkString(t *testing.T) {
 	const payload = "a\r\n\x00\xff"
 	const header = "$5\r\n"
 	const bulk = header + payload + "\r\n"
@@ -208,7 +208,7 @@ func TestGetTransfersBulkString(t *testing.T) {
 
 	result := Cmd.Get("key").Exec(conn)
 	frame := result.base.data.raw
-	text, present, err := result.Get[string]()
+	text, present, err := result.Take[string]()
 	check.Require.NoError(t, err)
 	check.Require.True(t, present)
 	check.Require.Equal(t, payload, text)
@@ -218,20 +218,20 @@ func TestGetTransfersBulkString(t *testing.T) {
 
 	other := Cmd.GetDel("key").Exec(conn)
 	frame = other.base.data.raw
-	otherText, present, err := other.Get[string]()
+	otherText, present, err := other.Take[string]()
 	check.Require.NoError(t, err)
 	check.Require.True(t, present)
 	check.Require.Equal(t, payload, otherText)
 	check.Require.True(t, &frame[len(header)] == unsafe.StringData(otherText), "want identical pointers")
 
 	getRes := Cmd.Get("empty").Exec(conn)
-	empty, present, err := getRes.Get[string]()
+	empty, present, err := getRes.Take[string]()
 	check.Require.NoError(t, err)
 	check.Require.True(t, present)
 	check.Require.Equal(t, 0, len(empty))
 
 	getRes2 := Cmd.Get("missing").Exec(conn)
-	missing, present, err := getRes2.Get[string]()
+	missing, present, err := getRes2.Take[string]()
 	check.Require.NoError(t, err)
 	check.Require.False(t, present)
 	check.Require.Equal(t, 0, len(missing))
@@ -1208,11 +1208,11 @@ func TestExecError(t *testing.T) {
 		t.Fatalf("EXEC returned error %v", err)
 	}
 
-	vs, err := v.AsArray()
+	vs, err := v.asArray()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, 2, vs.Len())
 	check.Require.Error(t, vs.at(0).serverError())
-	score, err := vs.at(1).ToFloat64()
+	score, err := vs.at(1).toFloat64()
 	check.Require.NoError(t, err)
 	check.Require.Zero(t, score)
 
@@ -1229,10 +1229,10 @@ func TestExecError(t *testing.T) {
 		t.Fatalf("EXEC returned error %v", err)
 	}
 
-	vs, err = v.AsArray()
+	vs, err = v.asArray()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, 2, vs.Len())
-	score, err = vs.at(0).ToFloat64()
+	score, err = vs.at(0).toFloat64()
 	check.Require.NoError(t, err)
 	check.Require.Zero(t, score)
 	check.Require.Error(t, vs.at(1).serverError())

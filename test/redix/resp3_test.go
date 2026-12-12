@@ -49,13 +49,13 @@ func TestRESP3Values(t *testing.T) {
 		check.Require.Equal(t, tt.wire, string(value.raw))
 		value, err = readRESP3(reader)
 		check.Require.NoError(t, err)
-		text, err := value.ToString()
+		text, err := value.toString()
 		check.Require.NoError(t, err)
 		check.Require.Equal(t, "PONG", text)
 	}
 	value, err := readRESP3(bufio.NewReader(strings.NewReader(",nan\r\n")))
 	check.Require.NoError(t, err)
-	double, err := value.ToFloat64()
+	double, err := value.toFloat64()
 	check.Require.NoError(t, err)
 	check.Require.True(t, math.IsNaN(double))
 
@@ -169,7 +169,7 @@ func TestRESP3MapResult(t *testing.T) {
 	check.Require.NoError(t, err)
 	check.Require.True(t, present)
 	check.Require.Equal(t, KindMap, data.Kind())
-	rows, err := data.AsArray()
+	rows, err := data.asArray()
 	check.Require.NoError(t, err)
 	wantRows := [][2]string{{"name", "Lee"}, {"age", "42"}}
 	check.Require.Equal(t, len(wantRows), rows.Len())
@@ -178,13 +178,13 @@ func TestRESP3MapResult(t *testing.T) {
 		check.Require.True(t, ok)
 		check.Require.Equal(t, KindArray, entry.Kind())
 		check.Require.Equal(t, "Array(len=2)", entry.String())
-		row, err := entry.AsArray()
+		row, err := entry.asArray()
 		check.Require.NoError(t, err)
 		check.Require.Equal(t, len(want), row.Len())
 		for j, wantField := range want {
 			item, ok := row.Get(j)
 			check.Require.True(t, ok)
-			got, err := item.ToString()
+			got, err := item.toString()
 			check.Require.NoError(t, err)
 			check.Require.Equal(t, wantField, got)
 		}
@@ -201,9 +201,9 @@ func TestRESP3MapResult(t *testing.T) {
 	}, pairs)
 
 	_, err = receivedRes(data, nil).GetMapFlat[string, string]()
-	check.Require.ErrorContains(t, err, "cannot convert Map to ArrayView")
+	check.Require.ErrorContains(t, err, "cannot convert Map to array")
 	_, err = receivedRes(data, nil).MGetT2Flat[string, string]()
-	check.Require.ErrorContains(t, err, "cannot convert Map to ArrayView")
+	check.Require.ErrorContains(t, err, "cannot convert Map to array")
 	_, err = receivedRes(data, nil).MGetT3[string, string, string]()
 	check.Require.ErrorContains(t, err, "expected 3 tuple fields, got 2")
 	entries, flags, err := receivedRes(data, nil).MGet[Value]()

@@ -12,35 +12,35 @@ import (
 
 func TestValueScalars(t *testing.T) {
 	bulk := Value{raw: []byte("$2\r\n42\r\n")}
-	value, err := bulk.ToInt64()
+	value, err := bulk.toInt64()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, int64(42), value)
 	check.Require.Equal(t, `BulkStr("42")`, bulk.String())
 
 	binary := Value{raw: []byte("$3\r\na\x00b\r\n")}
-	raw, err := binary.ToBytes()
+	raw, err := binary.toBytes()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, []byte{'a', 0, 'b'}, raw)
 	raw[0] = 'z'
-	text, err := binary.ToString()
+	text, err := binary.toString()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, "a\x00b", text)
 
 	integer := Value{raw: []byte(":-2147483648\r\n")}
-	small, err := integer.ToInt32()
+	small, err := integer.toInt32()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, int32(math.MinInt32), small)
 	check.Require.Equal(t, "Int64(-2147483648)", integer.String())
-	_, err = (Value{raw: []byte(":2147483648\r\n")}).ToInt32()
+	_, err = (Value{raw: []byte(":2147483648\r\n")}).toInt32()
 	check.Require.ErrorIs(t, err, strconv.ErrRange)
 
 	double := Value{raw: []byte(",1.25\r\n")}
-	float, err := double.ToFloat64()
+	float, err := double.toFloat64()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, 1.25, float)
 	check.Require.Equal(t, "Float64(1.25)", double.String())
 	boolean := Value{raw: []byte("#t\r\n")}
-	truth, err := boolean.ToBool()
+	truth, err := boolean.toBool()
 	check.Require.NoError(t, err)
 	check.Require.True(t, truth)
 	check.Require.Equal(t, "Bool(true)", boolean.String())
@@ -49,15 +49,15 @@ func TestValueScalars(t *testing.T) {
 		null := Value{raw: []byte(wire)}
 		check.Require.Equal(t, KindNull, null.Kind())
 		check.Require.Equal(t, "Null", null.String())
-		_, err := null.ToString()
+		_, err := null.toString()
 		check.Require.ErrorIs(t, err, ErrNil)
 	}
 	check.Require.Equal(t, "Invalid", (Value{}).String())
-	_, err = (Value{raw: []byte("-ERR invalid\r\n")}).ToInt64()
+	_, err = (Value{raw: []byte("-ERR invalid\r\n")}).toInt64()
 	check.Require.ErrorIs(t, err, Error("ERR invalid"))
-	_, err = boolean.ToGeoPos()
-	check.Require.ErrorContains(t, err, "cannot convert Bool to ArrayView")
-	_, err = (Value{raw: []byte("%2\r\n+lng\r\n:1\r\n+lat\r\n:2\r\n")}).ToGeoPos()
+	_, err = boolean.toGeoPos()
+	check.Require.ErrorContains(t, err, "cannot convert Bool to array")
+	_, err = (Value{raw: []byte("%2\r\n+lng\r\n:1\r\n+lat\r\n:2\r\n")}).toGeoPos()
 	check.Require.Error(t, err)
 }
 
@@ -69,18 +69,18 @@ func TestValueScalarConversions(t *testing.T) {
 		{",1.25\r\n", 1.25}, {":42\r\n", 42}, {"#t\r\n", 1},
 		{"+ 1.25 \r\n", 1.25}, {"$4\r\n2.50\r\n", 2.5}, {"=7\r\ntxt:2.5\r\n", 2.5},
 	} {
-		value, err := (Value{raw: []byte(tt.wire)}).ToFloat64()
+		value, err := (Value{raw: []byte(tt.wire)}).toFloat64()
 		check.Require.NoError(t, err, "%q", tt.wire)
 		check.Require.Equal(t, tt.want, value, "%q", tt.wire)
 	}
 	for _, wire := range []string{"+42\r\n", "(42\r\n", ",42.0\r\n"} {
-		value, err := (Value{raw: []byte(wire)}).ToInt64()
+		value, err := (Value{raw: []byte(wire)}).toInt64()
 		check.Require.NoError(t, err)
 		check.Require.Equal(t, int64(42), value)
 	}
-	_, err := (Value{raw: []byte(",1.25\r\n")}).ToInt64()
+	_, err := (Value{raw: []byte(",1.25\r\n")}).toInt64()
 	check.Require.ErrorContains(t, err, "fractional double")
-	_, err = (Value{raw: []byte(",9223372036854775808\r\n")}).ToInt64()
+	_, err = (Value{raw: []byte(",9223372036854775808\r\n")}).toInt64()
 	check.Require.ErrorIs(t, err, strconv.ErrRange)
 	for _, tt := range []struct {
 		wire string
@@ -88,20 +88,20 @@ func TestValueScalarConversions(t *testing.T) {
 	}{
 		{"+true\r\n", true}, {",-0.5\r\n", true}, {"$3\r\n0.0\r\n", false},
 	} {
-		value, err := (Value{raw: []byte(tt.wire)}).ToBool()
+		value, err := (Value{raw: []byte(tt.wire)}).toBool()
 		check.Require.NoError(t, err)
 		check.Require.Equal(t, tt.want, value)
 	}
 	for _, wire := range []string{",nan\r\n", "+NaN\r\n"} {
-		_, err := (Value{raw: []byte(wire)}).ToBool()
+		_, err := (Value{raw: []byte(wire)}).toBool()
 		check.Require.ErrorContains(t, err, "cannot convert NaN to bool")
 	}
-	_, err = (Value{raw: []byte("+invalid\r\n")}).ToBool()
+	_, err = (Value{raw: []byte("+invalid\r\n")}).toBool()
 	check.Require.ErrorIs(t, err, strconv.ErrSyntax)
-	text, err := (Value{raw: []byte("#t\r\n")}).ToString()
+	text, err := (Value{raw: []byte("#t\r\n")}).toString()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, "true", text)
-	value, err := (Value{raw: []byte(",2.5\r\n")}).ToBytes()
+	value, err := (Value{raw: []byte(",2.5\r\n")}).toBytes()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, []byte("2.5"), value)
 }
@@ -109,13 +109,13 @@ func TestValueScalarConversions(t *testing.T) {
 func TestValueTextOwnership(t *testing.T) {
 	raw := []byte("+ invalid \r\n")
 	value := Value{raw: raw}
-	text, err := value.ToString()
+	text, err := value.toString()
 	check.Require.NoError(t, err)
-	data, err := value.ToBytes()
+	data, err := value.toBytes()
 	check.Require.NoError(t, err)
-	_, intErr := value.ToInt64()
-	_, floatErr := value.ToFloat64()
-	_, boolErr := value.ToBool()
+	_, intErr := value.toInt64()
+	_, floatErr := value.toFloat64()
+	_, boolErr := value.toBool()
 
 	copy(raw[2:], "changed")
 	check.Require.Equal(t, " invalid ", text)
@@ -132,20 +132,14 @@ func TestResultData(t *testing.T) {
 	data, present, err := result.Get[Value]()
 	check.Require.NoError(t, err)
 	check.Require.True(t, present)
-	array, err := data.AsArray()
+	items, flags, err := data.MGet[Value]()
 	check.Require.NoError(t, err)
-	check.Require.Equal(t, 4, array.Len())
-	null, ok := array.Get(1)
-	check.Require.True(t, ok)
-	check.Require.Equal(t, KindNull, null.Kind())
-	position, ok := array.Get(2)
-	check.Require.True(t, ok)
-	coords, err := position.ToGeoPos()
+	check.Require.Equal(t, []bool{true, false, true, true}, flags)
+	coords, present, err := items[2].Get[GeoPos]()
 	check.Require.NoError(t, err)
+	check.Require.True(t, present)
 	check.Require.Equal(t, GeoPos{Lng: 1.25, Lat: 2.5}, coords)
-	serverError, ok := array.Get(3)
-	check.Require.True(t, ok)
-	_, err = serverError.ToString()
+	_, _, err = items[3].Get[string]()
 	check.Require.ErrorIs(t, err, Error("ERR embedded"))
 
 	values, found, err := resultFromTestReply([]any{data, nil}, nil).MGet[Value]()
@@ -170,14 +164,14 @@ func TestValueNestedViews(t *testing.T) {
 	const member = "$5\r\nalice\r\n"
 	value := Value{raw: []byte(prefix + member + position)}
 	check.Require.Equal(t, "Array(len=2)", value.String())
-	array, err := value.AsArray()
+	array, err := value.asArray()
 	check.Require.NoError(t, err)
 	coords, ok := array.Get(1)
 	check.Require.True(t, ok)
-	pos, err := coords.ToGeoPos()
+	pos, err := coords.toGeoPos()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, GeoPos{Lng: 1.25, Lat: 2.5}, pos)
-	coordinates, err := coords.AsArray()
+	coordinates, err := coords.asArray()
 	check.Require.NoError(t, err)
 	lat, ok := coordinates.Get(1)
 	check.Require.True(t, ok)
@@ -196,16 +190,16 @@ func TestArrayViewNestedFrameBoundaries(t *testing.T) {
 	const stream = "*?\r\n$?\r\n;3\r\na\r\n\r\n;0\r\n" + mapFrame + ".\r\n"
 	const attributed = "|1\r\n+source\r\n+server\r\n#t\r\n"
 	value := Value{raw: []byte("*3\r\n" + stream + attributed + ":42\r\n")}
-	array, err := value.AsArray()
+	array, err := value.asArray()
 	check.Require.NoError(t, err)
 	first, ok := array.Get(0)
 	check.Require.True(t, ok)
-	nested, err := first.AsArray()
+	nested, err := first.asArray()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, 2, nested.Len())
 	chunked, ok := nested.Get(0)
 	check.Require.True(t, ok)
-	text, err := chunked.ToString()
+	text, err := chunked.toString()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, "a\r\n", text)
 	mapped, ok := nested.Get(1)
@@ -217,7 +211,7 @@ func TestArrayViewNestedFrameBoundaries(t *testing.T) {
 
 	last, ok := array.Get(2)
 	check.Require.True(t, ok)
-	number, err := last.ToInt64()
+	number, err := last.toInt64()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, int64(42), number)
 }
@@ -227,13 +221,13 @@ func TestArrayViewGet(t *testing.T) {
 	const nested = "*2\r\n$3\r\na\r\n\r\n#t\r\n"
 	const last = ":42\r\n"
 	raw := []byte(header + nested + "_\r\n" + last)
-	array, err := (Value{raw: raw}).AsArray()
+	array, err := (Value{raw: raw}).asArray()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, 3, array.Len())
 	final, ok := array.Get(2)
 	check.Require.True(t, ok)
 	check.Require.True(t, &raw[len(raw)-len(last)] == &final.raw[0], "want identical pointers")
-	value, err := final.ToInt64()
+	value, err := final.toInt64()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, int64(42), value)
 	null, ok := array.Get(1)
@@ -241,12 +235,12 @@ func TestArrayViewGet(t *testing.T) {
 	check.Require.Equal(t, KindNull, null.Kind())
 	row, ok := array.Get(0)
 	check.Require.True(t, ok)
-	children, err := row.AsArray()
+	children, err := row.asArray()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, 2, children.Len())
 	field, ok := children.Get(0)
 	check.Require.True(t, ok)
-	text, err := field.ToString()
+	text, err := field.toString()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, "a\r\n", text)
 
@@ -258,27 +252,27 @@ func TestArrayViewGet(t *testing.T) {
 }
 
 func TestArrayViewFrames(t *testing.T) {
-	stream, err := (Value{raw: []byte("*?\r\n*?\r\n:1\r\n.\r\n+done\r\n.\r\n")}).AsArray()
+	stream, err := (Value{raw: []byte("*?\r\n*?\r\n:1\r\n.\r\n+done\r\n.\r\n")}).asArray()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, 2, stream.Len())
 	last, ok := stream.Get(1)
 	check.Require.True(t, ok)
-	text, err := last.ToString()
+	text, err := last.toString()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, "done", text)
 
 	for _, wire := range []string{"*0\r\n", "*?\r\n.\r\n", "%0\r\n", "%?\r\n.\r\n"} {
-		array, err := (Value{raw: []byte(wire)}).AsArray()
+		array, err := (Value{raw: []byte(wire)}).asArray()
 		check.Require.NoError(t, err)
 		check.Require.Zero(t, array.Len())
 		_, ok := array.Get(0)
 		check.Require.False(t, ok)
 	}
 	for _, wire := range []string{"*2\r\n:1\r\n", "*1\r\n$3\r\na\r\n", "*0\r\n:1\r\n", "*?\r\n:1\r\n", "*?\r\n.\r\n:1\r\n", "%1\r\n+k\r\n", "%?\r\n+k\r\n.\r\n"} {
-		_, err := (Value{raw: []byte(wire)}).AsArray()
+		_, err := (Value{raw: []byte(wire)}).asArray()
 		check.Require.Error(t, err, "%q", wire)
 	}
-	_, err = (Value{raw: []byte("*-1\r\n")}).AsArray()
+	_, err = (Value{raw: []byte("*-1\r\n")}).asArray()
 	check.Require.ErrorIs(t, err, ErrNil)
 }
 
@@ -289,18 +283,18 @@ func TestValueStringEncodings(t *testing.T) {
 		"=9\r\ntxt:hello\r\n",
 		"$?\r\n;2\r\nhe\r\n;3\r\nllo\r\n;0\r\n",
 	} {
-		value, err := (Value{raw: []byte(wire)}).ToString()
+		value, err := (Value{raw: []byte(wire)}).toString()
 		check.Require.NoError(t, err)
 		check.Require.Equal(t, "hello", value)
 	}
-	empty, err := (Value{raw: []byte("$?\r\n;0\r\n")}).ToBytes()
+	empty, err := (Value{raw: []byte("$?\r\n;0\r\n")}).toBytes()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, []byte{}, empty)
 
 	for _, wire := range []string{"$5\r\na\r\n", "$?\r\n;2\r\nhe\r\n", "$?\r\n;0\r\n+extra\r\n", "=5\r\ntxt!a\r\n"} {
-		_, err := (Value{raw: []byte(wire)}).ToBytes()
+		_, err := (Value{raw: []byte(wire)}).toBytes()
 		check.Require.Error(t, err)
 	}
-	_, err = (Value{raw: []byte("!11\r\nERR invalid\r\n")}).ToString()
+	_, err = (Value{raw: []byte("!11\r\nERR invalid\r\n")}).toString()
 	check.Require.ErrorIs(t, err, Error("ERR invalid"))
 }

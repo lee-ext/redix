@@ -5,10 +5,18 @@ import (
 	"slices"
 )
 
-// Typed results share this layout and expose different decoding methods.
+// Typed results share Get and Take and add decoders for their reply shape.
 type cmdReply struct{ base BaseRes }
 
-type cmdResult interface{ ~struct{ base BaseRes } }
+// Get consumes the result. Strings and bytes are copied. Get[Value] returns
+// a read-only view for repeated or nested decoding. Null returns present=false.
+func (r *cmdReply) Get[T RedisType]() (T, bool, error) { return r.base.Get[T]() }
+
+// Take consumes the result and transfers a bulk string as a string or writable
+// byte slice without an extra copy when possible. Keep one owner per result.
+func (r *cmdReply) Take[T OwnedType]() (T, bool, error) { return r.base.Take[T]() }
+
+type cmdResult interface{ ~struct{ cmdReply } }
 
 type cmdSpec[R cmdResult] struct {
 	raw CmdRaw
@@ -22,12 +30,12 @@ func (c cmdSpec[R]) rawCmd() CmdRaw { return c.raw }
 
 // Exec sends the command and returns its typed result.
 func (c cmdSpec[R]) Exec(conn Conn) R {
-	return R{base: c.raw.exec(baseCtx(), conn)}
+	return R{cmdReply{base: c.raw.exec(baseCtx(), conn)}}
 }
 
 // ExecWithCtx executes the command with cancellation.
 func (c cmdSpec[R]) ExecWithCtx(ctx context.Context, conn Conn) R {
-	return R{base: c.raw.exec(ctx, conn)}
+	return R{cmdReply{base: c.raw.exec(ctx, conn)}}
 }
 
 // Send writes the command to the connection's output buffer.
@@ -66,7 +74,7 @@ func (c cmdKeyOptions) Exec(conn Conn) OneRes {
 
 // ExecWithCtx executes the command with cancellation.
 func (c cmdKeyOptions) ExecWithCtx(ctx context.Context, conn Conn) OneRes {
-	return OneRes{base: c.rawCmd().exec(ctx, conn)}
+	return OneRes{cmdReply{base: c.rawCmd().exec(ctx, conn)}}
 }
 
 // Send writes the command to the connection's output buffer.
@@ -83,46 +91,37 @@ func cmdArgs[T any](prefix []any, tail []T) []any {
 }
 
 // OneRes decodes a command reply with a single value.
-type OneRes cmdReply
-
-func (r *OneRes) Get[T RedisType]() (T, bool, error) { return r.base.Get[T]() }
+type OneRes struct{ cmdReply }
 
 // MGetRes decodes a collection of values or a scalar reply when supported.
-type MGetRes cmdReply
-
-func (r *MGetRes) Get[T RedisType]() (T, bool, error) { return r.base.Get[T]() }
+type MGetRes struct{ cmdReply }
 
 func (r *MGetRes) MGet[T RedisType]() ([]T, []bool, error) { return r.base.MGet[T]() }
 
 // MapRes decodes key-value replies in either RESP version.
-type MapRes cmdReply
-
-func (r *MapRes) Get[T RedisType]() (T, bool, error) { return r.base.Get[T]() }
+type MapRes struct{ cmdReply }
 
 func (r *MapRes) GetMap[K interface {
 	comparable
 	RedisType
 }, V RedisType]() (map[K]V, error) {
-	reply := r.base.take()
-	if reply.data.Kind() == KindMap {
-		return reply.getMap[K, V]()
+	if r.base.data.Kind() == KindMap {
+		return r.base.GetMap[K, V]()
 	}
-	return reply.getMapFlat[K, V]()
+	return r.base.GetMapFlat[K, V]()
 }
 
 // MGetT2 returns each key-value pair and its presence flags in reply order.
 func (r *MapRes) MGetT2[R0, R1 RedisType]() ([]T2[T2[R0, R1], [2]bool], error) {
-	reply := r.base.take()
-	if reply.data.Kind() == KindMap {
-		return reply.mgetT2[R0, R1]()
+	if r.base.data.Kind() == KindMap {
+		return r.base.MGetT2[R0, R1]()
 	}
-	return reply.mgetT2Flat[R0, R1]()
+	return r.base.MGetT2Flat[R0, R1]()
 }
 
-// ScanRes decodes a cursor and a collection. Use Value for the collection.
-type ScanRes cmdReply
-
-func (r *ScanRes) Get[T RedisType]() (T, bool, error) { return r.base.Get[T]() }
+// ScanRes decodes a cursor and a collection with GetT2[uint64, Value].
+// For ZSCAN, decode the second field with MGetT2Flat[string, float64].
+type ScanRes struct{ cmdReply }
 
 func (r *ScanRes) GetT2[R0, R1 RedisType]() (T2[R0, R1], [2]bool, error) {
 	return r.base.GetT2[R0, R1]()

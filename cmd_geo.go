@@ -6,9 +6,7 @@ import (
 )
 
 // GeoSearchRes decodes member names and optional distance, hash, and coordinates.
-type GeoSearchRes cmdReply
-
-func (r *GeoSearchRes) Get[T RedisType]() (T, bool, error) { return r.base.Get[T]() }
+type GeoSearchRes struct{ cmdReply }
 
 func (r *GeoSearchRes) MGet[T RedisType]() ([]T, []bool, error) { return r.base.MGet[T]() }
 

@@ -277,8 +277,7 @@ func getPoolConn(pool *Pool) Conn {
 func cmdOnBorrowed(conn Conn, cmd string, args ...any) (any, error) {
 	defer conn.Close()
 	rawRes := Cmd.Raw(cmd, args...).Exec(conn)
-	reply := rawRes.take()
-	return decodedTestReply(reply.data, reply.err)
+	return decodedTestReply(rawRes.consume())
 }
 
 // retryTestConn lets older low-level tests select a custom retry budget.

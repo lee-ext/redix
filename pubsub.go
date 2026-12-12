@@ -170,17 +170,17 @@ func (p *PubSubReceiver) Receive() (PubSubEvent, error) {
 }
 
 func decodePubSubEvent(reply Value) (PubSubEvent, error) {
-	var fields ArrayView
+	var fields arrayView
 	var err error
 	switch reply.Kind() {
 	case KindPush:
 		fields, err = reply.indexItems(KindPush)
 	case KindSimpleStr, KindBulkStr:
 		// RESP3 PING replies as a regular string on a subscribed connection.
-		data, err := reply.ToString()
+		data, err := reply.toString()
 		return PubSubPong{Data: data}, err
 	default:
-		fields, err = reply.AsArray()
+		fields, err = reply.asArray()
 	}
 	if err != nil {
 		return nil, err
@@ -230,7 +230,7 @@ func decodePubSubEvent(reply Value) (PubSubEvent, error) {
 	}
 }
 
-func pubSubField[T RedisType](fields ArrayView, index int) (T, error) {
+func pubSubField[T RedisType](fields arrayView, index int) (T, error) {
 	var zero T
 	field, ok := fields.Get(index)
 	if !ok {

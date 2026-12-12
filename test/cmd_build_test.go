@@ -2,6 +2,7 @@ package test
 
 import (
 	"context"
+	"maps"
 	"strconv"
 	"testing"
 	"time"
@@ -557,22 +558,13 @@ func TestCommandBuilderReplies(t *testing.T) {
 				fields := make(map[string]int64)
 				for {
 					hScanRes := redix.Cmd.HScan(hash, cursor, "MATCH", "inc*", "COUNT", 10).Exec(conn)
-					page, present, err := hScanRes.GetT2[string, redix.Value]()
+					page, present, err := hScanRes.GetT2[uint64, redix.Value]()
 					check.Require.NoError(t, err)
 					check.Require.Equal(t, [2]bool{true, true}, present)
-					items, err := page.V1.AsArray()
+					items, err := page.V1.GetMapFlat[string, int64]()
 					check.Require.NoError(t, err)
-					check.Require.Zero(t, items.Len()%2)
-					for i := 0; i < items.Len(); i += 2 {
-						field, _ := items.Get(i)
-						value, _ := items.Get(i + 1)
-						name, err := field.ToString()
-						check.Require.NoError(t, err)
-						fields[name], err = value.ToInt64()
-						check.Require.NoError(t, err)
-					}
-					cursor, err = strconv.ParseUint(page.V0, 10, 64)
-					check.Require.NoError(t, err)
+					maps.Copy(fields, items)
+					cursor = page.V0
 					if cursor == 0 {
 						break
 					}
@@ -610,17 +602,12 @@ func TestCommandBuilderReplies(t *testing.T) {
 				batches, err := xReadRes.GetMap[string, redix.Value]()
 				check.Require.NoError(t, err)
 				check.Require.Equal(t, 1, len(batches))
-				entries, err := batches[stream].AsArray()
+				entries, err := batches[stream].GetMap[string, redix.Value]()
 				check.Require.NoError(t, err)
-				check.Require.Equal(t, 1, entries.Len())
-				entry, _ := entries.Get(0)
-				fields, err := entry.AsArray()
+				check.Require.Equal(t, 1, len(entries))
+				fields, err := entries[id].GetMapFlat[string, string]()
 				check.Require.NoError(t, err)
-				entryID, ok := fields.Get(0)
-				check.Require.True(t, ok)
-				gotID, err := entryID.ToString()
-				check.Require.NoError(t, err)
-				check.Require.Equal(t, id, gotID)
+				check.Require.Equal(t, map[string]string{"name": "Ada"}, fields)
 
 				xReadRes2 := redix.Cmd.XRead("STREAMS", stream, id).Exec(conn)
 				_, present, err = xReadRes2.Get[redix.Value]()
