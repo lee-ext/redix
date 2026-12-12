@@ -100,7 +100,7 @@ func (_CmdAPI) GetDel(key string) CmdGetDel {
 type CmdGetEx struct{ _BulkCmd[OneRes, _AnyArgs] }
 
 func (_CmdAPI) GetEx(key string, options ...any) CmdGetEx {
-	return CmdGetEx{withWriteTo(newAnyCmd[OneRes]("GETEX", cmdArgs([]any{key}, options)...))}
+	return CmdGetEx{withWriteTo(newAnyCmd[OneRes]("GETEX", concatArgs([]any{key}, options)...))}
 }
 
 // CmdMGet prepares MGET.
@@ -114,14 +114,14 @@ func (_CmdAPI) MGet(keys ...string) CmdMGet {
 type CmdMSet struct{ _AnyCmd[OneRes] }
 
 func (_CmdAPI) MSet(pairs ...any) CmdMSet {
-	return CmdMSet{newAnyCmd[OneRes]("MSET", cmdArgs(nil, pairs)...)}
+	return CmdMSet{newAnyCmd[OneRes]("MSET", slices.Clone(pairs)...)}
 }
 
 // CmdMSetNX prepares MSETNX.
 type CmdMSetNX struct{ _AnyCmd[OneRes] }
 
 func (_CmdAPI) MSetNX(pairs ...any) CmdMSetNX {
-	return CmdMSetNX{newAnyCmd[OneRes]("MSETNX", cmdArgs(nil, pairs)...)}
+	return CmdMSetNX{newAnyCmd[OneRes]("MSETNX", slices.Clone(pairs)...)}
 }
 
 // CmdMSetEx sets multiple keys atomically with an optional shared expiration.

@@ -44,32 +44,32 @@ func (r *ListMPopRes) GetKeyValues[T RedisType]() (T2[string, []T], []bool, erro
 type CmdLPush struct{ _AnyCmd[OneRes] }
 
 func (_CmdAPI) LPush(key string, values ...any) CmdLPush {
-	return CmdLPush{newAnyCmd[OneRes]("LPUSH", cmdArgs([]any{key}, values)...)}
+	return CmdLPush{newAnyCmd[OneRes]("LPUSH", concatArgs([]any{key}, values)...)}
 }
 
 // CmdRPush prepares RPUSH.
 type CmdRPush struct{ _AnyCmd[OneRes] }
 
 func (_CmdAPI) RPush(key string, values ...any) CmdRPush {
-	return CmdRPush{newAnyCmd[OneRes]("RPUSH", cmdArgs([]any{key}, values)...)}
+	return CmdRPush{newAnyCmd[OneRes]("RPUSH", concatArgs([]any{key}, values)...)}
 }
 
 // CmdLPop prepares LPOP.
 type CmdLPop struct{ _AnyCmd[MGetRes] }
 
 func (_CmdAPI) LPop(key string, count ...int64) CmdLPop {
-	return CmdLPop{newAnyCmd[MGetRes]("LPOP", cmdArgs([]any{key}, count)...)}
+	return CmdLPop{newAnyCmd[MGetRes]("LPOP", concatArgs([]any{key}, count)...)}
 }
 
 // CmdRPop prepares RPOP.
 type CmdRPop struct{ _AnyCmd[MGetRes] }
 
 func (_CmdAPI) RPop(key string, count ...int64) CmdRPop {
-	return CmdRPop{newAnyCmd[MGetRes]("RPOP", cmdArgs([]any{key}, count)...)}
+	return CmdRPop{newAnyCmd[MGetRes]("RPOP", concatArgs([]any{key}, count)...)}
 }
 
 func newPopCmd(cmd string, keys []string, timeout time.Duration) _MixedCmd[ListPopRes] {
-	return _MixedCmd[ListPopRes]{raw: _MixedArgs{
+	return _MixedCmd[ListPopRes]{args: _MixedArgs{
 		cmd: cmd, words: slices.Clone(keys), flags: _CmdWordsFirst,
 		args: []any{timeout.Seconds()},
 	}}

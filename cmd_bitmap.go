@@ -25,7 +25,7 @@ type CmdBitCount struct{ _AnyCmd[OneRes] }
 
 // BitCount accepts an optional start, end, and unit (BYTE or BIT).
 func (_CmdAPI) BitCount(key string, options ...any) CmdBitCount {
-	return CmdBitCount{newAnyCmd[OneRes]("BITCOUNT", cmdArgs([]any{key}, options)...)}
+	return CmdBitCount{newAnyCmd[OneRes]("BITCOUNT", concatArgs([]any{key}, options)...)}
 }
 
 // CmdBitPos prepares BITPOS.
@@ -33,7 +33,7 @@ type CmdBitPos struct{ _AnyCmd[OneRes] }
 
 // BitPos accepts an optional start, end, and unit (BYTE or BIT).
 func (_CmdAPI) BitPos(key string, bit int64, options ...any) CmdBitPos {
-	return CmdBitPos{newAnyCmd[OneRes]("BITPOS", cmdArgs([]any{key, bit}, options)...)}
+	return CmdBitPos{newAnyCmd[OneRes]("BITPOS", concatArgs([]any{key, bit}, options)...)}
 }
 
 // CmdBitOp prepares BITOP.
@@ -42,7 +42,7 @@ type CmdBitOp struct{ _StrCmd[OneRes] }
 func (_CmdAPI) BitOp(operation, destination string, sources ...string) CmdBitOp {
 	q := newStrArgs("BITOP")
 	q.words = slices.Concat([]string{operation, destination}, sources)
-	return CmdBitOp{_StrCmd[OneRes]{raw: q}}
+	return CmdBitOp{_StrCmd[OneRes]{args: q}}
 }
 
 // CmdBitField prepares ordered bitfield reads and writes.
@@ -80,7 +80,7 @@ func (c CmdBitField) Overflow(mode string) CmdBitField {
 }
 
 func (c CmdBitField) rawCmd() _Command {
-	return _Command{cmd: "BITFIELD", args: cmdArgs([]any{c.key}, c.ops)}
+	return _Command{cmd: "BITFIELD", args: concatArgs([]any{c.key}, c.ops)}
 }
 
 // Exec returns subcommand results in order. Overflow with FAIL produces a null
@@ -113,7 +113,7 @@ func (c CmdBitFieldRO) Get(encoding string, offset any) CmdBitFieldRO {
 }
 
 func (c CmdBitFieldRO) rawCmd() _Command {
-	return _Command{cmd: "BITFIELD_RO", args: cmdArgs([]any{c.key}, c.ops)}
+	return _Command{cmd: "BITFIELD_RO", args: concatArgs([]any{c.key}, c.ops)}
 }
 
 func (c CmdBitFieldRO) Exec(ex Executor) MGetRes {

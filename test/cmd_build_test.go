@@ -70,11 +70,14 @@ func TestCommandBuilderWire(t *testing.T) {
 	mget := redix.Cmd.MGet(keys...)
 	keys[0] = "changed"
 	checkCmd(t, conn, requests, mget.Exec, "MGET", "a", "b")
-	checkCmd(t, conn, requests, redix.Cmd.MSet("a", "x", "b", "y").Exec, "MSET", "a", "x", "b", "y")
-	checkCmd(t, conn, requests, redix.Cmd.MSetNX("a", "x", "b", "y").Exec, "MSETNX", "a", "x", "b", "y")
 	pairs := []any{"a", "x", "b", "y"}
+	mset := redix.Cmd.MSet(pairs...)
+	msetnx := redix.Cmd.MSetNX(pairs...)
 	msetex := redix.Cmd.MSetEx(pairs...)
+	hset := redix.Cmd.HSet("h", pairs...)
 	pairs[0] = "changed"
+	checkCmd(t, conn, requests, mset.Exec, "MSET", "a", "x", "b", "y")
+	checkCmd(t, conn, requests, msetnx.Exec, "MSETNX", "a", "x", "b", "y")
 	checkCmd(t, conn, requests, msetex.NX().PX(5000).Exec, "MSETEX", "2", "a", "x", "b", "y", "NX", "PX", "5000")
 	checkCmd(t, conn, requests, msetex.NX().XX().EX(1).KeepTTL().Exec, "MSETEX", "2", "a", "x", "b", "y", "XX", "KEEPTTL")
 	checkCmd(t, conn, requests, msetex.EX(60).Exec, "MSETEX", "2", "a", "x", "b", "y", "EX", "60")
@@ -108,7 +111,7 @@ func TestCommandBuilderWire(t *testing.T) {
 		"FT.SEARCH", "idx", "@price:[10 +inf]", "LIMIT", "0", "10")
 	checkCmd(t, conn, requests, redix.Cmd.FTInfo("idx").Exec, "FT.INFO", "idx")
 
-	checkCmd(t, conn, requests, redix.Cmd.HSet("h", "a", "x", "b", "y").Exec, "HSET", "h", "a", "x", "b", "y")
+	checkCmd(t, conn, requests, hset.Exec, "HSET", "h", "a", "x", "b", "y")
 	checkCmd(t, conn, requests, redix.Cmd.HSetNX("h", "a", "x").Exec, "HSETNX", "h", "a", "x")
 	checkCmd(t, conn, requests, redix.Cmd.HGet("h", "a").Exec, "HGET", "h", "a")
 	checkCmd(t, conn, requests, redix.Cmd.HMGet("h", "a", "b").Exec, "HMGET", "h", "a", "b")
@@ -298,7 +301,8 @@ func TestCommandBuilderTimeSeries(t *testing.T) {
 	checkCmd(t, conn, requests, c.TSQueryIndex("type=temp").Exec, "TS.QUERYINDEX", "type=temp")
 	checkCmd(t, conn, requests, c.TSQueryLabels("VALUES", "type", "FILTER", "type=temp").Exec, "TS.QUERYLABELS", "VALUES", "type", "FILTER", "type=temp")
 
-	batch, err := redix.Pipe.Batch(c.TSAdd("ts", "*", 18.5), rangeCmd).Send(conn)
+	cmds := []redix.PipeCmd{c.TSAdd("ts", "*", 18.5), rangeCmd}
+	batch, err := redix.Pipe.Batch(cmds...).Send(conn)
 	check.Require.NoError(t, err)
 	check.Require.NoError(t, batch.Receive().Err())
 	check.Require.NoError(t, batch.Receive().Err())

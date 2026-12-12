@@ -36,7 +36,7 @@ func (r *GeoSearchRes) MGetT4[R0, R1, R2, R3 RedisType]() ([]T2[T4[R0, R1, R2, R
 type CmdGeoAdd struct{ _KeyOptionsCmd }
 
 func (_CmdAPI) GeoAdd(key string, entries ...any) CmdGeoAdd {
-	return CmdGeoAdd{newKeyOptionsCmd("GEOADD", cmdArgs([]any{key}, entries))}
+	return CmdGeoAdd{newKeyOptionsCmd("GEOADD", concatArgs([]any{key}, entries))}
 }
 
 // NX adds new members only.
@@ -52,7 +52,7 @@ func (c CmdGeoAdd) CH() CmdGeoAdd { return CmdGeoAdd{c.withOptions("CH")} }
 type CmdGeoPos struct{ _AnyCmd[MGetRes] }
 
 func (_CmdAPI) GeoPos(key string, members ...any) CmdGeoPos {
-	return CmdGeoPos{newAnyCmd[MGetRes]("GEOPOS", cmdArgs([]any{key}, members)...)}
+	return CmdGeoPos{newAnyCmd[MGetRes]("GEOPOS", concatArgs([]any{key}, members)...)}
 }
 
 // CmdGeoDist prepares GEODIST.
@@ -63,14 +63,14 @@ func (_CmdAPI) GeoDist(key string, first, second any, unit ...string) CmdGeoDist
 		cmd: "GEODIST", key: key, flags: _CmdKey,
 		args: []any{first, second}, words: slices.Clone(unit),
 	}
-	return CmdGeoDist{_MixedCmd[OneRes]{raw: q}}
+	return CmdGeoDist{_MixedCmd[OneRes]{args: q}}
 }
 
 // CmdGeoHash prepares GEOHASH.
 type CmdGeoHash struct{ _AnyCmd[MGetRes] }
 
 func (_CmdAPI) GeoHash(key string, members ...any) CmdGeoHash {
-	return CmdGeoHash{newAnyCmd[MGetRes]("GEOHASH", cmdArgs([]any{key}, members)...)}
+	return CmdGeoHash{newAnyCmd[MGetRes]("GEOHASH", concatArgs([]any{key}, members)...)}
 }
 
 // CmdGeoSearch prepares GEOSEARCH.
@@ -84,7 +84,7 @@ func (_CmdAPI) GeoSearch(key string, options ...any) CmdGeoSearch {
 }
 
 func (c CmdGeoSearch) rawCmd() _Command {
-	return _Command{cmd: "GEOSEARCH", args: cmdArgs([]any{c.key}, c.options)}
+	return _Command{cmd: "GEOSEARCH", args: concatArgs([]any{c.key}, c.options)}
 }
 
 func (c CmdGeoSearch) Exec(ex Executor) GeoSearchRes {
@@ -121,5 +121,5 @@ func (c CmdGeoSearch) WithCoord() CmdGeoSearch {
 type CmdGeoSearchStore struct{ _AnyCmd[OneRes] }
 
 func (_CmdAPI) GeoSearchStore(destination, source string, options ...any) CmdGeoSearchStore {
-	return CmdGeoSearchStore{newAnyCmd[OneRes]("GEOSEARCHSTORE", cmdArgs([]any{destination, source}, options)...)}
+	return CmdGeoSearchStore{newAnyCmd[OneRes]("GEOSEARCHSTORE", concatArgs([]any{destination, source}, options)...)}
 }

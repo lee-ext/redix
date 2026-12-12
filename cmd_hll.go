@@ -5,7 +5,7 @@ type CmdPFAdd struct{ _AnyCmd[OneRes] }
 
 // PFAdd prepares PFADD. The result reports whether the HyperLogLog changed.
 func (_CmdAPI) PFAdd(key string, elements ...any) CmdPFAdd {
-	return CmdPFAdd{newAnyCmd[OneRes]("PFADD", cmdArgs([]any{key}, elements)...)}
+	return CmdPFAdd{newAnyCmd[OneRes]("PFADD", concatArgs([]any{key}, elements)...)}
 }
 
 // CmdPFCount prepares PFCOUNT.

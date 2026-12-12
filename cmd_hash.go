@@ -11,7 +11,7 @@ import (
 type CmdHSet struct{ _AnyCmd[OneRes] }
 
 func (_CmdAPI) HSet(key string, pairs ...any) CmdHSet {
-	return CmdHSet{newAnyCmd[OneRes]("HSET", cmdArgs([]any{key}, pairs)...)}
+	return CmdHSet{newAnyCmd[OneRes]("HSET", concatArgs([]any{key}, pairs)...)}
 }
 
 // CmdHSetNX prepares HSETNX.
@@ -95,7 +95,7 @@ func (_CmdAPI) HIncrByFloat(key, field string, amount float64) CmdHIncrByFloat {
 type CmdHScan struct{ _AnyCmd[ScanRes] }
 
 func (_CmdAPI) HScan(key string, cursor uint64, options ...any) CmdHScan {
-	return CmdHScan{newAnyCmd[ScanRes]("HSCAN", cmdArgs([]any{key, cursor}, options)...)}
+	return CmdHScan{newAnyCmd[ScanRes]("HSCAN", concatArgs([]any{key, cursor}, options)...)}
 }
 
 // CmdHExpire sets an expiration for one or more hash fields.
@@ -182,7 +182,7 @@ func newHashFieldTTLCmd(cmd, key string, fields []string) CmdHashFieldTTL {
 		cmd: cmd, key: key, flags: _CmdKey,
 		args: []any{"FIELDS", len(fields)}, words: slices.Clone(fields),
 	}
-	return CmdHashFieldTTL{_MixedCmd[MGetRes]{raw: q}}
+	return CmdHashFieldTTL{_MixedCmd[MGetRes]{args: q}}
 }
 
 // HTTL returns the remaining field TTL in seconds.

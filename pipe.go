@@ -13,13 +13,11 @@ type _PipeAPI struct{}
 var Pipe _PipeAPI
 
 // PipeCmd is a command builder that can be added to a batch.
-type PipeCmd interface {
-	rawCmd() _Command
-}
+type PipeCmd = _CmdArgs
 
 // prepared marks builders that do not allocate when rawCmd is called again.
 func (CmdRaw) prepared()          {}
-func (_TypedCmd[R, C]) prepared() {}
+func (_TypedCmd[R, A]) prepared() {}
 func (CmdSet) prepared()          {}
 
 // Pipeline holds an ordered batch of Redis commands.

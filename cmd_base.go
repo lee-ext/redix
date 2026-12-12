@@ -17,15 +17,18 @@ func (r *_CmdReply) Get[T RedisType]() (T, bool, error) { return r.base.Get[T]()
 // byte slice without an extra copy when possible. Keep one owner per result.
 func (r *_CmdReply) Take[T OwnedType]() (T, bool, error) { return r.base.Take[T]() }
 
-type _CmdResult interface{ ~struct{ _CmdReply } }
+// _CmdArgs expands a builder's arguments into the command sent to Redis.
+type _CmdArgs interface{ rawCmd() _Command }
+
+type _CmdResType interface{ ~struct{ _CmdReply } }
 
 // Share execution while keeping the common builders small in a pipeline.
-type _TypedCmd[R _CmdResult, C PipeCmd] struct{ raw C }
+type _TypedCmd[R _CmdResType, A _CmdArgs] struct{ args A }
 
-type _AnyCmd[R _CmdResult] = _TypedCmd[R, _AnyArgs]
-type _KeyCmd[R _CmdResult] = _TypedCmd[R, _KeyArg]
-type _StrCmd[R _CmdResult] = _TypedCmd[R, _StrArgs]
-type _MixedCmd[R _CmdResult] = _TypedCmd[R, _MixedArgs]
+type _AnyCmd[R _CmdResType] = _TypedCmd[R, _AnyArgs]
+type _KeyCmd[R _CmdResType] = _TypedCmd[R, _KeyArg]
+type _StrCmd[R _CmdResType] = _TypedCmd[R, _StrArgs]
+type _MixedCmd[R _CmdResType] = _TypedCmd[R, _MixedArgs]
 
 type _AnyArgs struct {
 	cmd  string
@@ -42,8 +45,8 @@ func (a _AnyArgs) rawCmd() _Command {
 	return _Command{cmd: a.cmd, args: a.args, info: a.info}
 }
 
-func newAnyCmd[R _CmdResult](cmd string, args ...any) _AnyCmd[R] {
-	return _AnyCmd[R]{raw: newAnyArgs(cmd, args)}
+func newAnyCmd[R _CmdResType](cmd string, args ...any) _AnyCmd[R] {
+	return _AnyCmd[R]{args: newAnyArgs(cmd, args)}
 }
 
 type _KeyArg struct{ cmd, key string }
@@ -52,8 +55,8 @@ func (a _KeyArg) rawCmd() _Command {
 	return _Command{cmd: a.cmd, key: a.key, flags: _CmdKey}
 }
 
-func newKeyCmd[R _CmdResult](cmd, key string) _KeyCmd[R] {
-	return _KeyCmd[R]{raw: _KeyArg{cmd: cmd, key: key}}
+func newKeyCmd[R _CmdResType](cmd, key string) _KeyCmd[R] {
+	return _KeyCmd[R]{args: _KeyArg{cmd: cmd, key: key}}
 }
 
 // Keep string arguments unboxed until encoding.
@@ -72,18 +75,18 @@ func (a _StrArgs) rawCmd() _Command {
 	return _Command{cmd: a.cmd, key: a.key, words: a.words, flags: a.flags, info: a.info}
 }
 
-func newKeyStrCmd[R _CmdResult](cmd, key string, tail ...string) _StrCmd[R] {
-	return _StrCmd[R]{raw: _StrArgs{cmd: cmd, key: key, flags: _CmdKey, words: slices.Clone(tail)}}
+func newKeyStrCmd[R _CmdResType](cmd, key string, tail ...string) _StrCmd[R] {
+	return _StrCmd[R]{args: _StrArgs{cmd: cmd, key: key, flags: _CmdKey, words: slices.Clone(tail)}}
 }
 
-func newStrCmd[R _CmdResult](cmd string, words []string) _StrCmd[R] {
-	raw := newStrArgs(cmd)
+func newStrCmd[R _CmdResType](cmd string, words []string) _StrCmd[R] {
+	args := newStrArgs(cmd)
 	if len(words) == 1 {
-		raw.key, raw.flags = words[0], _CmdKey
+		args.key, args.flags = words[0], _CmdKey
 	} else {
-		raw.words = slices.Clone(words)
+		args.words = slices.Clone(words)
 	}
-	return _StrCmd[R]{raw: raw}
+	return _StrCmd[R]{args: args}
 }
 
 // _MixedArgs keeps strings unboxed alongside arbitrary arguments.
@@ -99,47 +102,47 @@ func (a _MixedArgs) rawCmd() _Command {
 	return _Command{cmd: a.cmd, key: a.key, args: a.args, words: a.words, flags: a.flags}
 }
 
-func (c _TypedCmd[R, C]) rawCmd() _Command { return c.raw.rawCmd() }
+func (c _TypedCmd[R, A]) rawCmd() _Command { return c.args.rawCmd() }
 
 // Exec sends the command and returns its typed result.
-func (c _TypedCmd[R, C]) Exec(ex Executor) R {
+func (c _TypedCmd[R, A]) Exec(ex Executor) R {
 	return R{_CmdReply{base: c.rawCmd().exec(baseCtx(), ex)}}
 }
 
 // ExecWithCtx executes the command with cancellation.
-func (c _TypedCmd[R, C]) ExecWithCtx(ctx context.Context, ex Executor) R {
+func (c _TypedCmd[R, A]) ExecWithCtx(ctx context.Context, ex Executor) R {
 	return R{_CmdReply{base: c.rawCmd().exec(ctx, ex)}}
 }
 
 // Send writes the command to the connection's output buffer.
-func (c _TypedCmd[R, C]) Send(conn Conn) error { return c.rawCmd().Send(conn) }
+func (c _TypedCmd[R, A]) Send(conn Conn) error { return c.rawCmd().Send(conn) }
 
 // Only builders with a single bulk string reply expose streaming.
-type _BulkCmd[R _CmdResult, C PipeCmd] struct{ _TypedCmd[R, C] }
+type _BulkCmd[R _CmdResType, A _CmdArgs] struct{ _TypedCmd[R, A] }
 
-func withWriteTo[R _CmdResult, C PipeCmd](c _TypedCmd[R, C]) _BulkCmd[R, C] {
-	return _BulkCmd[R, C]{c}
+func withWriteTo[R _CmdResType, A _CmdArgs](c _TypedCmd[R, A]) _BulkCmd[R, A] {
+	return _BulkCmd[R, A]{c}
 }
 
 // WriteTo streams the payload to w. A missing value returns (0, false, nil)
 // and an empty string returns (0, true, nil). n includes partial writes on error.
-func (c _BulkCmd[R, C]) WriteTo(ex Executor, w io.Writer) (n int64, present bool, err error) {
+func (c _BulkCmd[R, A]) WriteTo(ex Executor, w io.Writer) (n int64, present bool, err error) {
 	return c.WriteToWithCtx(baseCtx(), ex, w)
 }
 
 // WriteToWithCtx is WriteTo with cancellation. It waits for any active Write to return.
-func (c _BulkCmd[R, C]) WriteToWithCtx(ctx context.Context, ex Executor, w io.Writer) (int64, bool, error) {
+func (c _BulkCmd[R, A]) WriteToWithCtx(ctx context.Context, ex Executor, w io.Writer) (int64, bool, error) {
 	return c.rawCmd().writeTo(ctx, ex, w)
 }
 
 // _KeyOptionsCmd inserts options between the key and the remaining arguments.
 type _KeyOptionsCmd struct {
-	raw     _AnyArgs
+	base    _AnyArgs
 	options []any
 }
 
 func newKeyOptionsCmd(cmd string, args []any) _KeyOptionsCmd {
-	return _KeyOptionsCmd{raw: newAnyArgs(cmd, args)}
+	return _KeyOptionsCmd{base: newAnyArgs(cmd, args)}
 }
 
 func (c _KeyOptionsCmd) withOptions(options ...any) _KeyOptionsCmd {
@@ -148,15 +151,15 @@ func (c _KeyOptionsCmd) withOptions(options ...any) _KeyOptionsCmd {
 }
 
 func (c _KeyOptionsCmd) rawCmd() _Command {
-	if len(c.options) == 0 || len(c.raw.args) == 0 {
-		return c.raw.rawCmd()
+	if len(c.options) == 0 || len(c.base.args) == 0 {
+		return c.base.rawCmd()
 	}
-	args := make([]any, 0, len(c.raw.args)+len(c.options))
-	args = append(args, c.raw.args[0])
+	args := make([]any, 0, len(c.base.args)+len(c.options))
+	args = append(args, c.base.args[0])
 	args = append(args, c.options...)
-	args = append(args, c.raw.args[1:]...)
-	c.raw.args = args
-	return c.raw.rawCmd()
+	args = append(args, c.base.args[1:]...)
+	c.base.args = args
+	return c.base.rawCmd()
 }
 
 // Exec sends the command and returns its reply.
@@ -172,12 +175,17 @@ func (c _KeyOptionsCmd) ExecWithCtx(ctx context.Context, ex Executor) OneRes {
 // Send writes the command to the connection's output buffer.
 func (c _KeyOptionsCmd) Send(conn Conn) error { return c.rawCmd().Send(conn) }
 
-// cmdArgs combines fixed and variadic arguments in a new slice.
-func cmdArgs[T any](prefix []any, tail []T) []any {
+// concatArgs combines fixed and variadic arguments in a new slice.
+func concatArgs[T any](prefix []any, tail []T) []any {
 	args := make([]any, len(prefix)+len(tail))
 	copy(args, prefix)
+	dst := args[len(prefix):]
+	if values, ok := any(tail).([]any); ok {
+		copy(dst, values)
+		return args
+	}
 	for i, arg := range tail {
-		args[len(prefix)+i] = arg
+		dst[i] = arg
 	}
 	return args
 }

@@ -43,7 +43,7 @@ func (v Value) nestedPairs() bool {
 type CmdZAdd struct{ _KeyOptionsCmd }
 
 func (_CmdAPI) ZAdd(key string, entries ...any) CmdZAdd {
-	return CmdZAdd{newKeyOptionsCmd("ZADD", cmdArgs([]any{key}, entries))}
+	return CmdZAdd{newKeyOptionsCmd("ZADD", concatArgs([]any{key}, entries))}
 }
 
 // NX adds new members only.
@@ -69,7 +69,7 @@ func (c CmdZAdd) Incr() CmdZAdd { return CmdZAdd{c.withOptions("INCR")} }
 type CmdZRem struct{ _AnyCmd[OneRes] }
 
 func (_CmdAPI) ZRem(key string, members ...any) CmdZRem {
-	return CmdZRem{newAnyCmd[OneRes]("ZREM", cmdArgs([]any{key}, members)...)}
+	return CmdZRem{newAnyCmd[OneRes]("ZREM", concatArgs([]any{key}, members)...)}
 }
 
 // CmdZScore prepares ZSCORE.
@@ -83,7 +83,7 @@ func (_CmdAPI) ZScore(key string, member any) CmdZScore {
 type CmdZMScore struct{ _AnyCmd[MGetRes] }
 
 func (_CmdAPI) ZMScore(key string, members ...any) CmdZMScore {
-	return CmdZMScore{newAnyCmd[MGetRes]("ZMSCORE", cmdArgs([]any{key}, members)...)}
+	return CmdZMScore{newAnyCmd[MGetRes]("ZMSCORE", concatArgs([]any{key}, members)...)}
 }
 
 // CmdZRange prepares ZRANGE.
@@ -99,7 +99,7 @@ func (_CmdAPI) ZRange(key string, start, stop any, options ...any) CmdZRange {
 }
 
 func (c CmdZRange) rawCmd() _Command {
-	return _Command{cmd: "ZRANGE", args: cmdArgs([]any{c.key, c.start, c.stop}, c.options)}
+	return _Command{cmd: "ZRANGE", args: concatArgs([]any{c.key, c.start, c.stop}, c.options)}
 }
 
 func (c CmdZRange) Exec(ex Executor) ScoredRes {
@@ -159,14 +159,14 @@ func (_CmdAPI) ZIncrBy(key string, amount float64, member any) CmdZIncrBy {
 type CmdZPopMin struct{ _AnyCmd[ScoredRes] }
 
 func (_CmdAPI) ZPopMin(key string, count ...int64) CmdZPopMin {
-	return CmdZPopMin{newAnyCmd[ScoredRes]("ZPOPMIN", cmdArgs([]any{key}, count)...)}
+	return CmdZPopMin{newAnyCmd[ScoredRes]("ZPOPMIN", concatArgs([]any{key}, count)...)}
 }
 
 // CmdZPopMax prepares ZPOPMAX.
 type CmdZPopMax struct{ _AnyCmd[ScoredRes] }
 
 func (_CmdAPI) ZPopMax(key string, count ...int64) CmdZPopMax {
-	return CmdZPopMax{newAnyCmd[ScoredRes]("ZPOPMAX", cmdArgs([]any{key}, count)...)}
+	return CmdZPopMax{newAnyCmd[ScoredRes]("ZPOPMAX", concatArgs([]any{key}, count)...)}
 }
 
 // CmdZRemRangeByRank prepares ZREMRANGEBYRANK.
@@ -187,5 +187,5 @@ func (_CmdAPI) ZRemRangeByScore(key string, min, max any) CmdZRemRangeByScore {
 type CmdZScan struct{ _AnyCmd[ScanRes] }
 
 func (_CmdAPI) ZScan(key string, cursor uint64, options ...any) CmdZScan {
-	return CmdZScan{newAnyCmd[ScanRes]("ZSCAN", cmdArgs([]any{key, cursor}, options)...)}
+	return CmdZScan{newAnyCmd[ScanRes]("ZSCAN", concatArgs([]any{key, cursor}, options)...)}
 }

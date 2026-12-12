@@ -139,5 +139,5 @@ func (_CmdAPI) RenameNX(key, newKey string) CmdRenameNX {
 type CmdScan struct{ _AnyCmd[ScanRes] }
 
 func (_CmdAPI) Scan(cursor uint64, options ...any) CmdScan {
-	return CmdScan{newAnyCmd[ScanRes]("SCAN", cmdArgs([]any{cursor}, options)...)}
+	return CmdScan{newAnyCmd[ScanRes]("SCAN", concatArgs([]any{cursor}, options)...)}
 }
