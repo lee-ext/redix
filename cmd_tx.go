@@ -21,13 +21,13 @@ func (_CmdAPI) Multi() CmdMulti {
 	return CmdMulti{newAnyCmd[OneRes]("MULTI")}
 }
 
-// CmdExec prepares EXEC.
-type CmdExec struct{ _AnyCmd[MGetRes] }
+// CmdTxExec prepares EXEC.
+type CmdTxExec struct{ _AnyCmd[MGetRes] }
 
-// Exec builds the Redis EXEC command. Call Cmd.Exec().Exec(conn) on the
+// TxExec builds the Redis EXEC command. Call Cmd.TxExec().Exec(conn) on the
 // same connection that issued MULTI to execute the queued commands.
-func (_CmdAPI) Exec() CmdExec {
-	return CmdExec{newAnyCmd[MGetRes]("EXEC")}
+func (_CmdAPI) TxExec() CmdTxExec {
+	return CmdTxExec{newAnyCmd[MGetRes]("EXEC")}
 }
 
 // CmdDiscard prepares DISCARD.
