@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log"
 	"log/slog"
 	"strings"
 	"sync"
@@ -54,21 +55,31 @@ func (b *_LogBuffer) take() string {
 
 func captureLogs(t testing.TB, level slog.Leveler) *_LogBuffer {
 	t.Helper()
-	previous := _LogOverride.Load()
-	t.Cleanup(func() { _LogOverride.Store(previous) })
+	logger := slog.Default()
+	// slog.SetDefault also redirects the standard logger.
+	writer, flags := log.Writer(), log.Flags()
+	handler := _ErrHandler.Swap(nil)
+	t.Cleanup(func() {
+		slog.SetDefault(logger)
+		log.SetOutput(writer)
+		log.SetFlags(flags)
+		_ErrHandler.Store(handler)
+	})
 	var out _LogBuffer
-	SetLogger(slog.New(slog.NewJSONHandler(&out, &slog.HandlerOptions{Level: level})))
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&out, &slog.HandlerOptions{Level: level})))
 	return &out
 }
 
-func TestDefaultLogger(t *testing.T) {
-	previous := _LogOverride.Swap(nil)
-	t.Cleanup(func() { _LogOverride.Store(previous) })
-	check.Require.True(t, currentLogger() == slog.Default())
-
-	SetLogger(nil)
-	check.Require.False(t, currentLogger().Enabled(t.Context(), slog.LevelError))
-	check.Require.Nil(t, debugLogger(t.Context()))
+func TestNilErrHandlerKeepsDebug(t *testing.T) {
+	output := captureLogs(t, slog.LevelDebug)
+	SetErrHandler(nil)
+	reportErr(io.EOF)
+	var cluster Cluster
+	cluster.reportBackgroundError(ClusterRefresh, io.EOF)
+	cluster.reportBackgroundError(RetryCloseConn, io.EOF)
+	check.Require.Equal(t, "", output.take())
+	debugDiscard(t.Context(), "idle_timeout")
+	check.Require.Contains(t, output.take(), `"level":"DEBUG"`)
 }
 
 func TestConnReportsCloseErrors(t *testing.T) {
@@ -98,6 +109,8 @@ func TestConnReportsCloseErrors(t *testing.T) {
 
 func TestPoolReportsDiscardError(t *testing.T) {
 	output := captureLogs(t, slog.LevelError)
+	var reported []error
+	SetErrHandler(func(err error) { reported = append(reported, err) })
 
 	closeErr := errors.New("discard failed")
 	p := &Pool{
@@ -112,15 +125,16 @@ func TestPoolReportsDiscardError(t *testing.T) {
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, "PONG", reply)
 	check.Require.Zero(t, p.ActiveCount())
-	logs := output.take()
-	check.Require.Equal(t, 1, strings.Count(logs, "\n"))
-	check.Require.Contains(t, logs, `"err":"discard failed"`)
+	check.Require.Equal(t, 1, len(reported))
+	check.Require.True(t, reported[0] == closeErr)
+	check.Require.Equal(t, "", output.take())
 }
 
-func TestLoggerSkipsReturnedIOError(t *testing.T) {
+func TestErrHandlerSkipsReturnedIOError(t *testing.T) {
 	output := captureLogs(t, slog.LevelError)
+	SetErrHandler(func(err error) { t.Errorf("unexpected error callback: %v", err) })
 	pool := newDialPool("tcp", "", DialProtocol(RESP2), dialTestConn("", io.Discard))
-	defer pool.Close()
+	t.Cleanup(func() { check.Require.NoError(t, pool.Close()) })
 	res := Cmd.Raw("GET", "key").Exec(pool)
 	check.Require.ErrorIs(t, res.Err(), io.EOF)
 	check.Require.Zero(t, pool.ActiveCount())
@@ -130,7 +144,7 @@ func TestLoggerSkipsReturnedIOError(t *testing.T) {
 func TestLoggerReportsDrainErrorOnce(t *testing.T) {
 	output := captureLogs(t, slog.LevelError)
 	pool := newDialPool("tcp", "", DialProtocol(RESP2), dialTestConn("", io.Discard))
-	defer pool.Close()
+	t.Cleanup(func() { check.Require.NoError(t, pool.Close()) })
 	conn, err := pool.GetConn()
 	check.Require.NoError(t, err)
 	check.Require.NoError(t, conn.Send("GET", "key"))
@@ -147,7 +161,7 @@ func TestDebugLevelAndCommandPrivacy(t *testing.T) {
 			DialUsername("secret-user"), DialPassword("secret-password"),
 			dialTestConn("+OK\r\n-NOSCRIPT secret-error\r\n+secret-result\r\n", io.Discard))
 		check.Require.NoError(t, err)
-		defer pool.Close()
+		defer func() { check.Require.NoError(t, pool.Close()) }()
 		script := Script.Lua("return 'secret-source'", 1)
 		res := Cmd.Eval(script, "secret-key", "secret-arg").Exec(pool)
 		check.Require.NoError(t, res.Err())
@@ -173,7 +187,7 @@ func TestDebugPoolDiscard(t *testing.T) {
 			pool := &Pool{MaxIdle: 1, dialFunc: func(context.Context) (_ConnWithCtx, error) {
 				return _ExecutorBenchConn{}, nil
 			}}
-			defer pool.Close()
+			t.Cleanup(func() { check.Require.NoError(t, pool.Close()) })
 			switch reason {
 			case "idle_timeout":
 				pool.IdleTimeout = time.Minute
@@ -200,30 +214,54 @@ func TestClusterBackgroundLogger(t *testing.T) {
 	var cluster Cluster
 	cluster.reportBackgroundError(ClusterRefresh, _ErrClusterClosed)
 	check.Require.Equal(t, "", output.take())
-	err := errors.New("refresh failed")
-	cluster.reportBackgroundError(ClusterRefresh, err)
-	check.Require.Contains(t, output.take(), `"msg":"redix: cluster refresh failed"`)
-	called := false
-	cluster.BgError = func(source BgErrorSrc, got error) {
-		called = true
-		check.Require.Equal(t, ClusterRefresh, source)
-		check.Require.ErrorIs(t, got, err)
+	for source, msg := range map[BgErrorSrc]string{
+		ClusterRefresh: "redix: cluster refresh failed",
+		RetryCloseConn: "redix: cluster retry cleanup failed",
+	} {
+		cluster.reportBackgroundError(source, io.EOF)
+		logs := output.take()
+		check.Require.Equal(t, 1, strings.Count(logs, `"level":"ERROR"`))
+		check.Require.Contains(t, logs, `"msg":"`+msg+`"`)
+		check.Require.Contains(t, logs, `"err":"EOF"`)
 	}
-	cluster.reportBackgroundError(ClusterRefresh, err)
-	check.Require.True(t, called)
+}
+
+func TestClusterErrHandler(t *testing.T) {
+	output := captureLogs(t, slog.LevelError)
+	var cluster Cluster
+	var reported []error
+	SetErrHandler(func(err error) { reported = append(reported, err) })
+	reportErr(nil)
+	cluster.reportBackgroundError(ClusterRefresh, _ErrClusterClosed)
+	cluster.reportBackgroundError(ClusterRefresh, io.EOF)
+	cluster.reportBackgroundError(RetryCloseConn, io.ErrClosedPipe)
+	check.Require.Equal(t, 2, len(reported))
+	check.Require.ErrorIs(t, reported[0], io.EOF)
+	check.Require.Equal(t, "redix: cluster refresh failed: EOF", reported[0].Error())
+	check.Require.ErrorIs(t, reported[1], io.ErrClosedPipe)
+	check.Require.Equal(t, "redix: cluster retry cleanup failed: "+io.ErrClosedPipe.Error(), reported[1].Error())
+
+	calls := 0
+	cluster.BgError = func(source BgErrorSrc, err error) {
+		calls++
+		check.Require.Equal(t, ClusterRefresh, source)
+		check.Require.True(t, err == io.EOF)
+	}
+	cluster.reportBackgroundError(ClusterRefresh, io.EOF)
+	check.Require.Equal(t, 1, calls)
+	check.Require.Equal(t, 2, len(reported))
 	check.Require.Equal(t, "", output.take())
 }
 
-func TestSetLoggerConcurrent(t *testing.T) {
-	previous := _LogOverride.Load()
-	t.Cleanup(func() { _LogOverride.Store(previous) })
-	logger := slog.New(slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	SetLogger(logger)
+func TestSetErrHandlerConcurrent(t *testing.T) {
+	output := captureLogs(t, slog.LevelDebug)
+	handler := func(error) {}
+	SetErrHandler(handler)
 	var wg sync.WaitGroup
 	wg.Go(func() {
 		for range 100 {
-			SetLogger(nil)
-			SetLogger(logger)
+			SetErrHandler(nil)
+			SetErrHandler(handler)
 		}
 	})
 	wg.Go(func() {
@@ -233,6 +271,9 @@ func TestSetLoggerConcurrent(t *testing.T) {
 		}
 	})
 	wg.Wait()
+	logs := output.take()
+	check.Require.Equal(t, 100, strings.Count(logs, `"level":"DEBUG"`))
+	check.Require.False(t, strings.Contains(logs, `"level":"ERROR"`))
 }
 
 func TestDisabledDebugAllocs(t *testing.T) {

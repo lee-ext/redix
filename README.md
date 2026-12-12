@@ -108,17 +108,19 @@ The `Cmd.TS*` APIs are experimental and may change. They require a server with T
 
 ## Logging
 
-By default, redix uses `slog.Default()` for all pools and clusters. It logs cleanup and background failures at error level. If set, `Cluster.BgError` handles background errors directly.
+Debug events follow `slog.Default()` and its level. They cover connection creation and eviction, cluster refreshes, redirects, retries, and Lua script fallback. They omit keys, values, credentials, and script source.
 
-Use `redix.SetLogger` to choose a logger or pass `nil` to disable logging. The logger's level controls debug events for connection creation and eviction, cluster refreshes, redirects, retries, and Lua script fallback. These events omit keys, values, credentials, and script source.
+By default, redix calls `slog.Error` for cleanup and background failures that cannot be returned to the caller. Use `SetErrHandler` to handle these errors yourself. Errors already returned by a command are never reported twice.
 
 ```go
-var level slog.LevelVar
-redix.SetLogger(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: &level})))
-level.Set(slog.LevelDebug)
+redix.SetErrHandler(func(err error) {
+	slog.Error("Redis client error", "err", err)
+})
 ```
 
-Call `level.Set(slog.LevelInfo)` to turn off debug events at runtime.
+The handler runs synchronously and can be called concurrently. Keep it short and avoid reusing the same connection, pool, or cluster from inside it. Cluster background errors include their source and preserve the cause for `errors.Is`.
+
+`SetErrHandler(nil)` disables global error reporting. Debug events still follow `slog.Default()`. If set, `Cluster.BgError` takes precedence for that cluster's background errors.
 
 ## Reply conversion
 

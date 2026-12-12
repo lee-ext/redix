@@ -16,36 +16,29 @@ package redix
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"sync/atomic"
 )
 
-var (
-	_LogOverride    atomic.Pointer[slog.Logger]
-	_DisabledLogger = slog.New(slog.DiscardHandler)
-)
+// A nil pointer selects slog. A stored nil function disables reporting.
+var _ErrHandler atomic.Pointer[func(error)]
 
-// SetLogger sets the logger for all pools and clusters. By default redix
-// follows slog.Default(). Pass nil to disable logging. The logger's level
-// controls debug events such as connection expiry and cluster redirects.
-// Concurrent use is safe.
-func SetLogger(logger *slog.Logger) {
-	if logger == nil {
-		logger = _DisabledLogger
-	}
-	_LogOverride.Store(logger)
-}
-
-func currentLogger() *slog.Logger {
-	if logger := _LogOverride.Load(); logger != nil {
-		return logger
-	}
-	return slog.Default()
+// SetErrHandler sets a global handler for cleanup and background errors that
+// cannot be returned to the caller. By default, redix logs them with slog.Error.
+// Pass nil to disable global error reporting. Debug logs and Cluster.BgError
+// are independent of this setting.
+//
+// The handler runs synchronously and may be called concurrently. Return
+// promptly and avoid calling back into the same connection, pool or cluster.
+// It is safe to replace the handler concurrently.
+func SetErrHandler(handler func(error)) {
+	_ErrHandler.Store(&handler)
 }
 
 // Check before building fields. The handler can change levels at runtime.
 func debugLogger(ctx context.Context) *slog.Logger {
-	logger := currentLogger()
+	logger := slog.Default()
 	if logger.Enabled(ctx, slog.LevelDebug) {
 		return logger
 	}
@@ -60,6 +53,25 @@ func debugDiscard(ctx context.Context, reason string) {
 
 func reportErr(err error) {
 	if err != nil {
-		currentLogger().Error("redix: connection cleanup failed", "err", err)
+		dispatchErr(err, "")
 	}
+}
+
+// Only cluster background errors need extra context in the callback.
+func dispatchErr(err error, source string) {
+	handler := _ErrHandler.Load()
+	if handler == nil {
+		if source == "" {
+			source = "redix: connection cleanup failed"
+		}
+		slog.Error(source, "err", err)
+		return
+	}
+	if *handler == nil {
+		return
+	}
+	if source != "" {
+		err = fmt.Errorf("%s: %w", source, err)
+	}
+	(*handler)(err)
 }

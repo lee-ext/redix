@@ -40,7 +40,7 @@ type Executor interface {
 type Conn interface {
 	Executor
 	// Close drains pending replies and returns the connection to its pool.
-	// Cleanup errors are reported through the logger configured by SetLogger.
+	// Cleanup errors go to the global error handler. See SetErrHandler.
 	Close()
 	// Err reports why the connection is unusable.
 	Err() error

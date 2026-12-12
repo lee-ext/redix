@@ -50,12 +50,8 @@ type Cluster struct {
 	// indefinitely if Pool.Wait is true.
 	PoolWaitTime time.Duration
 
-	// BgError is an optional function to call when a background error occurs
-	// that would otherwise go unnoticed. The source of the error is indicated
-	// by the parameter of type BgErrorSrc, see the list of BgErrorSrc values
-	// for possible error sources. The function may be called in a distinct
-	// goroutine, it should not access shared values that are not meant to be
-	// used concurrently.
+	// BgError receives this cluster's background errors instead of the global
+	// error handler. Calls may run concurrently.
 	BgError func(BgErrorSrc, error)
 
 	// LayoutRefresh is an optional function that is called each time a cluster
@@ -97,15 +93,15 @@ func (c *Cluster) reportBackgroundError(source BgErrorSrc, err error) {
 		c.BgError(source, err)
 		return
 	}
+	msg := "redix: cluster retry cleanup failed"
 	if source == ClusterRefresh {
 		// Closing the cluster can interrupt an in-flight refresh.
 		if errors.Is(err, _ErrClusterClosed) {
 			return
 		}
-		currentLogger().Error("redix: cluster refresh failed", "err", err)
-	} else {
-		currentLogger().Error("redix: cluster retry cleanup failed", "err", err)
+		msg = "redix: cluster refresh failed"
 	}
+	dispatchErr(err, msg)
 }
 
 func (c *Cluster) getConnForAddr(ctx context.Context, addr string) (*_ActiveConn, error) {
