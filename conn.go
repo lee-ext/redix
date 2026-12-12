@@ -27,8 +27,9 @@ import (
 )
 
 // Executor runs a command on a Pool, Cluster, or borrowed Conn.
-// A Pool or Cluster borrows and returns a connection for each execution.
-// Use a Conn for transactions and commands that change session state.
+// A Pool or Cluster borrows and returns a connection for each execution,
+// including a whole Tx.Batch. Use a Conn for manual transactions and commands
+// that change session state.
 type Executor interface {
 	// release is true when the execution owns the connection.
 	connForExec(ctx context.Context) (conn Conn, release bool, err error)

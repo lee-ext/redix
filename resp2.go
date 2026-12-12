@@ -34,6 +34,7 @@ func (e _ProtocolError) Error() string {
 
 var (
 	_OkData        = Value{raw: []byte("+OK\r\n")}
+	_QueuedData    = Value{raw: []byte("+QUEUED\r\n")}
 	_PongData      = Value{raw: []byte("+PONG\r\n")}
 	_NullData      = Value{raw: []byte("$-1\r\n")}
 	_RESP3NullData = Value{raw: []byte("_\r\n")}
@@ -54,6 +55,8 @@ func readRESPReply(reader *bufio.Reader, resp3 bool) (Value, error) {
 		switch stringView(line) {
 		case "+OK\r\n":
 			return _OkData, nil
+		case "+QUEUED\r\n":
+			return _QueuedData, nil
 		case "+PONG\r\n":
 			return _PongData, nil
 		case "$-1\r\n":

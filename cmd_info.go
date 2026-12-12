@@ -36,7 +36,8 @@ type _CmdInfo struct {
 // this metadata. Pub/Sub commands can produce more than one reply per send.
 func lookupCmdInfo(cmd string) _CmdInfo {
 	switch strings.ToUpper(cmd) {
-	case "FT.CREATE", "FT.SEARCH", "FT.INFO",
+	case "PING", "ECHO", "INFO", "SCAN", "SCRIPT", "FUNCTION", "COMMAND", "CONFIG", "CLUSTER", "PUBSUB",
+		"FT.CREATE", "FT.SEARCH", "FT.INFO",
 		"TS.MGET", "TS.MRANGE", "TS.MREVRANGE", "TS.QUERYINDEX", "TS.QUERYLABELS":
 		return _CmdInfo{route: _RouteNoKey}
 	case "EVAL", "EVALSHA", "EVAL_RO", "EVALSHA_RO", "FCALL", "FCALL_RO":
@@ -69,7 +70,7 @@ func lookupCmdInfo(cmd string) _CmdInfo {
 	case "MONITOR", "SELECT", "AUTH", "HELLO", "QUIT", "RESET", "READONLY", "READWRITE", "ASKING":
 		return _CmdInfo{Set: _ConnDiscardState}
 	case "CLIENT":
-		return _CmdInfo{client: true}
+		return _CmdInfo{route: _RouteNoKey, client: true}
 	}
 	return _CmdInfo{}
 }
@@ -95,7 +96,7 @@ func changesClientState(arg any) bool {
 // CLIENT subcommands can be mutable []byte values. Inspect them at execution.
 func (c *_Command) resolveClient() {
 	if c.info.client {
-		c.info = _CmdInfo{}
+		c.info.client = false
 		if len(c.args) > 0 && changesClientState(c.args[0]) {
 			c.info.Set = _ConnDiscardState
 		}

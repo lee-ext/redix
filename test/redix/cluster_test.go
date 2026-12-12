@@ -41,6 +41,20 @@ func TestClusterRedis(t *testing.T) {
 
 	t.Run("refresh", func(t *testing.T) { testClusterRefresh(t, ports) })
 	t.Run("typed queries", func(t *testing.T) { testClusterQueries(t, ports) })
+	t.Run("tx batch", func(t *testing.T) {
+		cluster, err := DialCluster(ports, DialReadTimeout(2*time.Second))
+		check.Require.NoError(t, err)
+		defer cluster.Close()
+		for _, key := range []string{"tx:{a}", "tx:{b}"} {
+			// The first command has no key. MULTI must still go to the owner.
+			tx := Tx.Batch(Cmd.Echo("hello"), Cmd.Set(key, "42"), Cmd.Get(key), Cmd.Del(key))
+			values, _, err := tx.ExecWithCtx(t.Context(), cluster).MGet[string]()
+			check.Require.NoError(t, err)
+			check.Require.Equal(t, []string{"hello", "OK", "42", "1"}, values)
+		}
+		cross := Tx.Batch(Cmd.Get("tx:{a}"), Cmd.Get("tx:{b}")).Exec(cluster)
+		check.Require.True(t, IsCrossSlot(cross.Err()), "%v", cross.Err())
+	})
 	t.Run("executor", func(t *testing.T) {
 		// A Cluster without a custom factory must use node pools too.
 		cluster := &Cluster{StartupNodes: ports}

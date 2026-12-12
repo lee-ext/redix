@@ -12,7 +12,7 @@ type _PipeAPI struct{}
 // Pipe builds command batches.
 var Pipe _PipeAPI
 
-// PipeCmd is a command builder that can be added to a batch.
+// PipeCmd is a command builder accepted by Pipe.Batch and Tx.Batch.
 type PipeCmd = _CmdArgs
 
 // prepared marks builders that do not allocate when rawCmd is called again.
@@ -30,26 +30,41 @@ type Pipeline struct {
 // Batch captures the commands and options. Keep mutable argument values stable
 // while the batch is sent.
 func (_PipeAPI) Batch(cmds ...PipeCmd) Pipeline {
-	p := Pipeline{cmds: make([]PipeCmd, len(cmds))}
+	return newPipeline(cmds, false)
+}
+
+// Capture both kinds of batch in a single slice. Keep error positions relative
+// to the caller's commands, excluding the transaction framing.
+func newPipeline(cmds []PipeCmd, tx bool) Pipeline {
+	kind, n := "pipe", len(cmds)
+	if tx {
+		kind, n = "tx", n+2
+	}
+	p := Pipeline{cmds: make([]PipeCmd, n)}
+	dst := p.cmds
+	if tx {
+		dst[0], dst[n-1] = Cmd.Multi(), Cmd.TxExec()
+		dst = dst[1 : n-1]
+	}
 	for i, cmd := range cmds {
 		value := reflect.ValueOf(cmd)
 		if cmd == nil || (value.Kind() == reflect.Pointer && value.IsNil()) {
-			return Pipeline{err: fmt.Errorf("redix: pipe command %d: nil command", i+1)}
+			return Pipeline{err: fmt.Errorf("redix: %s command %d: nil command", kind, i+1)}
 		}
 		q := cmd.rawCmd()
 		if q.cmd == "" {
-			return Pipeline{err: fmt.Errorf("redix: pipe command %d: empty command", i+1)}
+			return Pipeline{err: fmt.Errorf("redix: %s command %d: empty command", kind, i+1)}
 		}
 		if err := q.sendError(); err != nil && p.sendErr == nil {
-			p.sendErr = fmt.Errorf("redix: pipe command %d (%s): %w", i+1, q.cmd, err)
+			p.sendErr = fmt.Errorf("redix: %s command %d (%s): %w", kind, i+1, q.cmd, err)
 		}
 		// Immutable builder values are already captured by their interfaces.
 		// Snapshot pointers and external wrappers (which may embed pointers).
 		// For other builders assemble the argument list only once.
 		if _, ok := cmd.(interface{ prepared() }); ok && value.Type().PkgPath() == reflect.TypeFor[CmdRaw]().PkgPath() {
-			p.cmds[i] = cmd
+			dst[i] = cmd
 		} else {
-			p.cmds[i] = q
+			dst[i] = q
 		}
 	}
 	return p
@@ -77,11 +92,22 @@ func (p Pipeline) SendWithCtx(ctx context.Context, conn Conn) (*PipeReceiver, er
 	if p.sendErr != nil {
 		return nil, p.sendErr
 	}
+	return p.send(ctx, conn, false)
+}
+
+// send runs after validation. A transaction includes MULTI and EXEC in cmds.
+func (p Pipeline) send(ctx context.Context, conn Conn, tx bool) (*PipeReceiver, error) {
 	for i, item := range p.cmds {
 		cmd := item.rawCmd()
 		if err := conn.sendWithCtx(ctx, cmd); err != nil {
 			if i > 0 {
 				conn.abort(err)
+			}
+			if tx {
+				if i == 0 || i == len(p.cmds)-1 {
+					return nil, fmt.Errorf("redix: tx %s: %w", cmd.cmd, err)
+				}
+				return nil, fmt.Errorf("redix: tx command %d (%s): %w", i, cmd.cmd, err)
 			}
 			return nil, fmt.Errorf("redix: pipe command %d (%s): %w", i+1, cmd.cmd, err)
 		}
@@ -109,15 +135,21 @@ func (p *PipeReceiver) Remaining() int { return p.remaining }
 // Receive returns the next reply. Redis errors still consume one reply.
 // A transport error terminates the batch. An exhausted batch returns io.EOF.
 func (p *PipeReceiver) Receive() *BaseRes {
+	reply := p.receive()
+	return &reply
+}
+
+// Return by value so the intermediate QUEUED replies can stay on the stack.
+func (p *PipeReceiver) receive() BaseRes {
 	if p.remaining == 0 {
-		return receivedRes(Value{}, io.EOF)
+		return newBaseRes(Value{}, io.EOF)
 	}
 	for {
 		data, err := p.conn.receiveWithCtx(p.ctx)
 		if !data.isCmdReply() {
 			continue
 		}
-		reply := receivedRes(data, err)
+		reply := newBaseRes(data, err)
 		if err := reply.Err(); err != nil && !isServerError(err) {
 			p.remaining = 0
 			p.conn.abort(err)

@@ -6,7 +6,8 @@
 
 - Create a shared `*Pool` with `redix.DialPool("tcp", addr, opts...)` or a shared `*Cluster` with `redix.DialCluster(addrs, opts...)`. Close the client on shutdown.
 - `Executor` accepts a pool, cluster, or borrowed `Conn`. Use `Exec(pool)` or `ExecWithCtx(ctx, cluster)` for independent commands. The client borrows and returns a connection per execution.
-- Borrow a `Conn` for transactions, pipelines, subscriptions, Stream receivers, or session state. Use `GetConn()` or `GetConnWithCtx(ctx)` on either a pool or a cluster. Check the error and defer `conn.Close()`.
+- Use `redix.Tx.Batch(cmds...).Exec(pool)` or `ExecWithCtx(ctx, cluster)` for a fixed transaction. The batch adds MULTI and EXEC and returns the EXEC reply. For WATCH, use the same borrowed connection for WATCH and the batch.
+- Borrow a `Conn` for manual transactions, pipelines, subscriptions, Stream receivers, or session state. Use `GetConn()` or `GetConnWithCtx(ctx)` on either a pool or a cluster. Check the error and defer `conn.Close()`.
 - Connections default to RESP3. Use `redix.DialProtocol(redix.RESP2)` to select RESP2.
 - Set `redix.DialPoolLimit(maxActive, wait)` per pool or cluster node. Bound waiting with context deadlines. Choose read and write timeouts appropriate for the workload.
 - Build a command with `redix.Cmd`, then call `Exec(conn)` or `ExecWithCtx(ctx, conn)` and assign the returned value to a variable. For example, `redix.Cmd.Set(key, value).NX().PX(10_000).Exec(conn)` returns a `OneRes`. Use `redix.Cmd.Raw(cmd, args...).Exec(conn)` for the full `BaseRes` API.
@@ -15,7 +16,7 @@
 - `Get[string]()` and `Get[[]byte]()` copy. `Take[string]()` and `Take[[]byte]()` consume the result or value even on error and can transfer bulk data without copying. Take requires exclusive ownership, including all parent views and aliases.
 - Stream a single bulk string with `n, present, err := redix.Cmd.Get(key).WriteTo(ex, w)` or `WriteToWithCtx(ctx, ex, w)`. Check `err` first, as `n` includes partial writes.
 - Use `redix.Pipe.Batch(cmds...).Send(conn)` and read each reply with the returned receiver. Create Lua scripts with `redix.Script.Lua(source, keyCount)` and execute them with `redix.Cmd.Eval(script, keysAndArgs...).Exec(conn)`.
-- A cluster connection selects a node on first use. Call `conn.Bind(keys...)` before a pipeline or transaction when the keys determine the node. Multi-key commands require keys in the same slot.
+- A cluster connection selects a node on first use. Call `conn.Bind(keys...)` before a pipeline or manual transaction when the keys determine the node. `Tx.Batch` selects a node from the queued commands. All transaction keys must share a slot.
 - Debug events follow `slog.Default()`. Check `debugLogger(ctx)` before building fields and omit command data and credentials.
 - Cleanup and background errors default to `slog.Error`. Use `redix.SetErrHandler(fn)` to replace global reporting or pass `nil` to disable it. `Cluster.BgError` takes precedence for cluster background errors. Never report errors already returned to the caller.
 
@@ -33,7 +34,7 @@
 | Connections | `conn.go` for dialing and wire I/O, `pool.go` for borrowing and returning connections |
 | Cluster | `cluster.go` for node pools, `cluster_topology.go` for discovery, `cluster_slot.go` for hashing, `cluster_conn.go` for routing and binding, `cluster_retry.go` for retries |
 | RESP and replies | `resp2.go` and `resp3.go` for parsing, `resp_frame.go` for frame storage, `value.go` for reply views, `result.go` and `tuple.go` for typed conversion |
-| Stateful APIs | `pipe.go`, `script.go`, `pubsub.go`, and `stream.go` |
+| Stateful APIs | `pipe.go`, `tx.go`, `script.go`, `pubsub.go`, and `stream.go` |
 
 ## Implementation checks
 

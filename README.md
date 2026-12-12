@@ -42,7 +42,7 @@ Share a `*Pool` or `*Cluster` across goroutines. Both implement `redix.Executor`
 
 `DialPool` and default cluster node pools keep up to `min(4 * GOMAXPROCS, 32)` idle connections per pool. Connections open on demand. For recurring bursts, set `pool.MaxIdle` to the number of connections you want to retain between bursts.
 
-For transactions, pipelines, Pub/Sub, Stream receivers, or commands that change connection state such as `SELECT`, borrow a `redix.Conn`. Both `Pool` and `Cluster` provide `GetConn()` and `GetConnWithCtx(ctx)`. After checking the error, defer `conn.Close()`. A borrowed connection also implements `Executor` and stays with its caller across commands.
+Use `redix.Tx.Batch(...).Exec(pool)` for a transaction with a fixed list of commands. For `WATCH`, manual transactions, pipelines, Pub/Sub, Stream receivers, or commands that change connection state such as `SELECT`, borrow a `redix.Conn`. Both `Pool` and `Cluster` provide `GetConn()` and `GetConnWithCtx(ctx)`. After checking the error, defer `conn.Close()`. A borrowed connection also implements `Executor` and stays with its caller across commands.
 
 Connections negotiate RESP3 with `HELLO 3` by default. Pass `redix.DialProtocol(redix.RESP2)` to `DialPool` or `DialCluster` to use RESP2. The RESP3 handshake can also send authentication and the client name. [HELLO](https://redis.io/docs/latest/commands/hello/)
 
@@ -236,7 +236,30 @@ for recv.Remaining() > 0 {
 }
 ```
 
-The batch writes commands in order and flushes once. Each `Receive` reads one reply. A Redis error consumes one reply, and a transport error ends the batch. A send error can leave earlier commands already executed. Use the connection for the batch until all replies are read, or close it. Call `conn.Bind(keys...)` to select the node before starting a cluster pipeline or transaction.
+The batch writes commands in order and flushes once. Each `Receive` reads one reply. A Redis error consumes one reply, and a transport error ends the batch. A send error can leave earlier commands already executed. Use the connection for the batch until all replies are read, or close it. Call `conn.Bind(keys...)` to select the node before starting a cluster pipeline or manual transaction.
+
+## Transactions
+
+`Tx.Batch` accepts the same command builders as `Pipe.Batch`. It sends `MULTI`, the commands and `EXEC` in one flush, checks the `OK` and `QUEUED` replies, and returns the final reply as a `*redix.BaseRes`.
+
+```go
+tx := redix.Tx.Batch(
+	redix.Cmd.Incr("count"),
+	redix.Cmd.Expire("count", 60),
+)
+result := tx.ExecWithCtx(ctx, pool)
+values, _, err := result.MGet[int64]()
+if err != nil {
+	return err
+}
+fmt.Println(values[0], values[1]) // New count and EXPIRE status
+```
+
+Use `tx.Exec(pool)` without a context. Each execution on a pool or cluster borrows and returns one connection. A cluster selects a node using the first routable key. All keys must share one hash slot. The client never replays the transaction after a redirect, timeout or cancellation. Once sent, its outcome may be unknown.
+
+- To use `WATCH`, run `redix.Cmd.Watch(key).Exec(conn)` first, check its error, then call `tx.Exec(conn)` on that same borrowed connection. The caller retains the connection. On a conflict, `result.Get[redix.Value]()` returns `present=false` and a nil error.
+- `result.Err()` reports failures to queue or execute the batch. Errors inside the `EXEC` array stay in their original positions. Use `result.MGet[redix.Value]()` to decode each reply separately. Redis does not roll back successful commands after a runtime error.
+- The server must permit `MULTI`. If Redis rejects it, the commands already sent can execute outside the transaction. To verify acceptance before sending any writes, call `redix.Cmd.Multi().Exec(conn).Err()` first and finish with `redix.Cmd.TxExec().Exec(conn)`.
 
 ## Pub/Sub
 
@@ -371,7 +394,7 @@ if present {
 }
 ```
 
-`DialCluster` discovers hash slots and creates per-node pools on demand. Each `Exec(cluster)` routes independently. Use `conn.Bind(keys...)` before a cluster transaction or pipeline. The first command executed on an unbound cluster connection can follow `MOVED` and `ASK` redirects and retry `TRYAGAIN`. Session commands such as `WATCH` return `ASK` to the caller because the temporary connection cannot retain the session. After binding, the connection stays on that node for subsequent commands. Multi-key commands require their keys to share a hash slot. Use a common hash tag such as `{user:42}`.
+`DialCluster` discovers hash slots and creates per-node pools on demand. Each `Exec(cluster)` routes independently. Use `conn.Bind(keys...)` before a manual cluster transaction or pipeline. The first command executed on an unbound cluster connection can follow `MOVED` and `ASK` redirects and retry `TRYAGAIN`. Session commands such as `WATCH` return `ASK` to the caller because the temporary connection cannot retain the session. After binding, the connection stays on that node for subsequent commands. Multi-key commands require their keys to share a hash slot. Use a common hash tag such as `{user:42}`.
 
 ## Tests
 

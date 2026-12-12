@@ -15,7 +15,8 @@
 // Package redix provides typed Redis and Valkey queries, pooling, and cluster
 // support. Create a shared client with DialPool or DialCluster. Pass it to
 // Exec or ExecWithCtx for independent commands. Borrow a Conn with GetConn
-// for a transaction, pipeline or subscription and close it after use.
+// for WATCH, a manual transaction, a pipeline or a subscription and close it
+// after use.
 //
 // # Commands and pipelines
 //
@@ -32,6 +33,10 @@
 // ownership and consume the result even on error.
 //
 // Use Pipe.Batch to send and flush a batch, then receive each reply in order.
+// Use Tx.Batch for a MULTI/EXEC transaction on one connection.
+//
+//	result := Tx.Batch(Cmd.Incr("count"), Cmd.Expire("count", 60)).Exec(pool)
+//	values, present, err := result.MGet[int64]()
 //
 // # Pub/Sub and Streams
 //

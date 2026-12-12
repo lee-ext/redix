@@ -54,6 +54,10 @@ func testSlotMigration(t *testing.T, ports []string) {
 	check.Require.Equal(t, "42", value)
 	check.Require.Equal(t, source, cluster.mapping[slot][0])
 
+	// A transaction must never replay its commands on the ASK target.
+	tx := Tx.Batch(Cmd.Incr(key)).Exec(cluster)
+	check.Require.True(t, isRedisErr(tx.Err(), "ASK"), "%v", tx.Err())
+
 	conn, err := cluster.GetConn()
 	check.Require.NoError(t, err)
 	defer conn.Close()
