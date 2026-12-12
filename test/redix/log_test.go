@@ -163,7 +163,7 @@ func TestDebugLevelAndCommandPrivacy(t *testing.T) {
 		check.Require.NoError(t, err)
 		defer func() { check.Require.NoError(t, pool.Close()) }()
 		script := Script.Lua("return 'secret-source'", 1)
-		res := Cmd.Eval(script, "secret-key", "secret-arg").Exec(pool)
+		res := script.Eval("secret-key", "secret-arg").Exec(pool)
 		check.Require.NoError(t, res.Err())
 	}
 	exec()

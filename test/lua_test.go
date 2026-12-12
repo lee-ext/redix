@@ -30,18 +30,26 @@ local current = redis.call("INCRBY", KEYS[1], ARGV[1])
 return {previous, current}
 `, 1)
 
-			result := redix.Cmd.Eval(script, key, 3).ExecWithCtx(ctx, conn)
+			result := script.Eval(key, 3).ExecWithCtx(ctx, conn)
 			counts, present, err := result.GetT2[int64, int64]()
 			check.Require.NoError(t, err)
 			check.Require.Equal(t, [2]bool{true, true}, present)
 			check.Require.Equal(t, redix.T2[int64, int64]{V0: 0, V1: 3}, counts)
 
-			// The script can now be executed by hash on the same server.
-			result = redix.Cmd.EvalSHA(script.Hash(), 1, key, 2).Exec(conn)
+			result = script.Eval(key, 2).Exec(conn)
 			counts, present, err = result.GetT2[int64, int64]()
 			check.Require.NoError(t, err)
 			check.Require.Equal(t, [2]bool{true, true}, present)
 			check.Require.Equal(t, redix.T2[int64, int64]{V0: 3, V1: 5}, counts)
+
+			// A transaction can run a fresh script without preloading it.
+			incr := redix.Script.Lua(`return redis.call("INCRBY", KEYS[1], ARGV[1])`, 1)
+			args := []any{key, 4}
+			call := incr.Eval(args...)
+			args[1] = 99
+			replies, _, err := redix.Tx.Batch(call, redix.Cmd.Get(key)).Exec(conn).MGet[int64]()
+			check.Require.NoError(t, err)
+			check.Require.Equal(t, []int64{9, 9}, replies)
 		})
 	}
 }

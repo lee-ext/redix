@@ -110,10 +110,11 @@ func TestTxBatchValidation(t *testing.T) {
 	// No invalid batch should reach the pool, even if the last command fails.
 	pool := &redix.Pool{}
 	var nilCmd *redix.CmdGet
+	var nilScript *redix.LuaScript
 	for _, cmd := range []redix.PipeCmd{
 		nil, nilCmd, redix.Cmd.Raw(""), redix.Cmd.Raw("mUlTi"), redix.Cmd.TxExec(),
 		redix.Cmd.Watch("key"), redix.Cmd.Unwatch(), redix.Cmd.Discard(),
-		redix.Cmd.Select(1), redix.Cmd.Raw("SUBSCRIBE", "ch"), redix.Cmd.Eval(nil),
+		redix.Cmd.Select(1), redix.Cmd.Raw("SUBSCRIBE", "ch"), nilScript.Eval(),
 	} {
 		result := redix.Tx.Batch(redix.Cmd.Ping(), cmd).Exec(pool)
 		check.Require.ErrorContains(t, result.Err(), "tx command 2")

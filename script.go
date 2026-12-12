@@ -63,9 +63,11 @@ type CmdEval struct {
 	args   []any
 }
 
-// Eval prepares a Lua script for execution.
-func (_CmdAPI) Eval(script *LuaScript, keysAndArgs ...any) CmdEval {
-	return CmdEval{script: script, args: slices.Clone(keysAndArgs)}
+// Eval prepares a command for direct execution, a pipeline, or a transaction.
+// It makes a shallow copy of keysAndArgs. Keep mutable values such as byte
+// slices stable while the command is in use.
+func (s *LuaScript) Eval(keysAndArgs ...any) CmdEval {
+	return CmdEval{script: s, args: slices.Clone(keysAndArgs)}
 }
 
 // Exec tries EVALSHA first and falls back to EVAL on a NOSCRIPT reply.
@@ -127,9 +129,8 @@ func (c CmdEval) rawCmd() _Command {
 	return rawCommand("EVAL", c.script.args(c.script.src, c.args)...)
 }
 
-// SendHash evaluates the script without waiting for the reply. The script is
-// evaluated with the EVALSHA command. The application must ensure that the
-// script is loaded by a previous call to Send, Cmd.Eval, or Load.
+// SendHash queues EVALSHA without reading the reply. The script must already
+// be cached on the target server.
 func (s *LuaScript) SendHash(conn Conn, keysAndArgs ...any) error {
 	return rawCommand("EVALSHA", s.args(s.hash, keysAndArgs)...).Send(conn)
 }

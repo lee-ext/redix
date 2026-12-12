@@ -63,8 +63,9 @@ func TestPoolExecutor(t *testing.T) {
 		return nil
 	}
 	const src = "return 42"
-	script := redix.Cmd.Eval(redix.Script.Lua(src, 0)).ExecWithCtx(t.Context(), pool)
-	got, _, err = script.Get[string]()
+	script := redix.Script.Lua(src, 0)
+	result := script.Eval().ExecWithCtx(t.Context(), pool)
+	got, _, err = result.Get[string]()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, src, got)
 	check.Require.Equal(t, 1, borrows)

@@ -34,7 +34,7 @@ func ExampleScript() {
 	}
 	defer pool.Close()
 
-	evalRes := Cmd.Eval(script, "foo").Exec(pool)
+	evalRes := script.Eval("foo").Exec(pool)
 	value, present, err := evalRes.Get[string]()
 	if err != nil {
 		fmt.Println(err)
@@ -55,7 +55,8 @@ func TestScript(t *testing.T) {
 	args := []any{"key1", "key2", "arg1", "arg2"}
 	want := []string{"key1", "key2", "arg1", "arg2"}
 
-	evalRes := Cmd.Eval(script, args...).Exec(conn)
+	call := script.Eval(args...)
+	evalRes := call.Exec(conn)
 	values, present, err := evalRes.MGet[string]()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, want, values)
@@ -64,8 +65,9 @@ func TestScript(t *testing.T) {
 	check.Require.NoError(t, script.Load(conn))
 	check.Require.NoError(t, script.SendHash(conn, args...))
 	check.Require.NoError(t, script.Send(conn, args...))
+	check.Require.NoError(t, call.Send(conn))
 	check.Require.NoError(t, conn.Flush())
-	for range 2 {
+	for range 3 {
 		values, present, err = conn.Receive().MGet[string]()
 		check.Require.NoError(t, err)
 		check.Require.Equal(t, want, values)
@@ -89,7 +91,7 @@ func TestEval(t *testing.T) {
 	check.Require.Equal(t, []bool{false}, hasScript)
 	check.Require.Equal(t, []bool{true}, present)
 
-	evalRes := Cmd.Eval(script, 1, key, "42").Exec(conn)
+	evalRes := script.Eval(1, key, "42").Exec(conn)
 	tuple, fields, err := evalRes.GetT2[string, int64]()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, [2]bool{true, true}, fields)
@@ -100,14 +102,14 @@ func TestEval(t *testing.T) {
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, []bool{true}, hasScript)
 
-	evalRes2 := Cmd.Eval(script, 1, key, "43").Exec(conn)
+	evalRes2 := script.Eval(1, key, "43").Exec(conn)
 	tuple, fields, err = evalRes2.GetT2[string, int64]()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, [2]bool{true, true}, fields)
 	check.Require.Equal(t, T2[string, int64]{V0: key, V1: 43}, tuple)
 
 	cancel()
-	evalRes3 := Cmd.Eval(script, 1, key, "44").ExecWithCtx(ctx, conn)
+	evalRes3 := script.Eval(1, key, "44").ExecWithCtx(ctx, conn)
 	_, _, err = evalRes3.GetT2[string, int64]()
 	check.Require.ErrorIs(t, err, context.Canceled)
 	check.Require.NoError(t, conn.Err())

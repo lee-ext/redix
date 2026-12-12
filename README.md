@@ -317,14 +317,8 @@ for i = 1, #ARGV, 2 do
 end
 return rows
 `, 1)
-conn, err := pool.GetConnWithCtx(ctx)
-if err != nil {
-	log.Print(err)
-	return
-}
-defer conn.Close()
 
-result := redix.Cmd.Eval(script, "orders:42:counts", "pending", 2, "shipped", 1).Exec(conn)
+result := script.Eval("orders:42:counts", "pending", 2, "shipped", 1).ExecWithCtx(ctx, pool)
 rows, err := result.MGetT2[string, int64]()
 if err != nil {
 	log.Print(err)
@@ -336,7 +330,9 @@ for _, row := range rows {
 }
 ```
 
-`Eval` executes to the same `BaseRes` value as `redix.Cmd.Raw(...).Exec(conn)`. It tries `EVALSHA` first and runs `EVAL` when Redis returns `NOSCRIPT`. To queue a script in a pipeline, use `script.Send(conn, args...)` and decode the reply with `conn.Receive()`. [EVALSHA](https://redis.io/docs/latest/commands/evalsha/) · [EVAL](https://redis.io/docs/latest/commands/eval/)
+`call := script.Eval(keysAndArgs...)` builds a reusable command. Both `call.Exec(pool)` and `call.ExecWithCtx(ctx, pool)` return a `BaseRes`. They try [EVALSHA](https://redis.io/docs/latest/commands/evalsha/) first and fall back to [EVAL](https://redis.io/docs/latest/commands/eval/) on `NOSCRIPT`.
+
+`redix.Pipe.Batch(call).Send(conn)`, `redix.Tx.Batch(call).Exec(pool)`, and `call.Send(conn)` queue the script source with `EVAL` so the server can run it without preloading.
 
 ## Streams
 

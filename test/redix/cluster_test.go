@@ -831,7 +831,7 @@ func runScriptCommands(t *testing.T, c *Cluster) {
 	conn := getConn(c)
 	defer conn.Close()
 
-	evalRes := Cmd.Eval(script, key1, key2, "x", "y").Exec(conn)
+	evalRes := script.Eval(key1, key2, "x", "y").Exec(conn)
 	result, present, err := evalRes.Get[int64]()
 	check.Require.NoError(t, err)
 	check.Require.True(t, present)
@@ -850,7 +850,7 @@ func runScriptCommands(t *testing.T, c *Cluster) {
 	check.Require.True(t, present)
 	check.Require.EqualValues(t, 1, result)
 
-	evalRes2 := Cmd.Eval(script, key1, "scr{b}2", "x", "y").Exec(conn)
+	evalRes2 := script.Eval(key1, "scr{b}2", "x", "y").Exec(conn)
 	_, _, err = evalRes2.Get[int64]()
 	check.Require.True(t, IsCrossSlot(err), "%v", err)
 	delRes := Cmd.Raw("DEL", key1, key2).Exec(conn)

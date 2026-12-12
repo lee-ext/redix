@@ -260,10 +260,16 @@ func TestCommandBuilderWire(t *testing.T) {
 	checkCmd(t, conn, requests, redix.Cmd.Multi().Exec, "MULTI")
 	checkCmd(t, conn, requests, redix.Cmd.TxExec().Exec, "EXEC")
 	checkCmd(t, conn, requests, redix.Cmd.Discard().Exec, "DISCARD")
-	checkCmd(t, conn, requests, redix.Cmd.EvalRaw("return #KEYS", 2, "a", "b", "x").Exec, "EVAL", "return #KEYS", "2", "a", "b", "x")
-	checkCmd(t, conn, requests, redix.Cmd.EvalSHA("sha", 1, "a", "x").Exec, "EVALSHA", "sha", "1", "a", "x")
 	checkCmd(t, conn, requests, redix.Cmd.Publish("channel", "message").Exec, "PUBLISH", "channel", "message")
 	checkCmd(t, conn, requests, redix.Cmd.SPublish("channel", "message").Exec, "SPUBLISH", "channel", "message")
+
+	script := redix.Script.Lua("return #KEYS", 2)
+	call := script.Eval("a", "b", "x")
+	checkCmd(t, conn, requests, call.Exec, "EVALSHA", script.Hash(), "2", "a", "b", "x")
+	recv, err := redix.Pipe.Batch(call).Send(conn)
+	check.Require.NoError(t, err)
+	check.Require.NoError(t, recv.Receive().Err())
+	check.Require.Equal(t, []string{"EVAL", "return #KEYS", "2", "a", "b", "x"}, <-requests)
 }
 
 func TestCommandBuilderTimeSeries(t *testing.T) {
@@ -650,9 +656,9 @@ func TestCommandBuilderReplies(t *testing.T) {
 				check.Require.Equal(t, []int64{4, 4}, values)
 				check.Require.Equal(t, []bool{true, true}, present)
 
-				evalRawRes := redix.Cmd.EvalRaw("return tonumber(redis.call('GET', KEYS[1])) + tonumber(ARGV[1])", 1, counter, 3).
-					Exec(conn)
-				value, found, err := evalRawRes.Get[int64]()
+				script := redix.Script.Lua("return tonumber(redis.call('GET', KEYS[1])) + tonumber(ARGV[1])", 1)
+				result := script.Eval(counter, 3).Exec(conn)
+				value, found, err := result.Get[int64]()
 				check.Require.NoError(t, err)
 				check.Require.True(t, found)
 				check.Require.EqualValues(t, 7, value)
