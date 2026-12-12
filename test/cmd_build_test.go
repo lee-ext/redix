@@ -235,12 +235,12 @@ func TestCommandBuilderWire(t *testing.T) {
 		"GEOSEARCHSTORE", "out", "geo", "FROMMEMBER", "a", "BYRADIUS", "20", "km", "STOREDIST")
 
 	xadd := redix.Cmd.XAdd("x", "*", "a", "b")
-	checkCmd(t, conn, requests, xadd.Exec, "XADD", "x", "*", "a", "b")
 	checkCmd(t, conn, requests, xadd.MaxLen(10).Exec, "XADD", "x", "MAXLEN", "10", "*", "a", "b")
 	checkCmd(t, conn, requests, xadd.NoMkStream().MaxLenApprox(100).Limit(5).Exec,
 		"XADD", "x", "NOMKSTREAM", "MAXLEN", "~", "100", "LIMIT", "5", "*", "a", "b")
 	checkCmd(t, conn, requests, xadd.MinID("1-0").Exec, "XADD", "x", "MINID", "1-0", "*", "a", "b")
 	checkCmd(t, conn, requests, xadd.MinIDApprox("2-0").Exec, "XADD", "x", "MINID", "~", "2-0", "*", "a", "b")
+	checkCmd(t, conn, requests, xadd.Exec, "XADD", "x", "*", "a", "b")
 	checkCmd(t, conn, requests, redix.Cmd.XLen("x").Exec, "XLEN", "x")
 	checkCmd(t, conn, requests, redix.Cmd.XRange("x", "-", "+", "COUNT", 2).Exec, "XRANGE", "x", "-", "+", "COUNT", "2")
 	checkCmd(t, conn, requests, redix.Cmd.XRevRange("x", "+", "-", "COUNT", 2).Exec, "XREVRANGE", "x", "+", "-", "COUNT", "2")

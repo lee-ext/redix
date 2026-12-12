@@ -135,22 +135,22 @@ func (c _BulkCmd[R, A]) WriteToWithCtx(ctx context.Context, ex Executor, w io.Wr
 	return c.rawCmd().writeTo(ctx, ex, w)
 }
 
-// _KeyOptionsCmd inserts options between the key and the remaining arguments.
-type _KeyOptionsCmd struct {
+// _KeyOptCmd inserts options between the key and the remaining arguments.
+type _KeyOptCmd struct {
 	base    _AnyArgs
 	options []any
 }
 
-func newKeyOptionsCmd(cmd string, args []any) _KeyOptionsCmd {
-	return _KeyOptionsCmd{base: newAnyArgs(cmd, args)}
+func newKeyOptCmd(cmd string, args []any) _KeyOptCmd {
+	return _KeyOptCmd{base: newAnyArgs(cmd, args)}
 }
 
-func (c _KeyOptionsCmd) withOptions(options ...any) _KeyOptionsCmd {
+func (c _KeyOptCmd) withOpt(options ...any) _KeyOptCmd {
 	c.options = slices.Concat(c.options, options)
 	return c
 }
 
-func (c _KeyOptionsCmd) rawCmd() _Command {
+func (c _KeyOptCmd) rawCmd() _Command {
 	if len(c.options) == 0 || len(c.base.args) == 0 {
 		return c.base.rawCmd()
 	}
@@ -163,17 +163,17 @@ func (c _KeyOptionsCmd) rawCmd() _Command {
 }
 
 // Exec sends the command and returns its reply.
-func (c _KeyOptionsCmd) Exec(ex Executor) OneRes {
+func (c _KeyOptCmd) Exec(ex Executor) OneRes {
 	return c.ExecWithCtx(baseCtx(), ex)
 }
 
 // ExecWithCtx executes the command with cancellation.
-func (c _KeyOptionsCmd) ExecWithCtx(ctx context.Context, ex Executor) OneRes {
+func (c _KeyOptCmd) ExecWithCtx(ctx context.Context, ex Executor) OneRes {
 	return OneRes{_CmdReply{base: c.rawCmd().exec(ctx, ex)}}
 }
 
 // Send writes the command to the connection's output buffer.
-func (c _KeyOptionsCmd) Send(conn Conn) error { return c.rawCmd().Send(conn) }
+func (c _KeyOptCmd) Send(conn Conn) error { return c.rawCmd().Send(conn) }
 
 // concatArgs combines fixed and variadic arguments in a new slice.
 func concatArgs[T any](prefix []any, tail []T) []any {

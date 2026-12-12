@@ -33,20 +33,20 @@ func (r *GeoSearchRes) MGetT4[R0, R1, R2, R3 RedisType]() ([]T2[T4[R0, R1, R2, R
 // Geospatial.
 
 // CmdGeoAdd prepares GEOADD. Option methods return a copy of the command.
-type CmdGeoAdd struct{ _KeyOptionsCmd }
+type CmdGeoAdd struct{ _KeyOptCmd }
 
 func (_CmdAPI) GeoAdd(key string, entries ...any) CmdGeoAdd {
-	return CmdGeoAdd{newKeyOptionsCmd("GEOADD", concatArgs([]any{key}, entries))}
+	return CmdGeoAdd{newKeyOptCmd("GEOADD", concatArgs([]any{key}, entries))}
 }
 
 // NX adds new members only.
-func (c CmdGeoAdd) NX() CmdGeoAdd { return CmdGeoAdd{c.withOptions("NX")} }
+func (c CmdGeoAdd) NX() CmdGeoAdd { return CmdGeoAdd{c.withOpt("NX")} }
 
 // XX updates existing members only.
-func (c CmdGeoAdd) XX() CmdGeoAdd { return CmdGeoAdd{c.withOptions("XX")} }
+func (c CmdGeoAdd) XX() CmdGeoAdd { return CmdGeoAdd{c.withOpt("XX")} }
 
 // CH counts updated members as well as new members.
-func (c CmdGeoAdd) CH() CmdGeoAdd { return CmdGeoAdd{c.withOptions("CH")} }
+func (c CmdGeoAdd) CH() CmdGeoAdd { return CmdGeoAdd{c.withOpt("CH")} }
 
 // CmdGeoPos prepares GEOPOS.
 type CmdGeoPos struct{ _AnyCmd[MGetRes] }
