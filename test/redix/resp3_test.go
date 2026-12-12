@@ -67,7 +67,7 @@ func TestRESP3Values(t *testing.T) {
 }
 
 func TestRESP3ScalarFrames(t *testing.T) {
-	for _, shared := range []Value{resp3NullData, trueData, falseData} {
+	for _, shared := range []Value{_Resp3NullData, _TrueData, _FalseData} {
 		value, err := readRESP3(bufio.NewReader(bytes.NewReader(shared.raw)))
 		check.Require.NoError(t, err)
 		check.Require.True(t, &shared.raw[0] == &value.raw[0], "want identical pointers")

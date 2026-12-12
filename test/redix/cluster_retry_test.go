@@ -231,7 +231,7 @@ func (c *askTestConn) DoCtx(_ context.Context, cmd string, _ ...any) (Value, err
 	return c.do(cmd)
 }
 
-func (*askTestConn) Do(string, ...any) (Value, error) { return nullData, nil }
+func (*askTestConn) Do(string, ...any) (Value, error) { return _NullData, nil }
 
 func (*askTestConn) Err() error { return nil }
 
@@ -251,7 +251,7 @@ func TestRetryConnAskDiscardsCanceledTarget(t *testing.T) {
 	target := &askTestConn{do: func(cmd string) (Value, error) {
 		check.Require.Equal(t, "ASKING", cmd)
 		cancel()
-		return nullData, nil
+		return _NullData, nil
 	}}
 	pool := &Pool{MaxIdle: 1, dialCtxFn: func(context.Context) (connWithCtx, error) { return target, nil }}
 	cluster := &Cluster{

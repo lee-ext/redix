@@ -15,7 +15,7 @@ import (
 
 func mockConn(t *testing.T, addr string) redix.Conn {
 	t.Helper()
-	pool, err := redix.DialPool("tcp", addr, redix.DialProtocol(redix.RESP2), redix.DialReadTimeout(integrationTimeout))
+	pool, err := redix.DialPool("tcp", addr, redix.DialProtocol(redix.RESP2), redix.DialReadTimeout(_IntegrationTimeout))
 	check.Require.NoError(t, err)
 	t.Cleanup(func() { check.Require.NoError(t, pool.Close()) })
 	conn, err := pool.GetConn()

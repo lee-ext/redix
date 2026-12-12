@@ -35,7 +35,7 @@ type LuaScript struct {
 	hash     string
 }
 
-var errNilScript = errors.New("redix: nil script")
+var _ErrNilScript = errors.New("redix: nil script")
 
 // Lua creates a script. If keyCount is negative, pass the key count before the
 // keys and arguments when executing or sending the script.
@@ -82,11 +82,11 @@ func (c CmdScript) Exec(ex Executor) BaseRes {
 // ExecWithCtx keeps the same connection for EVALSHA and its EVAL fallback.
 func (c CmdScript) ExecWithCtx(ctx context.Context, ex Executor) BaseRes {
 	if ex == nil {
-		return newBaseRes(Value{}, errNoConn)
+		return newBaseRes(Value{}, _ErrNoConn)
 	}
 	script := c.script
 	if script == nil {
-		return newBaseRes(Value{}, errNilScript)
+		return newBaseRes(Value{}, _ErrNilScript)
 	}
 	if ctx == nil {
 		ctx = baseCtx()
@@ -113,7 +113,7 @@ func (c CmdScript) ExecWithCtx(ctx context.Context, ex Executor) BaseRes {
 // Send queues the script source for execution without reading its reply.
 func (c CmdScript) Send(conn Conn) error {
 	if c.script == nil {
-		return errNilScript
+		return _ErrNilScript
 	}
 	return c.rawCmd().Send(conn)
 }

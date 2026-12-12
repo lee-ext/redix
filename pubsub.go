@@ -146,7 +146,7 @@ func (p *PubSubReceiver) Ping(data string) error {
 
 func (p *PubSubReceiver) send(cmd string, channels []string) error {
 	if p.conn == nil {
-		return errNoConn
+		return _ErrNoConn
 	}
 	if err := p.conn.sendWithCtx(p.ctx, cmd, cmdArgs(nil, channels)...); err != nil {
 		return err
@@ -163,7 +163,7 @@ func (p *PubSubReceiver) send(cmd string, channels []string) error {
 // Receive reads the next event using the connection's read timeout.
 func (p *PubSubReceiver) Receive() (PubSubEvent, error) {
 	if p.conn == nil {
-		return nil, errNoConn
+		return nil, _ErrNoConn
 	}
 	reply, err := p.conn.receiveWithCtx(p.ctx)
 	if err != nil {

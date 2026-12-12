@@ -413,7 +413,7 @@ func TestConnClose(t *testing.T) {
 		check.Assert.Contains(t, err.Error(), "redix: cluster closed", "expected message")
 	}
 	check.Assert.NoError(t, conn.close(), "repeated close has no cleanup error")
-	check.Assert.ErrorIs(t, conn.Err(), errClusterClosed)
+	check.Assert.ErrorIs(t, conn.Err(), _ErrClusterClosed)
 	if check.Assert.Error(t, conn.Flush(), "Flush after Close") {
 		check.Assert.Contains(t, err.Error(), "redix: cluster closed", "expected message")
 	}

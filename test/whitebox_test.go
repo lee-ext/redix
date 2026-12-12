@@ -11,10 +11,10 @@ import (
 )
 
 //go:embed redix/*_test.go
-var whiteboxSources embed.FS
+var _WhiteboxSources embed.FS
 
-var whiteboxFlags []string
-var whiteboxBench = flag.String("whitebox.bench", "", "run matching white-box benchmarks")
+var _WhiteboxFlags []string
+var _WhiteboxBench = flag.String("whitebox.bench", "", "run matching white-box benchmarks")
 
 // Compile the white-box tests alongside the production package to access its private code.
 func TestWhitebox(t *testing.T) {
@@ -24,7 +24,7 @@ func TestWhitebox(t *testing.T) {
 	}
 	root := filepath.Dir(testDir)
 	const pkg = "redix"
-	entries, err := whiteboxSources.ReadDir(pkg)
+	entries, err := _WhiteboxSources.ReadDir(pkg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,9 +42,9 @@ func TestWhitebox(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	args := append([]string{"test", "-overlay", filename, "-tags=redix_whitebox", "-count=1"}, whiteboxFlags...)
-	if *whiteboxBench != "" {
-		args = append(args, "-run=^$", "-bench="+*whiteboxBench)
+	args := append([]string{"test", "-overlay", filename, "-tags=redix_whitebox", "-count=1"}, _WhiteboxFlags...)
+	if *_WhiteboxBench != "" {
+		args = append(args, "-run=^$", "-bench="+*_WhiteboxBench)
 	}
 	if testing.Verbose() {
 		args = append(args, "-v")

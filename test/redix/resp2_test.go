@@ -54,7 +54,7 @@ func TestDialProtocol(t *testing.T) {
 func TestRESPCachedIntegers(t *testing.T) {
 	for _, read := range []func(*bufio.Reader) (Value, error){readRESP2, readRESP3} {
 		reader := bufio.NewReader(strings.NewReader(":0\r\n:1\r\n:-1\r\n"))
-		for _, shared := range []Value{zeroIntData, oneIntData, negOneIntData} {
+		for _, shared := range []Value{_ZeroIntData, _OneIntData, _NegOneIntData} {
 			value, err := read(reader)
 			check.Require.NoError(t, err)
 			check.Require.True(t, &shared.raw[0] == &value.raw[0], "want identical pointers")
@@ -81,7 +81,7 @@ func TestRESP2Bounds(t *testing.T) {
 		"$999999999999999999999\r\n",
 		"$1000000000\r\nx",
 		"*1000000000\r\n:1\r\n",
-		strings.Repeat("*1\r\n", maxRESPDepth+1) + ":1\r\n",
+		strings.Repeat("*1\r\n", _MaxRESPDepth+1) + ":1\r\n",
 		"#t\r\n",
 	} {
 		_, err := readRESP2(bufio.NewReader(strings.NewReader(wire)))
@@ -127,7 +127,7 @@ func TestRESPDirectBulkReply(t *testing.T) {
 	check.Require.Equal(t, empty, string(next.raw))
 	next, err = readRESP3(reader)
 	check.Require.NoError(t, err)
-	check.Require.Equal(t, pongData, next)
+	check.Require.Equal(t, _PongData, next)
 	check.Require.Equal(t, first, string(value.raw))
 }
 
@@ -141,7 +141,7 @@ func TestRESPDirectBulkErrors(t *testing.T) {
 }
 
 func TestRESPAggregateBufferOwnership(t *testing.T) {
-	payload := strings.Repeat("x", 17*respBlockSize)
+	payload := strings.Repeat("x", 17*_RespBlockSize)
 	blob := "$" + strconv.Itoa(len(payload)) + "\r\n" + payload + "\r\n"
 	for _, tc := range []struct {
 		name  string
@@ -178,11 +178,11 @@ func TestRESPFrameBlockBoundaries(t *testing.T) {
 		name string
 		wire string
 	}{
-		{"exact block", "*1\r\n" + blob(respBlockSize-13)},
-		{"split terminator", "*1\r\n" + blob(respBlockSize-12)},
-		{"split bulk header", "*2\r\n" + blob(respBlockSize-14) + blob(3)},
-		{"split verbatim prefix", "*2\r\n" + blob(respBlockSize-20) + "=9\r\ntxt:hello\r\n"},
-		{"long simple string", "+" + strings.Repeat("x", 3*respBlockSize) + "\r\n"},
+		{"exact block", "*1\r\n" + blob(_RespBlockSize-13)},
+		{"split terminator", "*1\r\n" + blob(_RespBlockSize-12)},
+		{"split bulk header", "*2\r\n" + blob(_RespBlockSize-14) + blob(3)},
+		{"split verbatim prefix", "*2\r\n" + blob(_RespBlockSize-20) + "=9\r\ntxt:hello\r\n"},
+		{"long simple string", "+" + strings.Repeat("x", 3*_RespBlockSize) + "\r\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			reader := bufio.NewReaderSize(strings.NewReader(tc.wire+"+PONG\r\n"), 16)
@@ -191,7 +191,7 @@ func TestRESPFrameBlockBoundaries(t *testing.T) {
 			check.Require.Equal(t, tc.wire, string(value.raw))
 			next, err := readRESP3(reader)
 			check.Require.NoError(t, err)
-			check.Require.Equal(t, pongData, next)
+			check.Require.Equal(t, _PongData, next)
 		})
 	}
 }

@@ -15,7 +15,7 @@ func TestPubSub(t *testing.T) {
 	channel, pattern := prefix+"direct", prefix+"events:*"
 	patternChannel := prefix + "events:order"
 
-	ctx, cancel := context.WithTimeout(t.Context(), integrationTimeout)
+	ctx, cancel := context.WithTimeout(t.Context(), _IntegrationTimeout)
 	defer cancel()
 	subConn, err := pool.GetConnWithCtx(ctx)
 	check.Require.NoError(t, err)

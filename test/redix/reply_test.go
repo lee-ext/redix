@@ -31,7 +31,7 @@ func ve(v any, err error) valueError {
 	return valueError{v, err}
 }
 
-var replyTests = []struct {
+var _ReplyTests = []struct {
 	name     any
 	actual   valueError
 	expected valueError
@@ -59,7 +59,7 @@ var replyTests = []struct {
 }
 
 func TestReply(t *testing.T) {
-	for _, rt := range replyTests {
+	for _, rt := range _ReplyTests {
 		if rt.actual.err != rt.expected.err && rt.actual.err.Error() != rt.expected.err.Error() {
 			t.Errorf("%s returned err %v, want %v", rt.name, rt.actual.err, rt.expected.err)
 			continue

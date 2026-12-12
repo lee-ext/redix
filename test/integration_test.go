@@ -10,7 +10,7 @@ import (
 	"github.com/lee-ext/redix/test/check"
 )
 
-const integrationTimeout = 3 * time.Second
+const _IntegrationTimeout = 3 * time.Second
 
 func integrationKey(scope string) string {
 	return "redix:test:" + scope + ":" + rand.Text()
@@ -29,9 +29,9 @@ func integrationPool(t *testing.T, protocol redix.Protocol) *redix.Pool {
 	options := []redix.DialOption{
 		redix.DialUsername(username),
 		redix.DialPassword(password),
-		redix.DialConnectTimeout(integrationTimeout),
-		redix.DialReadTimeout(integrationTimeout),
-		redix.DialWriteTimeout(integrationTimeout),
+		redix.DialConnectTimeout(_IntegrationTimeout),
+		redix.DialReadTimeout(_IntegrationTimeout),
+		redix.DialWriteTimeout(_IntegrationTimeout),
 	}
 	if protocol == redix.RESP2 {
 		options = append(options, redix.DialProtocol(redix.RESP2))

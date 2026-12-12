@@ -66,8 +66,8 @@ func TestQueryConnRejectsSubscriptionCommands(t *testing.T) {
 
 			for _, cmd := range []string{"SUBSCRIBE", "psubscribe", "SSubscribe", "unsubscribe", "PUnsubscribe", "SUNSUBSCRIBE"} {
 				rawRes := Cmd.Raw(cmd, "a", "b").Exec(query)
-				check.Require.ErrorIs(t, rawRes.Err(), errPubSubCmd, cmd)
-				check.Require.ErrorIs(t, query.Send(cmd, "a", "b"), errPubSubCmd, cmd)
+				check.Require.ErrorIs(t, rawRes.Err(), _ErrPubSubCmd, cmd)
+				check.Require.ErrorIs(t, query.Send(cmd, "a", "b"), _ErrPubSubCmd, cmd)
 			}
 			check.Require.NoError(t, query.Flush())
 			check.Require.Equal(t, 0, len(written.String()))

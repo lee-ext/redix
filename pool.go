@@ -26,14 +26,14 @@ import (
 	"time"
 )
 
-var nowFunc = time.Now // for testing
+var _NowFunc = time.Now // for testing
 
 // ErrPoolExhausted reports that a non-waiting pool has reached MaxActive.
 var ErrPoolExhausted = errors.New("redix: connection pool exhausted")
 
 var (
-	errConnClosed = errors.New("redix: connection closed")
-	errPoolClosed = errors.New("redix: get on closed pool")
+	_ErrConnClosed = errors.New("redix: connection closed")
+	_ErrPoolClosed = errors.New("redix: get on closed pool")
 )
 
 // Pool executes commands and lends connections for stateful operations.
@@ -137,7 +137,7 @@ func (p *Pool) GetConnWithCtx(ctx context.Context) (Conn, error) {
 
 func (p *Pool) connForExec(ctx context.Context) (Conn, bool, error) {
 	if p == nil {
-		return nil, false, errNoConn
+		return nil, false, _ErrNoConn
 	}
 	conn, err := p.acquire(ctx)
 	return conn, true, err
@@ -175,7 +175,7 @@ func (p *Pool) borrow(ctx context.Context) (*activeConn, error) {
 	// Prune stale connections at the back of the idle list.
 	if p.IdleTimeout > 0 {
 		n := p.idle.count
-		for i := 0; i < n && p.idle.back != nil && p.idle.back.t.Add(p.IdleTimeout).Before(nowFunc()); i++ {
+		for i := 0; i < n && p.idle.back != nil && p.idle.back.t.Add(p.IdleTimeout).Before(_NowFunc()); i++ {
 			pc := p.idle.back
 			p.idle.popBack()
 			p.mu.Unlock()
@@ -194,7 +194,7 @@ func (p *Pool) borrow(ctx context.Context) (*activeConn, error) {
 		ac := &pc.handle
 		*ac = activeConn{pc: pc}
 		switch {
-		case p.MaxConnLifetime != 0 && nowFunc().Sub(pc.created) >= p.MaxConnLifetime:
+		case p.MaxConnLifetime != 0 && _NowFunc().Sub(pc.created) >= p.MaxConnLifetime:
 			debugDiscard(ctx, "max_lifetime")
 		case p.TestOnBorrow != nil && p.TestOnBorrow(ac, pc.t) != nil,
 			p.TestOnBorrowCtx != nil && p.TestOnBorrowCtx(ctx, ac, pc.t) != nil,
@@ -212,7 +212,7 @@ func (p *Pool) borrow(ctx context.Context) (*activeConn, error) {
 	// Check for pool closed before dialing a new connection.
 	if p.closed {
 		p.mu.Unlock()
-		return nil, errPoolClosed
+		return nil, _ErrPoolClosed
 	}
 
 	// Handle limit for p.Wait == false.
@@ -238,7 +238,7 @@ func (p *Pool) borrow(ctx context.Context) (*activeConn, error) {
 		p.mu.Unlock()
 		return nil, err
 	}
-	pc := &poolConn{c: c, created: nowFunc()}
+	pc := &poolConn{c: c, created: _NowFunc()}
 	if err := c.Err(); err != nil {
 		reportErr(p.put(pc, true))
 		return nil, err
@@ -358,7 +358,7 @@ func (p *Pool) waitVacantConn(ctx context.Context) (waited time.Duration, err er
 	select {
 	case _, ok := <-p.ch:
 		if !ok {
-			return 0, errPoolClosed
+			return 0, _ErrPoolClosed
 		}
 		// Additionally check that context hasn't expired while we were waiting,
 		// because `select` picks a random `case` if several of them are "ready".
@@ -385,7 +385,7 @@ func (p *Pool) put(pc *poolConn, forceClose bool) error {
 	var overLimit bool
 	p.mu.Lock()
 	if !p.closed && !forceClose {
-		pc.t = nowFunc()
+		pc.t = _NowFunc()
 		p.idle.pushFront(pc)
 		if p.idle.count > p.MaxIdle {
 			overLimit = true
@@ -414,11 +414,11 @@ func (p *Pool) put(pc *poolConn, forceClose bool) error {
 }
 
 const (
-	connWatchState = 1 << iota
-	connMultiState
-	connSubscribeState
-	connShardSubscribeState
-	connDiscardState
+	_ConnWatchState = 1 << iota
+	_ConnMultiState
+	_ConnSubscribeState
+	_ConnShardSubscribeState
+	_ConnDiscardState
 )
 
 type cmdInfo struct {
@@ -431,22 +431,22 @@ type cmdInfo struct {
 func lookupCmdInfo(cmd string, args ...any) cmdInfo {
 	switch strings.ToUpper(cmd) {
 	case "WATCH":
-		return cmdInfo{Set: connWatchState}
+		return cmdInfo{Set: _ConnWatchState}
 	case "UNWATCH":
-		return cmdInfo{Clear: connWatchState}
+		return cmdInfo{Clear: _ConnWatchState}
 	case "MULTI":
-		return cmdInfo{Set: connMultiState}
+		return cmdInfo{Set: _ConnMultiState}
 	case "EXEC", "DISCARD":
-		return cmdInfo{Clear: connWatchState | connMultiState}
+		return cmdInfo{Clear: _ConnWatchState | _ConnMultiState}
 	case "PSUBSCRIBE", "SUBSCRIBE":
-		return cmdInfo{Set: connSubscribeState}
+		return cmdInfo{Set: _ConnSubscribeState}
 	case "SSUBSCRIBE":
-		return cmdInfo{Set: connShardSubscribeState}
+		return cmdInfo{Set: _ConnShardSubscribeState}
 	case "MONITOR", "SELECT", "AUTH", "HELLO", "QUIT", "RESET", "READONLY", "READWRITE", "ASKING":
-		return cmdInfo{Set: connDiscardState}
+		return cmdInfo{Set: _ConnDiscardState}
 	case "CLIENT":
 		if len(args) > 0 && changesClientState(args[0]) {
-			return cmdInfo{Set: connDiscardState}
+			return cmdInfo{Set: _ConnDiscardState}
 		}
 	}
 	return cmdInfo{}
@@ -480,9 +480,9 @@ func (ac *activeConn) connForExec(context.Context) (Conn, bool, error) {
 	return ac, false, nil
 }
 
-func (*activeConn) Bind(...string) error                         { return errNotClusterConn }
-func (*activeConn) BindWithCtx(context.Context, ...string) error { return errNotClusterConn }
-func (*activeConn) ReadOnly() error                              { return errNotClusterConn }
+func (*activeConn) Bind(...string) error                         { return _ErrNotClusterConn }
+func (*activeConn) BindWithCtx(context.Context, ...string) error { return _ErrNotClusterConn }
+func (*activeConn) ReadOnly() error                              { return _ErrNotClusterConn }
 
 // abort prevents a partially buffered batch from being flushed on Close.
 func (ac *activeConn) abort(err error) {
@@ -504,7 +504,7 @@ func (ac *activeConn) discard() error {
 	return ac.p.put(pc, true)
 }
 
-var resetSentinel = sync.OnceValue(func() []byte {
+var _ResetSentinel = sync.OnceValue(func() []byte {
 	token := make([]byte, 64)
 	_, _ = rand.Read(token)
 	return token
@@ -536,35 +536,35 @@ func (ac *activeConn) close() error {
 
 func (ac *activeConn) reset(underlying connWithCtx) error {
 	var resetCmd string
-	if ac.state&connMultiState != 0 {
+	if ac.state&_ConnMultiState != 0 {
 		resetCmd = "DISCARD"
-		ac.state &^= (connMultiState | connWatchState)
-	} else if ac.state&connWatchState != 0 {
+		ac.state &^= (_ConnMultiState | _ConnWatchState)
+	} else if ac.state&_ConnWatchState != 0 {
 		resetCmd = "UNWATCH"
-		ac.state &^= connWatchState
+		ac.state &^= _ConnWatchState
 	}
 	if resetCmd != "" {
 		if err := underlying.Send(resetCmd); err != nil {
 			return err
 		}
 	}
-	if ac.state&connSubscribeState != 0 {
+	if ac.state&_ConnSubscribeState != 0 {
 		for _, cmd := range []string{"UNSUBSCRIBE", "PUNSUBSCRIBE"} {
 			if err := underlying.Send(cmd); err != nil {
 				return err
 			}
 		}
 	}
-	if ac.state&connShardSubscribeState != 0 {
+	if ac.state&_ConnShardSubscribeState != 0 {
 		if err := underlying.Send("SUNSUBSCRIBE"); err != nil {
 			return err
 		}
 	}
-	const subscriptionStates = connSubscribeState | connShardSubscribeState
+	const subscriptionStates = _ConnSubscribeState | _ConnShardSubscribeState
 	if ac.state&subscriptionStates != 0 {
 		// To detect the end of the message stream, ask the server to echo
 		// a sentinel value and read until we see that value.
-		sentinel := resetSentinel()
+		sentinel := _ResetSentinel()
 		if err := underlying.Send("ECHO", sentinel); err != nil {
 			return err
 		}
@@ -604,7 +604,7 @@ func (ac *activeConn) reset(underlying connWithCtx) error {
 
 func (ac *activeConn) Err() error {
 	if ac.pc == nil {
-		return errConnClosed
+		return _ErrConnClosed
 	}
 	return ac.pc.c.Err()
 }

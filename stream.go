@@ -426,7 +426,7 @@ func (s *StreamReceiver) Receive() ([]StreamBatch, error) {
 		return nil, errors.New("redix: stream read requires at least one cursor")
 	}
 	if s.conn == nil {
-		return nil, errNoConn
+		return nil, _ErrNoConn
 	}
 	if err := s.ctx.Err(); err != nil {
 		return nil, err

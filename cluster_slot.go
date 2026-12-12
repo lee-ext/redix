@@ -16,7 +16,7 @@ func Slot(key string) int {
 }
 
 // Redis uses CRC-16/XMODEM with polynomial 0x1021 and a zero initial value.
-var slotCRCTable = func() [256]uint16 {
+var _SlotCRCTable = func() [256]uint16 {
 	const polynomial uint16 = 0x1021
 	var table [256]uint16
 	for i := range table {
@@ -37,7 +37,7 @@ func crc16XMODEM(key string) uint16 {
 	var remainder uint16
 	for i := range len(key) {
 		index := byte(remainder>>8) ^ key[i]
-		remainder = slotCRCTable[index] ^ (remainder << 8)
+		remainder = _SlotCRCTable[index] ^ (remainder << 8)
 	}
 	return remainder
 }

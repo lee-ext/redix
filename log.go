@@ -21,8 +21,8 @@ import (
 )
 
 var (
-	logOverride    atomic.Pointer[slog.Logger]
-	disabledLogger = slog.New(slog.DiscardHandler)
+	_LogOverride    atomic.Pointer[slog.Logger]
+	_DisabledLogger = slog.New(slog.DiscardHandler)
 )
 
 // SetLogger sets the logger for all pools and clusters. By default redix
@@ -31,13 +31,13 @@ var (
 // Concurrent use is safe.
 func SetLogger(logger *slog.Logger) {
 	if logger == nil {
-		logger = disabledLogger
+		logger = _DisabledLogger
 	}
-	logOverride.Store(logger)
+	_LogOverride.Store(logger)
 }
 
 func currentLogger() *slog.Logger {
-	if logger := logOverride.Load(); logger != nil {
+	if logger := _LogOverride.Load(); logger != nil {
 		return logger
 	}
 	return slog.Default()

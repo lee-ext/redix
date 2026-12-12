@@ -58,7 +58,7 @@ type connWithCtx interface {
 	ReceiveCtx(ctx context.Context) (reply Value, err error)
 }
 
-var errNoConn = errors.New("redix: no connection")
+var _ErrNoConn = errors.New("redix: no connection")
 
 type connWriterWithCtx interface {
 	sendWithCtx(context.Context, string, ...any) error

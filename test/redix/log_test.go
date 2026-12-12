@@ -50,16 +50,16 @@ func (b *logBuffer) take() string {
 
 func captureLogs(t testing.TB, level slog.Leveler) *logBuffer {
 	t.Helper()
-	previous := logOverride.Load()
-	t.Cleanup(func() { logOverride.Store(previous) })
+	previous := _LogOverride.Load()
+	t.Cleanup(func() { _LogOverride.Store(previous) })
 	var out logBuffer
 	SetLogger(slog.New(slog.NewJSONHandler(&out, &slog.HandlerOptions{Level: level})))
 	return &out
 }
 
 func TestDefaultLogger(t *testing.T) {
-	previous := logOverride.Swap(nil)
-	t.Cleanup(func() { logOverride.Store(previous) })
+	previous := _LogOverride.Swap(nil)
+	t.Cleanup(func() { _LogOverride.Store(previous) })
 	check.Require.True(t, currentLogger() == slog.Default())
 
 	SetLogger(nil)
@@ -194,7 +194,7 @@ func TestDebugPoolDiscard(t *testing.T) {
 func TestClusterBackgroundLogger(t *testing.T) {
 	output := captureLogs(t, slog.LevelError)
 	var cluster Cluster
-	cluster.reportBackgroundError(ClusterRefresh, errClusterClosed)
+	cluster.reportBackgroundError(ClusterRefresh, _ErrClusterClosed)
 	check.Require.Equal(t, "", output.take())
 	err := errors.New("refresh failed")
 	cluster.reportBackgroundError(ClusterRefresh, err)
@@ -211,8 +211,8 @@ func TestClusterBackgroundLogger(t *testing.T) {
 }
 
 func TestSetLoggerConcurrent(t *testing.T) {
-	previous := logOverride.Load()
-	t.Cleanup(func() { logOverride.Store(previous) })
+	previous := _LogOverride.Load()
+	t.Cleanup(func() { _LogOverride.Store(previous) })
 	logger := slog.New(slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	SetLogger(logger)
 	var wg sync.WaitGroup

@@ -5,7 +5,7 @@ import (
 	"strconv"
 )
 
-const resp3Streamed = -1
+const _Resp3Streamed = -1
 
 // readRESP3 reads one value or push and preserves its wire encoding.
 func readRESP3(reader *bufio.Reader) (Value, error) {

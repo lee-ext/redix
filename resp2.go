@@ -22,8 +22,8 @@ import (
 )
 
 const (
-	maxRESPDepth          = 512
-	maxDirectBulkPrealloc = 16 * 1024 * 1024
+	_MaxRESPDepth          = 512
+	_MaxDirectBulkPrealloc = 16 * 1024 * 1024
 )
 
 type protocolError string
@@ -33,15 +33,15 @@ func (e protocolError) Error() string {
 }
 
 var (
-	okData        = Value{raw: []byte("+OK\r\n")}
-	pongData      = Value{raw: []byte("+PONG\r\n")}
-	nullData      = Value{raw: []byte("$-1\r\n")}
-	resp3NullData = Value{raw: []byte("_\r\n")}
-	trueData      = Value{raw: []byte("#t\r\n")}
-	falseData     = Value{raw: []byte("#f\r\n")}
-	zeroIntData   = Value{raw: []byte(":0\r\n")}
-	oneIntData    = Value{raw: []byte(":1\r\n")}
-	negOneIntData = Value{raw: []byte(":-1\r\n")}
+	_OkData        = Value{raw: []byte("+OK\r\n")}
+	_PongData      = Value{raw: []byte("+PONG\r\n")}
+	_NullData      = Value{raw: []byte("$-1\r\n")}
+	_Resp3NullData = Value{raw: []byte("_\r\n")}
+	_TrueData      = Value{raw: []byte("#t\r\n")}
+	_FalseData     = Value{raw: []byte("#f\r\n")}
+	_ZeroIntData   = Value{raw: []byte(":0\r\n")}
+	_OneIntData    = Value{raw: []byte(":1\r\n")}
+	_NegOneIntData = Value{raw: []byte(":-1\r\n")}
 )
 
 func readRESP2(reader *bufio.Reader) (Value, error) {
@@ -53,28 +53,28 @@ func readRESPReply(reader *bufio.Reader, resp3 bool) (Value, error) {
 	if err == nil {
 		switch stringView(line) {
 		case "+OK\r\n":
-			return okData, nil
+			return _OkData, nil
 		case "+PONG\r\n":
-			return pongData, nil
+			return _PongData, nil
 		case "$-1\r\n":
-			return nullData, nil
+			return _NullData, nil
 		case ":0\r\n":
-			return zeroIntData, nil
+			return _ZeroIntData, nil
 		case ":1\r\n":
-			return oneIntData, nil
+			return _OneIntData, nil
 		case ":-1\r\n":
-			return negOneIntData, nil
+			return _NegOneIntData, nil
 		case "_\r\n":
 			if resp3 {
-				return resp3NullData, nil
+				return _Resp3NullData, nil
 			}
 		case "#t\r\n":
 			if resp3 {
-				return trueData, nil
+				return _TrueData, nil
 			}
 		case "#f\r\n":
 			if resp3 {
-				return falseData, nil
+				return _FalseData, nil
 			}
 		}
 		if len(line) >= 3 && line[0] == ':' && line[len(line)-2] == '\r' {
@@ -85,7 +85,7 @@ func readRESPReply(reader *bufio.Reader, resp3 bool) (Value, error) {
 			if err != nil {
 				return Value{}, err
 			}
-			if length <= maxDirectBulkPrealloc {
+			if length <= _MaxDirectBulkPrealloc {
 				return readDirectBulk(reader, line, length)
 			}
 		}
@@ -101,7 +101,7 @@ func readRESPReply(reader *bufio.Reader, resp3 bool) (Value, error) {
 
 // readRESPFrame reads one value into frame, preserving its wire encoding.
 func readRESPFrame(reader *bufio.Reader, frame *respFrame, resp3 bool, depth int) error {
-	if depth > maxRESPDepth {
+	if depth > _MaxRESPDepth {
 		return protocolError("reply nesting is too deep")
 	}
 	line, err := reader.ReadSlice('\n')
@@ -127,7 +127,7 @@ func readRESPValue(reader *bufio.Reader, frame *respFrame, line []byte, readErr 
 				if kind == KindBulkStr {
 					return readRESP3Chunks(reader, frame)
 				}
-				return readRESPItems(reader, frame, kind, resp3Streamed, true, depth)
+				return readRESPItems(reader, frame, kind, _Resp3Streamed, true, depth)
 			}
 		}
 		length, err := parseRESPLength(payload)
@@ -180,8 +180,8 @@ func readRESPLine(reader *bufio.Reader, frame *respFrame, line []byte, err error
 }
 
 func readRESPItems(reader *bufio.Reader, frame *respFrame, kind DataKind, count int, resp3 bool, depth int) error {
-	for i := 0; i < count || count == resp3Streamed; i++ {
-		if count == resp3Streamed {
+	for i := 0; i < count || count == _Resp3Streamed; i++ {
+		if count == _Resp3Streamed {
 			prefix, err := reader.Peek(1)
 			if err != nil {
 				return err
@@ -217,7 +217,7 @@ func parseRESPLength(payload []byte) (int, error) {
 // into the result's owned buffer. The caller bounds length before allocation.
 func readDirectBulk(reader *bufio.Reader, header []byte, length int) (Value, error) {
 	end := len(header) + length
-	raw := make([]byte, end+len(respCRLF))
+	raw := make([]byte, end+len(_RespCRLF))
 	copy(raw, header)
 	if _, err := io.ReadFull(reader, raw[len(header):end]); err != nil {
 		return Value{}, err
@@ -225,12 +225,12 @@ func readDirectBulk(reader *bufio.Reader, header []byte, length int) (Value, err
 	if err := readRESPBlobEnd(reader); err != nil {
 		return Value{}, err
 	}
-	copy(raw[end:], respCRLF)
+	copy(raw[end:], _RespCRLF)
 	return Value{raw: raw}, nil
 }
 
 func readRESPBlob(reader *bufio.Reader, frame *respFrame, length int) error {
-	if length >= minRESPBlobReserve {
+	if length >= _MinRESPBlobReserve {
 		frame.reserveBlob(length)
 	}
 	// Borrow one block at a time, regardless of the advertised length.
@@ -249,7 +249,7 @@ func readRESPBlob(reader *bufio.Reader, frame *respFrame, length int) error {
 	if err := readRESPBlobEnd(reader); err != nil {
 		return err
 	}
-	frame.append(respCRLF)
+	frame.append(_RespCRLF)
 	return nil
 }
 

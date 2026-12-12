@@ -3,5 +3,5 @@
 package test
 
 func init() {
-	whiteboxFlags = []string{"-race"}
+	_WhiteboxFlags = []string{"-race"}
 }

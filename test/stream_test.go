@@ -17,7 +17,7 @@ func TestStream(t *testing.T) {
 		delRes := redix.Cmd.Raw("DEL", key).Exec(conn)
 		check.Require.NoError(t, delRes.Err())
 	})
-	ctx, cancel := context.WithTimeout(t.Context(), integrationTimeout)
+	ctx, cancel := context.WithTimeout(t.Context(), _IntegrationTimeout)
 	defer cancel()
 	stream, err := pool.GetConnWithCtx(ctx)
 	check.Require.NoError(t, err)

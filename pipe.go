@@ -53,7 +53,7 @@ func (p Pipeline) SendWithCtx(ctx context.Context, conn Conn) (*PipeReceiver, er
 		return nil, p.err
 	}
 	if conn == nil {
-		return nil, errNoConn
+		return nil, _ErrNoConn
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err

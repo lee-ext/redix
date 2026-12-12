@@ -14,9 +14,9 @@ import (
 var ErrNil = errors.New("redix: nil returned")
 
 var (
-	respCRLF              = []byte{'\r', '\n'}
-	respStreamEnd         = []byte{'.', '\r', '\n'}
-	respChunkedBlobHeader = []byte{'$', '?', '\r', '\n'}
+	_RespCRLF              = []byte{'\r', '\n'}
+	_RespStreamEnd         = []byte{'.', '\r', '\n'}
+	_RespChunkedBlobHeader = []byte{'$', '?', '\r', '\n'}
 )
 
 // Value is a read-only view of a reply or one nested element. It keeps the
@@ -64,12 +64,12 @@ func (v Value) indexItems(kind DataKind) (arrayView, error) {
 
 	offsets := make([]uint32, 1, max(count, 0)+1)
 	offsets[0] = uint32(len(v.raw) - len(remaining))
-	for i := 0; i < count || count == resp3Streamed; i++ {
-		if count == resp3Streamed && bytes.HasPrefix(remaining, respStreamEnd) {
+	for i := 0; i < count || count == _Resp3Streamed; i++ {
+		if count == _Resp3Streamed && bytes.HasPrefix(remaining, _RespStreamEnd) {
 			if kind == KindMap && i%2 != 0 {
 				return arrayView{}, protocolError("streamed RESP map has an unmatched key")
 			}
-			remaining = remaining[len(respStreamEnd):]
+			remaining = remaining[len(_RespStreamEnd):]
 			break
 		}
 		next, err := skipDataValue(remaining, 1)
@@ -121,11 +121,11 @@ func bulkData(payload []byte) Value {
 	var scratch [24]byte
 	scratch[0] = '$'
 	header := strconv.AppendInt(scratch[:1], int64(len(payload)), 10)
-	header = append(header, respCRLF...)
-	raw := make([]byte, 0, len(header)+len(payload)+len(respCRLF))
+	header = append(header, _RespCRLF...)
+	raw := make([]byte, 0, len(header)+len(payload)+len(_RespCRLF))
 	raw = append(raw, header...)
 	raw = append(raw, payload...)
-	return Value{raw: append(raw, respCRLF...)}
+	return Value{raw: append(raw, _RespCRLF...)}
 }
 
 func convertPayload[T RedisType](payload []byte) (T, error) {
@@ -269,7 +269,7 @@ func (v Value) Len() int {
 	if !ok {
 		return 0
 	}
-	if count == resp3Streamed {
+	if count == _Resp3Streamed {
 		_, count, _ = skipDataItems(remaining, kind, count, 1)
 	}
 	if kind == KindMap {
@@ -281,7 +281,7 @@ func (v Value) Len() int {
 func (v Value) aggregate(kind DataKind) ([]byte, int, bool) {
 	switch kind {
 	case KindArray, KindMap, KindSet, KindPush, KindAttributes:
-		header, remaining, ok := bytes.Cut(v.raw[1:], respCRLF)
+		header, remaining, ok := bytes.Cut(v.raw[1:], _RespCRLF)
 		if !ok {
 			return nil, 0, false
 		}
@@ -295,7 +295,7 @@ func (v Value) aggregate(kind DataKind) ([]byte, int, bool) {
 func dataItemCount(kind DataKind, header []byte) (int, error) {
 	allowStreamed := kind == KindArray || kind == KindMap || kind == KindSet
 	if allowStreamed && stringView(header) == "?" {
-		return resp3Streamed, nil
+		return _Resp3Streamed, nil
 	}
 	count, err := parseRESPLength(header)
 	if err != nil {
@@ -314,8 +314,8 @@ func dataItemCount(kind DataKind, header []byte) (int, error) {
 }
 
 func skipDataItems(raw []byte, kind DataKind, count, depth int) ([]byte, int, error) {
-	for i := 0; i < count || count == resp3Streamed; i++ {
-		if count == resp3Streamed && bytes.HasPrefix(raw, respStreamEnd) {
+	for i := 0; i < count || count == _Resp3Streamed; i++ {
+		if count == _Resp3Streamed && bytes.HasPrefix(raw, _RespStreamEnd) {
 			if kind == KindMap && i%2 != 0 {
 				return nil, 0, protocolError("streamed RESP map has an unmatched key")
 			}
@@ -332,10 +332,10 @@ func skipDataItems(raw []byte, kind DataKind, count, depth int) ([]byte, int, er
 
 // skipDataValue consumes one complete value without converting its contents.
 func skipDataValue(raw []byte, depth int) ([]byte, error) {
-	if depth > maxRESPDepth {
+	if depth > _MaxRESPDepth {
 		return nil, protocolError("reply nesting is too deep")
 	}
-	line, remaining, ok := bytes.Cut(raw, respCRLF)
+	line, remaining, ok := bytes.Cut(raw, _RespCRLF)
 	if !ok || len(line) == 0 {
 		return nil, protocolError("invalid RESP header")
 	}
@@ -605,7 +605,7 @@ func (v Value) transferString() (string, error) {
 }
 
 func (v Value) ownedPayload(payload []byte) []byte {
-	if bytes.HasPrefix(v.raw, respChunkedBlobHeader) {
+	if bytes.HasPrefix(v.raw, _RespChunkedBlobHeader) {
 		return payload // The chunks were already copied into a new buffer.
 	}
 	return bytes.Clone(payload)
@@ -704,14 +704,14 @@ func (v Value) convErr(kind DataKind, target string) error {
 // payload extracts a scalar's contents from its complete RESP frame.
 func (v Value) payload(kind DataKind) ([]byte, error) {
 	if kind != KindBulkStr && kind != KindBulkErr && kind != KindVerbatimStr {
-		line, ok := bytes.CutSuffix(v.raw[1:], respCRLF)
+		line, ok := bytes.CutSuffix(v.raw[1:], _RespCRLF)
 		if !ok {
 			return nil, protocolError("bad response line terminator")
 		}
 		return line, nil
 	}
 
-	header, payload, ok := bytes.Cut(v.raw[1:], respCRLF)
+	header, payload, ok := bytes.Cut(v.raw[1:], _RespCRLF)
 	if !ok {
 		return nil, protocolError("bad bulk string header")
 	}
@@ -761,7 +761,7 @@ func readDataChunks(raw, dst []byte) (payload, rest []byte, err error) {
 }
 
 func splitDataChunk(raw []byte) (chunk, rest []byte, err error) {
-	header, rest, ok := bytes.Cut(raw, respCRLF)
+	header, rest, ok := bytes.Cut(raw, _RespCRLF)
 	if !ok || len(header) == 0 || header[0] != ';' {
 		return nil, nil, protocolError("invalid RESP blob chunk")
 	}

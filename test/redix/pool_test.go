@@ -33,7 +33,7 @@ import (
 )
 
 const (
-	testGoRoutines = 10
+	_TestGoRoutines = 10
 )
 
 type poolTestConn struct {
@@ -156,7 +156,7 @@ func TestPoolPipeline(t *testing.T) {
 
 func TestPoolGetConn(t *testing.T) {
 	res := Cmd.Raw("PING").Exec(nil)
-	check.Require.ErrorIs(t, res.Err(), errNoConn)
+	check.Require.ErrorIs(t, res.Err(), _ErrNoConn)
 
 	d := poolDialer{t: t}
 	pool := &Pool{MaxIdle: 1, MaxActive: 1, dialCtxFn: d.dialCtx}
@@ -197,7 +197,7 @@ func TestPoolGetConn(t *testing.T) {
 	check.Require.NoError(t, err)
 	t.Cleanup(next.Close)
 	// The previous handle must stay closed when its socket is borrowed again.
-	check.Require.ErrorIs(t, conn.Err(), errConnClosed)
+	check.Require.ErrorIs(t, conn.Err(), _ErrConnClosed)
 	conn.Close()
 	check.Require.Zero(t, pool.IdleCount())
 	check.Require.NoError(t, next.Send("PING"))
@@ -279,7 +279,7 @@ func TestPoolCloseUnblocksBorrow(t *testing.T) {
 		}()
 		synctest.Wait()
 		check.Require.NoError(t, pool.Close())
-		check.Require.ErrorIs(t, <-result, errPoolClosed)
+		check.Require.ErrorIs(t, <-result, _ErrPoolClosed)
 	})
 }
 
@@ -412,7 +412,7 @@ func TestPoolDiscardsRenamedClient(t *testing.T) {
 
 func TestPoolDrainsPendingRepliesBeforeReset(t *testing.T) {
 	const push = "|0\r\n>2\r\n+invalidate\r\n*1\r\n+key\r\n"
-	body := strings.Repeat("x", 3*respBlockSize)
+	body := strings.Repeat("x", 3*_RespBlockSize)
 	first := fmt.Sprintf("$%d\r\n%s\r\n", len(body), body)
 	for _, tc := range []struct {
 		name     string
@@ -431,12 +431,12 @@ func TestPoolDrainsPendingRepliesBeforeReset(t *testing.T) {
 			defer raw.Close()
 			check.Require.NoError(t, raw.Send("GET", "key"))
 			check.Require.NoError(t, raw.Send("GET", "other"))
-			active := activeConn{state: connWatchState}
+			active := activeConn{state: _ConnWatchState}
 			err := active.reset(raw)
 			check.Require.ErrorIs(t, err, tc.wantErr)
 			reply, err := raw.Do("PING")
 			check.Require.NoError(t, err)
-			check.Require.Equal(t, pongData, reply)
+			check.Require.Equal(t, _PongData, reply)
 		})
 	}
 }
@@ -939,7 +939,7 @@ func TestPoolTransactionCleanup(t *testing.T) {
 }
 
 func startGoroutines(p *Pool, cmd string, args ...any) chan error {
-	errs := make(chan error, testGoRoutines)
+	errs := make(chan error, _TestGoRoutines)
 	for i := 0; i < cap(errs); i++ {
 		go func() {
 			c := getPoolConn(p)
@@ -978,7 +978,7 @@ func TestWaitPool(t *testing.T) {
 			t.Fatalf("timeout waiting for blocked goroutine %d", i)
 		}
 	}
-	d.checkAll("done", p, 1, 1, 0, testGoRoutines, time.Since(start)*testGoRoutines)
+	d.checkAll("done", p, 1, 1, 0, _TestGoRoutines, time.Since(start)*_TestGoRoutines)
 }
 
 func TestWaitPoolClose(t *testing.T) {
@@ -1014,7 +1014,7 @@ func TestWaitPoolClose(t *testing.T) {
 		}
 	}
 	c.Close()
-	d.checkAll("done", p, 1, 0, 0, testGoRoutines, time.Since(start)*testGoRoutines)
+	d.checkAll("done", p, 1, 0, 0, _TestGoRoutines, time.Since(start)*_TestGoRoutines)
 }
 
 func TestWaitPoolCommandError(t *testing.T) {
@@ -1044,7 +1044,7 @@ func TestWaitPoolCommandError(t *testing.T) {
 			t.Fatalf("timeout waiting for blocked goroutine %d", i)
 		}
 	}
-	d.checkAll("done", p, cap(errs), 0, 0, testGoRoutines, time.Since(start)*testGoRoutines)
+	d.checkAll("done", p, cap(errs), 0, 0, _TestGoRoutines, time.Since(start)*_TestGoRoutines)
 }
 
 func TestWaitPoolDialError(t *testing.T) {
@@ -1090,7 +1090,7 @@ func TestWaitPoolDialError(t *testing.T) {
 	if errCount != cap(errs)-1 {
 		t.Errorf("expected %d dial errors, got %d", cap(errs)-1, errCount)
 	}
-	d.checkAll("done", p, cap(errs), 0, 0, testGoRoutines, time.Since(start)*testGoRoutines)
+	d.checkAll("done", p, cap(errs), 0, 0, _TestGoRoutines, time.Since(start)*_TestGoRoutines)
 }
 
 // Borrowing requires us to iterate over the idle connections, unlock the pool,
@@ -1285,5 +1285,5 @@ func TestWaitPoolGetAfterClose(t *testing.T) {
 	p := &Pool{MaxIdle: 1, MaxActive: 1, Wait: true}
 	check.Require.NoError(t, p.Close())
 	_, err := p.GetConnWithCtx(t.Context())
-	check.Require.ErrorIs(t, err, errPoolClosed)
+	check.Require.ErrorIs(t, err, _ErrPoolClosed)
 }

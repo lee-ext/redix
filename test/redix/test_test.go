@@ -34,19 +34,19 @@ import (
 )
 
 func SetNowFunc(f func() time.Time) {
-	nowFunc = f
+	_NowFunc = f
 }
 
 var (
-	serverPath     = flag.String("redis-server", "redis-server", "Path to redis server binary")
-	serverAddress  = flag.String("redis-address", "127.0.0.1", "The address of the server")
-	serverBasePort = flag.Int("redis-port", 16379, "Beginning of port range for test servers")
-	serverLogName  = flag.String("redis-log", "", "Write Redis server logs to `filename`")
-	serverLog      = io.Discard
+	_ServerPath     = flag.String("redis-server", "redis-server", "Path to redis server binary")
+	_ServerAddress  = flag.String("redis-address", "127.0.0.1", "The address of the server")
+	_ServerBasePort = flag.Int("redis-port", 16379, "Beginning of port range for test servers")
+	_ServerLogName  = flag.String("redis-log", "", "Write Redis server logs to `filename`")
+	_ServerLog      = io.Discard
 
-	defaultServerMu  sync.Mutex
-	defaultServer    *Server
-	defaultServerErr error
+	_DefaultServerMu  sync.Mutex
+	_DefaultServer    *Server
+	_DefaultServerErr error
 )
 
 type Server struct {
@@ -62,7 +62,7 @@ type version struct {
 }
 
 func redisServerVersion() (*version, error) {
-	out, err := exec.Command(*serverPath, "--version").Output()
+	out, err := exec.Command(*_ServerPath, "--version").Output()
 	if err != nil {
 		return nil, fmt.Errorf("server version: %w", err)
 	}
@@ -102,7 +102,7 @@ func NewServer(name string, args ...string) (*Server, error) {
 
 	s := &Server{
 		name: name,
-		cmd:  exec.Command(*serverPath, args...),
+		cmd:  exec.Command(*_ServerPath, args...),
 		done: make(chan struct{}),
 	}
 
@@ -134,13 +134,13 @@ func NewServer(name string, args ...string) (*Server, error) {
 }
 
 func (s *Server) watch(r io.Reader, ready chan error) {
-	fmt.Fprintf(serverLog, "%d START %s \n", s.cmd.Process.Pid, s.name)
+	fmt.Fprintf(_ServerLog, "%d START %s \n", s.cmd.Process.Pid, s.name)
 	var listening bool
 	var text string
 	scn := bufio.NewScanner(r)
 	for scn.Scan() {
 		text = scn.Text()
-		fmt.Fprintf(serverLog, "%s\n", text)
+		fmt.Fprintf(_ServerLog, "%s\n", text)
 		if !listening {
 			if strings.Contains(text, " * Ready to accept connections") ||
 				strings.Contains(text, " * The server is now ready to accept connections on port") {
@@ -154,7 +154,7 @@ func (s *Server) watch(r io.Reader, ready chan error) {
 		if !listening {
 			ready <- err
 		} else {
-			_, _ = fmt.Fprintln(serverLog, err)
+			_, _ = fmt.Fprintln(_ServerLog, err)
 		}
 		// Keep stdout draining until the server exits.
 		_, _ = io.Copy(io.Discard, r)
@@ -166,7 +166,7 @@ func (s *Server) watch(r io.Reader, ready chan error) {
 			ready <- err
 		}
 	}
-	fmt.Fprintf(serverLog, "%d STOP %s \n", s.cmd.Process.Pid, s.name)
+	fmt.Fprintf(_ServerLog, "%d STOP %s \n", s.cmd.Process.Pid, s.name)
 	close(s.done)
 }
 
@@ -177,30 +177,30 @@ func (s *Server) Stop() {
 
 // stopDefaultServer stops the server created by DialDefaultServer.
 func stopDefaultServer() {
-	defaultServerMu.Lock()
-	defer defaultServerMu.Unlock()
-	if defaultServer != nil {
-		defaultServer.Stop()
-		defaultServer = nil
+	_DefaultServerMu.Lock()
+	defer _DefaultServerMu.Unlock()
+	if _DefaultServer != nil {
+		_DefaultServer.Stop()
+		_DefaultServer = nil
 	}
 }
 
 // DefaultServerAddr starts the test server if not already started and returns
 // the address of that server.
 func DefaultServerAddr() (string, error) {
-	defaultServerMu.Lock()
-	defer defaultServerMu.Unlock()
-	addr := fmt.Sprintf("%v:%d", *serverAddress, *serverBasePort)
-	if defaultServer != nil || defaultServerErr != nil {
-		return addr, defaultServerErr
+	_DefaultServerMu.Lock()
+	defer _DefaultServerMu.Unlock()
+	addr := fmt.Sprintf("%v:%d", *_ServerAddress, *_ServerBasePort)
+	if _DefaultServer != nil || _DefaultServerErr != nil {
+		return addr, _DefaultServerErr
 	}
-	defaultServer, defaultServerErr = NewServer(
+	_DefaultServer, _DefaultServerErr = NewServer(
 		"default",
-		"--port", strconv.Itoa(*serverBasePort),
-		"--bind", *serverAddress,
+		"--port", strconv.Itoa(*_ServerBasePort),
+		"--bind", *_ServerAddress,
 		"--save", "",
 		"--appendonly", "no")
-	return addr, defaultServerErr
+	return addr, _DefaultServerErr
 }
 
 // DialDefaultServer starts the test server if not already started and dials a
@@ -231,15 +231,15 @@ func TestMain(m *testing.M) {
 		flag.Parse()
 
 		var f *os.File
-		if *serverLogName != "" {
+		if *_ServerLogName != "" {
 			var err error
-			f, err = os.OpenFile(*serverLogName, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0600)
+			f, err = os.OpenFile(*_ServerLogName, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0600)
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "Error opening redis-log: %v\n", err)
 				return 1
 			}
 			defer f.Close()
-			serverLog = f
+			_ServerLog = f
 		}
 
 		defer stopDefaultServer()

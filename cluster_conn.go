@@ -207,7 +207,7 @@ func (c *clusterConn) connForExec(context.Context) (Conn, bool, error) {
 func (c *clusterConn) doCtx(ctx context.Context, slot int, cmd string, args ...any) (Value, error) {
 	rc, err := c.bindCmd(ctx, slot, cmd, args)
 	if rc == nil || err != nil {
-		return nullData, err
+		return _NullData, err
 	}
 	reply, err := rc.exec(ctx, cmd, args...)
 	c.observeMove(err)
@@ -324,7 +324,7 @@ func (c *clusterConn) close() error {
 	c.mu.Lock()
 	var err error
 	if c.err == nil {
-		c.err = errClusterClosed
+		c.err = _ErrClusterClosed
 		err = c.closeLocked()
 	}
 	c.mu.Unlock()

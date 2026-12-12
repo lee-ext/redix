@@ -65,16 +65,16 @@ type Conn interface {
 }
 
 var (
-	errPubSubCmd      = errors.New("redix: use PubSub for subscription commands")
-	errNotClusterConn = errors.New("redix: not a cluster connection")
-	errNeedsConn      = errors.New("redix: command requires a borrowed connection")
+	_ErrPubSubCmd      = errors.New("redix: use PubSub for subscription commands")
+	_ErrNotClusterConn = errors.New("redix: not a cluster connection")
+	_ErrNeedsConn      = errors.New("redix: command requires a borrowed connection")
 )
 
 func checkCmd(cmd string) error {
 	// One subscription command can produce multiple replies and misalign the pipeline.
 	switch strings.ToUpper(cmd) {
 	case "SUBSCRIBE", "PSUBSCRIBE", "SSUBSCRIBE", "UNSUBSCRIBE", "PUNSUBSCRIBE", "SUNSUBSCRIBE":
-		return errPubSubCmd
+		return _ErrPubSubCmd
 	}
 	return nil
 }
@@ -695,7 +695,7 @@ func (c *conn) takePending() int {
 func (c *conn) do(readTimeout time.Duration, cmd string, args ...any) (Value, error) {
 	pending := c.takePending()
 	if cmd == "" && pending == 0 {
-		return nullData, nil
+		return _NullData, nil
 	}
 
 	if c.writeTimeout != 0 {
@@ -724,7 +724,7 @@ func (c *conn) do(readTimeout time.Duration, cmd string, args ...any) (Value, er
 		var scratch [24]byte
 		scratch[0] = '*'
 		header := strconv.AppendInt(scratch[:1], int64(pending), 10)
-		frame.append(append(header, respCRLF...))
+		frame.append(append(header, _RespCRLF...))
 		for range pending {
 			if c.protocol == RESP3 {
 				reply, err := c.readCmdReply()

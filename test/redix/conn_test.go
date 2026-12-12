@@ -151,7 +151,7 @@ func TestTakeBulkBytes(t *testing.T) {
 	check.Require.True(t, present)
 	check.Require.Equal(t, []byte(payload), value)
 	check.Require.True(t, &frame[len("$5\r\n")] == &value[0], "want identical pointers")
-	check.Require.Equal(t, resRead, raw.state)
+	check.Require.Equal(t, _ResRead, raw.state)
 
 	other := Cmd.GetDel("key").Exec(conn)
 	frame = other.base.data.raw
@@ -177,7 +177,7 @@ func TestTakeBulkBytes(t *testing.T) {
 	value, _, err = getRes3.Take[[]byte]()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, []byte("PONG"), value)
-	check.Require.True(t, &pongData.raw[1] != &value[0], "want distinct pointers")
+	check.Require.True(t, &_PongData.raw[1] != &value[0], "want distinct pointers")
 
 	pipe, err := Pipe.Batch(Cmd.JSONGet("key", "$"), Cmd.Echo("message")).Send(conn)
 	check.Require.NoError(t, err)
@@ -305,7 +305,7 @@ func (c *tlsTestConn) Close() error {
 func dialTestConnTLS(r string, w io.Writer) DialOption {
 	return DialNetDial(func(network, addr string) (net.Conn, error) {
 		client, server := net.Pipe()
-		tlsServer := tls.Server(server, &serverTLSConfig)
+		tlsServer := tls.Server(server, &_ServerTLSConfig)
 		go io.Copy(tlsServer, strings.NewReader(r)) // nolint: errcheck
 		done := make(chan struct{})
 		go func() {
@@ -328,7 +328,7 @@ type recursiveArg int
 
 func (v recursiveArg) RedisArg() any { return v }
 
-var writeTests = []struct {
+var _WriteTests = []struct {
 	args     []any
 	expected string
 }{
@@ -375,7 +375,7 @@ var writeTests = []struct {
 }
 
 func TestWrite(t *testing.T) {
-	for _, tt := range writeTests {
+	for _, tt := range _WriteTests {
 		var buf bytes.Buffer
 		c, _ := dial("", "", DialProtocol(RESP2), dialTestConn("", &buf))
 		err := c.Send(tt.args[0].(string), tt.args[1:]...)
@@ -391,9 +391,9 @@ func TestWrite(t *testing.T) {
 	}
 }
 
-var errorSentinel = &struct{}{}
+var _ErrorSentinel = &struct{}{}
 
-var readTests = []struct {
+var _ReadTests = []struct {
 	reply    string
 	expected any
 }{
@@ -407,11 +407,11 @@ var readTests = []struct {
 	},
 	{
 		"+OK\n\n", // no \r
-		errorSentinel,
+		_ErrorSentinel,
 	},
 	{
 		"@OK\r\n",
-		errorSentinel,
+		_ErrorSentinel,
 	},
 	{
 		"$6\r\nfoobar\r\n",
@@ -449,50 +449,50 @@ var readTests = []struct {
 	{
 		// "" is not a valid length
 		"$\r\nfoobar\r\n",
-		errorSentinel,
+		_ErrorSentinel,
 	},
 	{
 		// "x" is not a valid length
 		"$x\r\nfoobar\r\n",
-		errorSentinel,
+		_ErrorSentinel,
 	},
 	{
 		// -2 is not a valid length
 		"$-2\r\n",
-		errorSentinel,
+		_ErrorSentinel,
 	},
 	{
 		// ""  is not a valid integer
 		":\r\n",
-		errorSentinel,
+		_ErrorSentinel,
 	},
 	{
 		// "x"  is not a valid integer
 		":x\r\n",
-		errorSentinel,
+		_ErrorSentinel,
 	},
 	{
 		// missing \r\n following value
 		"$6\r\nfoobar",
-		errorSentinel,
+		_ErrorSentinel,
 	},
 	{
 		// short value
 		"$6\r\nxx",
-		errorSentinel,
+		_ErrorSentinel,
 	},
 	{
 		// long value
 		"$6\r\nfoobarx\r\n",
-		errorSentinel,
+		_ErrorSentinel,
 	},
 }
 
 func TestRead(t *testing.T) {
-	for _, tt := range readTests {
+	for _, tt := range _ReadTests {
 		c, _ := dial("", "", DialProtocol(RESP2), dialTestConn(tt.reply, nil))
 		actual, err := decodedTestReply(c.Receive())
-		if tt.expected == errorSentinel {
+		if tt.expected == _ErrorSentinel {
 			if err == nil {
 				t.Errorf("Receive(%q) did not return expected error", tt.reply)
 			}
@@ -532,7 +532,7 @@ func TestReadString(t *testing.T) {
 	}
 }
 
-var testCommands = []struct {
+var _TestCommands = []struct {
 	args     []any
 	expected any
 }{
@@ -600,7 +600,7 @@ func TestDoCommands(t *testing.T) {
 	}
 	defer c.Close()
 
-	for _, cmd := range testCommands {
+	for _, cmd := range _TestCommands {
 		actual, err := decodedTestReply(c.Do(cmd.args[0].(string), cmd.args[1:]...))
 		if err != nil {
 			t.Errorf("Do(%v) returned error %v", cmd.args, err)
@@ -619,7 +619,7 @@ func TestPipelineCommands(t *testing.T) {
 	}
 	defer c.Close()
 
-	for _, cmd := range testCommands {
+	for _, cmd := range _TestCommands {
 		if err := c.Send(cmd.args[0].(string), cmd.args[1:]...); err != nil {
 			t.Fatalf("Send(%v) returned error %v", cmd.args, err)
 		}
@@ -627,7 +627,7 @@ func TestPipelineCommands(t *testing.T) {
 	if err := c.Flush(); err != nil {
 		t.Errorf("Flush() returned error %v", err)
 	}
-	for _, cmd := range testCommands {
+	for _, cmd := range _TestCommands {
 		actual, err := decodedTestReply(c.Receive())
 		if err != nil {
 			t.Fatalf("Receive(%v) returned error %v", cmd.args, err)
@@ -645,7 +645,7 @@ func TestBlankCommand(t *testing.T) {
 	}
 	defer c.Close()
 
-	for _, cmd := range testCommands {
+	for _, cmd := range _TestCommands {
 		if err := c.Send(cmd.args[0].(string), cmd.args[1:]...); err != nil {
 			t.Fatalf("Send(%v) returned error %v", cmd.args, err)
 		}
@@ -656,10 +656,10 @@ func TestBlankCommand(t *testing.T) {
 	}
 	reply, err := valuesReply(raw)
 	check.Require.NoError(t, err)
-	if len(reply) != len(testCommands) {
-		t.Fatalf("len(reply)=%d, want %d", len(reply), len(testCommands))
+	if len(reply) != len(_TestCommands) {
+		t.Fatalf("len(reply)=%d, want %d", len(reply), len(_TestCommands))
 	}
-	for i, cmd := range testCommands {
+	for i, cmd := range _TestCommands {
 		actual := reply[i]
 		if !reflect.DeepEqual(actual, cmd.expected) {
 			t.Errorf("Receive(%v) = %v, want %v", cmd.args, actual, cmd.expected)
@@ -842,14 +842,14 @@ func checkPingPong(t *testing.T, buf *bytes.Buffer, c connWithCtx) {
 	}
 }
 
-const pingResponse = "+PONG\r\n"
+const _PingResponse = "+PONG\r\n"
 
 func TestDialUseTLS(t *testing.T) {
 	var buf bytes.Buffer
 	c, err := dial("tcp", "example.com:6379",
-		DialTLSConfig(&clientTLSConfig),
+		DialTLSConfig(&_ClientTLSConfig),
 		DialProtocol(RESP2),
-		dialTestConnTLS(pingResponse, &buf),
+		dialTestConnTLS(_PingResponse, &buf),
 		DialUseTLS(true))
 	if err != nil {
 		t.Fatal("dial error:", err)
@@ -924,7 +924,7 @@ func TestDialTLSSKipVerify(t *testing.T) {
 	var buf bytes.Buffer
 	c, err := dial("tcp", "example.com:6379",
 		DialProtocol(RESP2),
-		dialTestConnTLS(pingResponse, &buf),
+		dialTestConnTLS(_PingResponse, &buf),
 		DialTLSSkipVerify(true),
 		DialUseTLS(true))
 	if err != nil {
@@ -938,7 +938,7 @@ func TestDialUseACL(t *testing.T) {
 	_, err := dial("tcp", "localhost:6379",
 		DialUsername("user"),
 		DialPassword("password"),
-		DialProtocol(RESP2), dialTestConn(pingResponse, &buf))
+		DialProtocol(RESP2), dialTestConn(_PingResponse, &buf))
 	if err != nil {
 		t.Fatal("dial error:", err)
 	}
@@ -963,7 +963,7 @@ func ExampleDialPool_acl() {
 func TestDialClientName(t *testing.T) {
 	var buf bytes.Buffer
 	_, err := dial("tcp", ":6379",
-		DialProtocol(RESP2), dialTestConn(pingResponse, &buf),
+		DialProtocol(RESP2), dialTestConn(_PingResponse, &buf),
 		DialClientName("redis-connection"),
 	)
 	if err != nil {
@@ -1095,7 +1095,7 @@ func BenchmarkDoPing(b *testing.B) {
 	}
 }
 
-var clientTLSConfig, serverTLSConfig tls.Config
+var _ClientTLSConfig, _ServerTLSConfig tls.Config
 
 func init() {
 	// The certificate and key for testing TLS dial options was created
@@ -1145,15 +1145,15 @@ Bjqn3yoLHaoZVvbWOi0C2TCN4FjXjaLNZGifQPbIcaA=
 	if err != nil {
 		panic(fmt.Sprintf("error creating key pair: %v", err))
 	}
-	serverTLSConfig.Certificates = []tls.Certificate{cert}
+	_ServerTLSConfig.Certificates = []tls.Certificate{cert}
 
-	certificate, err := x509.ParseCertificate(serverTLSConfig.Certificates[0].Certificate[0])
+	certificate, err := x509.ParseCertificate(_ServerTLSConfig.Certificates[0].Certificate[0])
 	if err != nil {
 		panic(fmt.Sprintf("error parsing x509 certificate: %v", err))
 	}
 
-	clientTLSConfig.RootCAs = x509.NewCertPool()
-	clientTLSConfig.RootCAs.AddCert(certificate)
+	_ClientTLSConfig.RootCAs = x509.NewCertPool()
+	_ClientTLSConfig.RootCAs.AddCert(certificate)
 }
 
 func TestReadDeadline(t *testing.T) {

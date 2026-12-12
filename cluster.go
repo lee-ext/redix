@@ -99,7 +99,7 @@ func (c *Cluster) reportBackgroundError(source BgErrorSrc, err error) {
 	}
 	if source == ClusterRefresh {
 		// Closing the cluster can interrupt an in-flight refresh.
-		if errors.Is(err, errClusterClosed) {
+		if errors.Is(err, _ErrClusterClosed) {
 			return
 		}
 		currentLogger().Error("redix: cluster refresh failed", "err", err)
@@ -162,9 +162,9 @@ func (c *Cluster) getFromPool(ctx context.Context, p *Pool) (*activeConn, error)
 }
 
 var (
-	errNoNodeForSlot = errors.New("redix: cluster no node for slot")
-	errClusterClosed = errors.New("redix: cluster closed")
-	errNoClusterConn = errors.New("redix: cluster failed to get a connection")
+	_ErrNoNodeForSlot = errors.New("redix: cluster no node for slot")
+	_ErrClusterClosed = errors.New("redix: cluster closed")
+	_ErrNoClusterConn = errors.New("redix: cluster failed to get a connection")
 )
 
 func (c *Cluster) getConnForSlot(ctx context.Context, slot int, readOnly bool) (*activeConn, string, error) {
@@ -172,7 +172,7 @@ func (c *Cluster) getConnForSlot(ctx context.Context, slot int, readOnly bool) (
 	addrs := c.mapping[slot]
 	c.mu.RUnlock()
 	if len(addrs) == 0 {
-		return nil, "", errNoNodeForSlot
+		return nil, "", _ErrNoNodeForSlot
 	}
 
 	// mapping slices are never altered, they are replaced when refreshing
@@ -220,7 +220,7 @@ func (c *Cluster) getRandomConn(ctx context.Context, readOnly bool) (*activeConn
 		}
 		failures = append(failures, err)
 	}
-	return nil, "", errors.Join(append([]error{errNoClusterConn}, failures...)...)
+	return nil, "", errors.Join(append([]error{_ErrNoClusterConn}, failures...)...)
 }
 
 func (c *Cluster) getConn(ctx context.Context, preferredSlot int, readOnly bool) (conn *activeConn, addr string, err error) {
@@ -229,14 +229,14 @@ func (c *Cluster) getConn(ctx context.Context, preferredSlot int, readOnly bool)
 	}
 	if preferredSlot >= 0 {
 		conn, addr, err = c.getConnForSlot(ctx, preferredSlot, readOnly)
-		if err == errNoNodeForSlot {
+		if err == _ErrNoNodeForSlot {
 			c.needsRefresh(nil)
 		}
 	}
 	if preferredSlot < 0 || err != nil {
 		slotErr := err
 		conn, addr, err = c.getRandomConn(ctx, readOnly)
-		if err != nil && slotErr != nil && slotErr != errNoNodeForSlot {
+		if err != nil && slotErr != nil && slotErr != _ErrNoNodeForSlot {
 			err = errors.Join(slotErr, err)
 		}
 	}
@@ -274,7 +274,7 @@ func (c *Cluster) GetConn(ctx context.Context) (Conn, error) {
 
 func (c *Cluster) connForExec(ctx context.Context) (Conn, bool, error) {
 	if c == nil {
-		return nil, false, errNoConn
+		return nil, false, _ErrNoConn
 	}
 	conn, err := c.GetConn(ctx)
 	return conn, true, err
@@ -289,7 +289,7 @@ func (c *Cluster) Close() error {
 		c.mu.Unlock()
 		return err
 	}
-	c.err = errClusterClosed
+	c.err = _ErrClusterClosed
 	pools := c.pools
 	c.mu.Unlock()
 

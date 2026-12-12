@@ -21,24 +21,24 @@ type BaseRes struct {
 type resState uint8
 
 const (
-	resUnset resState = iota
-	resPending
-	resRead
+	_ResUnset resState = iota
+	_ResPending
+	_ResRead
 )
 
 // Err returns the command error without consuming the result.
 func (r *BaseRes) Err() error {
-	if r == nil || r.state == resUnset {
-		return errNoConn
+	if r == nil || r.state == _ResUnset {
+		return _ErrNoConn
 	}
 	return r.err
 }
 
 func newBaseRes(reply Value, err error) BaseRes {
 	if len(reply.raw) == 0 && err == nil {
-		err = errNoConn
+		err = _ErrNoConn
 	}
-	return BaseRes{state: resPending, data: reply, err: err}
+	return BaseRes{state: _ResPending, data: reply, err: err}
 }
 
 func receivedRes(reply Value, err error) *BaseRes {
@@ -48,17 +48,17 @@ func receivedRes(reply Value, err error) *BaseRes {
 
 // consume releases the reply even on error. All decoders see ErrNil as RESP null.
 func (r *BaseRes) consume() (Value, error) {
-	if r == nil || r.state == resUnset {
-		return Value{}, errNoConn
+	if r == nil || r.state == _ResUnset {
+		return Value{}, _ErrNoConn
 	}
-	if r.state == resRead {
+	if r.state == _ResRead {
 		return Value{}, ErrResultRead
 	}
 	reply := r.data
 	r.data = Value{}
-	r.state = resRead
+	r.state = _ResRead
 	if errors.Is(r.err, ErrNil) {
-		return nullData, nil
+		return _NullData, nil
 	}
 	return reply, r.err
 }

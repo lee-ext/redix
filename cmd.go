@@ -60,7 +60,7 @@ func (c CmdRaw) exec(ctx context.Context, ex Executor) BaseRes {
 
 func execCmd(ctx context.Context, ex Executor, cmd string, args ...any) (Value, error) {
 	if ex == nil {
-		return Value{}, errNoConn
+		return Value{}, _ErrNoConn
 	}
 	if err := checkCmd(cmd); err != nil {
 		return Value{}, err
@@ -68,7 +68,7 @@ func execCmd(ctx context.Context, ex Executor, cmd string, args ...any) (Value, 
 	// Reject session commands before waiting for a pool slot.
 	if cmd == "" || lookupCmdInfo(cmd, args...) != (cmdInfo{}) {
 		if _, ok := ex.(Conn); !ok {
-			return Value{}, errNeedsConn
+			return Value{}, _ErrNeedsConn
 		}
 	}
 	if ctx == nil {
@@ -87,7 +87,7 @@ func execCmd(ctx context.Context, ex Executor, cmd string, args ...any) (Value, 
 // Send writes the command to the connection's output buffer.
 func (c CmdRaw) Send(conn Conn) error {
 	if conn == nil {
-		return errNoConn
+		return _ErrNoConn
 	}
 	return conn.Send(c.cmd, c.args...)
 }

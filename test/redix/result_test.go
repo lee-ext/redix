@@ -14,14 +14,14 @@ import (
 func TestResultReadOnce(t *testing.T) {
 	result := receivedRes(Value{raw: []byte("$5\r\nhello\r\n")}, nil)
 	alias := result
-	check.Require.Equal(t, resPending, result.state)
+	check.Require.Equal(t, _ResPending, result.state)
 	check.Require.NoError(t, result.Err())
 
 	value, present, err := result.Get[Value]()
 	check.Require.NoError(t, err)
 	check.Require.True(t, present)
 	check.Require.Nil(t, alias.data.raw)
-	check.Require.Equal(t, resRead, alias.state)
+	check.Require.Equal(t, _ResRead, alias.state)
 	_, _, err = alias.Get[string]()
 	check.Require.ErrorIs(t, err, ErrResultRead)
 	_, err = alias.GetMap[string, string]()
@@ -88,7 +88,7 @@ func TestValueGetAndTake(t *testing.T) {
 }
 
 func TestValueTakeNullAndError(t *testing.T) {
-	missing := nullData
+	missing := _NullData
 	data, present, err := missing.Take[[]byte]()
 	check.Require.NoError(t, err)
 	check.Require.False(t, present)
@@ -146,14 +146,14 @@ func TestResultReadOnceOnError(t *testing.T) {
 }
 
 func TestResultNullAndEmptyArrays(t *testing.T) {
-	null := receivedRes(nullData, nil)
+	null := receivedRes(_NullData, nil)
 	empty := Value{raw: []byte("*0\r\n")}
 
 	values, present, err := null.MGet[string]()
 	check.Require.NoError(t, err)
 	check.Require.Nil(t, values)
 	check.Require.Nil(t, present)
-	rows, err := receivedRes(nullData, nil).MGetT2[string, int64]()
+	rows, err := receivedRes(_NullData, nil).MGetT2[string, int64]()
 	check.Require.NoError(t, err)
 	check.Require.Nil(t, rows)
 
