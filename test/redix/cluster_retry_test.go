@@ -64,7 +64,7 @@ func testSlotMigration(t *testing.T, ports []string) {
 	check.Require.NoError(t, batch.Receive().Err())
 	check.Require.NoError(t, Cmd.Multi().Exec(conn).Err())
 	queued := Cmd.Get(key).Exec(conn)
-	exec := Cmd.ExecTx().Exec(conn)
+	exec := Cmd.Exec().Exec(conn)
 	check.Require.True(t, isRedisErr(queued.Err(), "ASK") || isRedisErr(exec.Err(), "ASK"),
 		"bound transaction: GET %v, EXEC %v", queued.Err(), exec.Err())
 	check.Require.Equal(t, source, conn.(*_ClusterConn).boundAddr)
