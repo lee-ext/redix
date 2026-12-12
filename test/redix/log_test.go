@@ -21,6 +21,10 @@ type cleanupTestConn struct {
 	closeErr error
 }
 
+func (c cleanupTestConn) doCommand(_ context.Context, q command) (Value, error) {
+	return c.Do(q.cmd, q.args...)
+}
+
 func (c cleanupTestConn) Do(cmd string, _ ...any) (Value, error) {
 	reply, err := c.do(cmd)
 	return testData(reply), err

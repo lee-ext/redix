@@ -18,28 +18,55 @@ func (r *cmdReply) Take[T OwnedType]() (T, bool, error) { return r.base.Take[T](
 
 type cmdResult interface{ ~struct{ cmdReply } }
 
-type cmdSpec[R cmdResult] struct {
-	raw CmdRaw
-}
+// Share execution while keeping the common builders small in a pipeline.
+type typedCmd[R cmdResult, C PipeCmd] struct{ raw C }
+
+type cmdSpec[R cmdResult] = typedCmd[R, CmdRaw]
+type cmdKey[R cmdResult] = typedCmd[R, singleKey]
+type cmdStrings[R cmdResult] = typedCmd[R, command]
 
 func newCmd[R cmdResult](cmd string, args ...any) cmdSpec[R] {
-	return cmdSpec[R]{raw: CmdRaw{cmd: cmd, args: args}}
+	return cmdSpec[R]{raw: newRaw(cmd, args...)}
 }
 
-func (c cmdSpec[R]) rawCmd() CmdRaw { return c.raw }
+type singleKey struct{ cmd, key string }
+
+func (c singleKey) rawCmd() command {
+	return command{cmd: c.cmd, key: c.key, flags: _CmdKey}
+}
+
+func newKeyCmd[R cmdResult](cmd, key string) cmdKey[R] {
+	return cmdKey[R]{raw: singleKey{cmd: cmd, key: key}}
+}
+
+func newKeyStringsCmd[R cmdResult](cmd, key string, tail ...string) cmdStrings[R] {
+	return cmdStrings[R]{raw: command{cmd: cmd, key: key, flags: _CmdKey, words: slices.Clone(tail)}}
+}
+
+func newStringsCmd[R cmdResult](cmd string, words []string) cmdStrings[R] {
+	raw := rawCommand(cmd)
+	if len(words) == 1 {
+		raw.key, raw.flags = words[0], _CmdKey
+	} else {
+		raw.words = slices.Clone(words)
+	}
+	return cmdStrings[R]{raw: raw}
+}
+
+func (c typedCmd[R, C]) rawCmd() command { return c.raw.rawCmd() }
 
 // Exec sends the command and returns its typed result.
-func (c cmdSpec[R]) Exec(ex Executor) R {
-	return R{cmdReply{base: c.raw.exec(baseCtx(), ex)}}
+func (c typedCmd[R, C]) Exec(ex Executor) R {
+	return R{cmdReply{base: c.rawCmd().exec(baseCtx(), ex)}}
 }
 
 // ExecWithCtx executes the command with cancellation.
-func (c cmdSpec[R]) ExecWithCtx(ctx context.Context, ex Executor) R {
-	return R{cmdReply{base: c.raw.exec(ctx, ex)}}
+func (c typedCmd[R, C]) ExecWithCtx(ctx context.Context, ex Executor) R {
+	return R{cmdReply{base: c.rawCmd().exec(ctx, ex)}}
 }
 
 // Send writes the command to the connection's output buffer.
-func (c cmdSpec[R]) Send(conn Conn) error { return c.raw.Send(conn) }
+func (c typedCmd[R, C]) Send(conn Conn) error { return c.rawCmd().Send(conn) }
 
 // cmdKeyOptions inserts options between the key and the remaining arguments.
 type cmdKeyOptions struct {
@@ -48,7 +75,7 @@ type cmdKeyOptions struct {
 }
 
 func newCmdKeyOpt(cmd string, args []any) cmdKeyOptions {
-	return cmdKeyOptions{raw: CmdRaw{cmd: cmd, args: args}}
+	return cmdKeyOptions{raw: newRaw(cmd, args...)}
 }
 
 func (c cmdKeyOptions) withOpt(options ...any) cmdKeyOptions {
@@ -56,15 +83,16 @@ func (c cmdKeyOptions) withOpt(options ...any) cmdKeyOptions {
 	return c
 }
 
-func (c cmdKeyOptions) rawCmd() CmdRaw {
+func (c cmdKeyOptions) rawCmd() command {
 	if len(c.options) == 0 || len(c.raw.args) == 0 {
-		return c.raw
+		return c.raw.rawCmd()
 	}
 	args := make([]any, 0, len(c.raw.args)+len(c.options))
 	args = append(args, c.raw.args[0])
 	args = append(args, c.options...)
 	args = append(args, c.raw.args[1:]...)
-	return CmdRaw{cmd: c.raw.cmd, args: args}
+	c.raw.args = args
+	return c.raw.rawCmd()
 }
 
 // Exec sends the command and returns its reply.

@@ -31,17 +31,17 @@ func (_CmdAPI) SMIsMember(key string, members ...any) CmdSMIsMember {
 }
 
 // CmdSMembers prepares SMEMBERS.
-type CmdSMembers struct{ cmdSpec[MGetRes] }
+type CmdSMembers struct{ cmdKey[MGetRes] }
 
 func (_CmdAPI) SMembers(key string) CmdSMembers {
-	return CmdSMembers{newCmd[MGetRes]("SMEMBERS", key)}
+	return CmdSMembers{newKeyCmd[MGetRes]("SMEMBERS", key)}
 }
 
 // CmdSCard prepares SCARD.
-type CmdSCard struct{ cmdSpec[OneRes] }
+type CmdSCard struct{ cmdKey[OneRes] }
 
 func (_CmdAPI) SCard(key string) CmdSCard {
-	return CmdSCard{newCmd[OneRes]("SCARD", key)}
+	return CmdSCard{newKeyCmd[OneRes]("SCARD", key)}
 }
 
 // CmdSPop prepares SPOP.
@@ -66,24 +66,24 @@ func (_CmdAPI) SMove(source, destination string, member any) CmdSMove {
 }
 
 // CmdSDiff prepares SDIFF.
-type CmdSDiff struct{ cmdSpec[MGetRes] }
+type CmdSDiff struct{ cmdStrings[MGetRes] }
 
 func (_CmdAPI) SDiff(keys ...string) CmdSDiff {
-	return CmdSDiff{newCmd[MGetRes]("SDIFF", cmdArgs(nil, keys)...)}
+	return CmdSDiff{newStringsCmd[MGetRes]("SDIFF", keys)}
 }
 
 // CmdSInter prepares SINTER.
-type CmdSInter struct{ cmdSpec[MGetRes] }
+type CmdSInter struct{ cmdStrings[MGetRes] }
 
 func (_CmdAPI) SInter(keys ...string) CmdSInter {
-	return CmdSInter{newCmd[MGetRes]("SINTER", cmdArgs(nil, keys)...)}
+	return CmdSInter{newStringsCmd[MGetRes]("SINTER", keys)}
 }
 
 // CmdSUnion prepares SUNION.
-type CmdSUnion struct{ cmdSpec[MGetRes] }
+type CmdSUnion struct{ cmdStrings[MGetRes] }
 
 func (_CmdAPI) SUnion(keys ...string) CmdSUnion {
-	return CmdSUnion{newCmd[MGetRes]("SUNION", cmdArgs(nil, keys)...)}
+	return CmdSUnion{newStringsCmd[MGetRes]("SUNION", keys)}
 }
 
 // CmdSScan prepares SSCAN.

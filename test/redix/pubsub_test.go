@@ -37,7 +37,15 @@ func TestPubSubPayloadConversions(t *testing.T) {
 	check.Require.Equal(t, " 42 ", string(msg.Data))
 	msg.Data[0] = 'y'
 	check.Require.Equal(t, " 42 ", text)
-	check.Require.Equal(t, "$4\r\n 42 \r\n", string(frame.raw))
+	check.Require.Equal(t, KindBulkStr, frame.Kind())
+	check.Require.Equal(t, " 42 ", string(frame.raw))
+
+	emptyValue, err := (PubSubMsg{}).Get[Value]()
+	check.Require.NoError(t, err)
+	data, present, err := emptyValue.Take[[]byte]()
+	check.Require.NoError(t, err)
+	check.Require.True(t, present)
+	check.Require.Equal(t, []byte{}, data)
 
 	empty, err := (PubSubMsg{}).Get[[]byte]()
 	check.Require.NoError(t, err)

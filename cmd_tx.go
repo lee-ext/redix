@@ -1,10 +1,10 @@
 package redix
 
 // CmdWatch prepares WATCH.
-type CmdWatch struct{ cmdSpec[OneRes] }
+type CmdWatch struct{ cmdStrings[OneRes] }
 
 func (_CmdAPI) Watch(keys ...string) CmdWatch {
-	return CmdWatch{newCmd[OneRes]("WATCH", cmdArgs(nil, keys)...)}
+	return CmdWatch{newStringsCmd[OneRes]("WATCH", keys)}
 }
 
 // CmdUnwatch prepares UNWATCH.

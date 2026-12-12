@@ -10,17 +10,17 @@ func (_CmdAPI) PFAdd(key string, elements ...any) CmdPFAdd {
 // Exec reports whether Redis updated the HyperLogLog.
 
 // CmdPFCount prepares PFCOUNT.
-type CmdPFCount struct{ cmdSpec[OneRes] }
+type CmdPFCount struct{ cmdStrings[OneRes] }
 
 func (_CmdAPI) PFCount(keys ...string) CmdPFCount {
-	return CmdPFCount{newCmd[OneRes]("PFCOUNT", cmdArgs(nil, keys)...)}
+	return CmdPFCount{newStringsCmd[OneRes]("PFCOUNT", keys)}
 }
 
 // Exec returns the estimated cardinality of the union.
 
 // CmdPFMerge prepares PFMERGE.
-type CmdPFMerge struct{ cmdSpec[OneRes] }
+type CmdPFMerge struct{ cmdStrings[OneRes] }
 
 func (_CmdAPI) PFMerge(destination string, sources ...string) CmdPFMerge {
-	return CmdPFMerge{newCmd[OneRes]("PFMERGE", cmdArgs([]any{destination}, sources)...)}
+	return CmdPFMerge{newKeyStringsCmd[OneRes]("PFMERGE", destination, sources...)}
 }

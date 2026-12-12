@@ -3,10 +3,10 @@ package redix
 // Connection and keyspace.
 
 // CmdPing prepares PING.
-type CmdPing struct{ cmdSpec[OneRes] }
+type CmdPing struct{ cmdStrings[OneRes] }
 
 func (_CmdAPI) Ping(msg ...string) CmdPing {
-	return CmdPing{newCmd[OneRes]("PING", cmdArgs(nil, msg)...)}
+	return CmdPing{newStringsCmd[OneRes]("PING", msg)}
 }
 
 // CmdEcho prepares ECHO.
@@ -24,10 +24,10 @@ func (_CmdAPI) Select(database int) CmdSelect {
 }
 
 // CmdInfo prepares INFO.
-type CmdInfo struct{ cmdSpec[OneRes] }
+type CmdInfo struct{ cmdStrings[OneRes] }
 
 func (_CmdAPI) Info(sections ...string) CmdInfo {
-	return CmdInfo{newCmd[OneRes]("INFO", cmdArgs(nil, sections)...)}
+	return CmdInfo{newStringsCmd[OneRes]("INFO", sections)}
 }
 
 // CmdDBSize prepares DBSIZE.
@@ -38,38 +38,38 @@ func (_CmdAPI) DBSize() CmdDBSize {
 }
 
 // CmdDel prepares DEL.
-type CmdDel struct{ cmdSpec[OneRes] }
+type CmdDel struct{ cmdStrings[OneRes] }
 
 func (_CmdAPI) Del(keys ...string) CmdDel {
-	return CmdDel{newCmd[OneRes]("DEL", cmdArgs(nil, keys)...)}
+	return CmdDel{newStringsCmd[OneRes]("DEL", keys)}
 }
 
 // CmdUnlink prepares UNLINK.
-type CmdUnlink struct{ cmdSpec[OneRes] }
+type CmdUnlink struct{ cmdStrings[OneRes] }
 
 func (_CmdAPI) Unlink(keys ...string) CmdUnlink {
-	return CmdUnlink{newCmd[OneRes]("UNLINK", cmdArgs(nil, keys)...)}
+	return CmdUnlink{newStringsCmd[OneRes]("UNLINK", keys)}
 }
 
 // CmdExists prepares EXISTS.
-type CmdExists struct{ cmdSpec[OneRes] }
+type CmdExists struct{ cmdStrings[OneRes] }
 
 func (_CmdAPI) Exists(keys ...string) CmdExists {
-	return CmdExists{newCmd[OneRes]("EXISTS", cmdArgs(nil, keys)...)}
+	return CmdExists{newStringsCmd[OneRes]("EXISTS", keys)}
 }
 
 // CmdTouch prepares TOUCH.
-type CmdTouch struct{ cmdSpec[OneRes] }
+type CmdTouch struct{ cmdStrings[OneRes] }
 
 func (_CmdAPI) Touch(keys ...string) CmdTouch {
-	return CmdTouch{newCmd[OneRes]("TOUCH", cmdArgs(nil, keys)...)}
+	return CmdTouch{newStringsCmd[OneRes]("TOUCH", keys)}
 }
 
 // CmdType prepares TYPE.
-type CmdType struct{ cmdSpec[OneRes] }
+type CmdType struct{ cmdKey[OneRes] }
 
 func (_CmdAPI) Type(key string) CmdType {
-	return CmdType{newCmd[OneRes]("TYPE", key)}
+	return CmdType{newKeyCmd[OneRes]("TYPE", key)}
 }
 
 // CmdExpire prepares EXPIRE.
@@ -101,38 +101,38 @@ func (_CmdAPI) PExpireAt(key string, unixMilliseconds int64) CmdPExpireAt {
 }
 
 // CmdTTL prepares TTL.
-type CmdTTL struct{ cmdSpec[OneRes] }
+type CmdTTL struct{ cmdKey[OneRes] }
 
 func (_CmdAPI) TTL(key string) CmdTTL {
-	return CmdTTL{newCmd[OneRes]("TTL", key)}
+	return CmdTTL{newKeyCmd[OneRes]("TTL", key)}
 }
 
 // CmdPTTL prepares PTTL.
-type CmdPTTL struct{ cmdSpec[OneRes] }
+type CmdPTTL struct{ cmdKey[OneRes] }
 
 func (_CmdAPI) PTTL(key string) CmdPTTL {
-	return CmdPTTL{newCmd[OneRes]("PTTL", key)}
+	return CmdPTTL{newKeyCmd[OneRes]("PTTL", key)}
 }
 
 // CmdPersist prepares PERSIST.
-type CmdPersist struct{ cmdSpec[OneRes] }
+type CmdPersist struct{ cmdKey[OneRes] }
 
 func (_CmdAPI) Persist(key string) CmdPersist {
-	return CmdPersist{newCmd[OneRes]("PERSIST", key)}
+	return CmdPersist{newKeyCmd[OneRes]("PERSIST", key)}
 }
 
 // CmdRename prepares RENAME.
-type CmdRename struct{ cmdSpec[OneRes] }
+type CmdRename struct{ cmdStrings[OneRes] }
 
 func (_CmdAPI) Rename(key, newKey string) CmdRename {
-	return CmdRename{newCmd[OneRes]("RENAME", key, newKey)}
+	return CmdRename{newKeyStringsCmd[OneRes]("RENAME", key, newKey)}
 }
 
 // CmdRenameNX prepares RENAMENX.
-type CmdRenameNX struct{ cmdSpec[OneRes] }
+type CmdRenameNX struct{ cmdStrings[OneRes] }
 
 func (_CmdAPI) RenameNX(key, newKey string) CmdRenameNX {
-	return CmdRenameNX{newCmd[OneRes]("RENAMENX", key, newKey)}
+	return CmdRenameNX{newKeyStringsCmd[OneRes]("RENAMENX", key, newKey)}
 }
 
 // CmdScan prepares SCAN.

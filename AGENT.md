@@ -26,7 +26,7 @@
 
 | Area | Start here |
 | --- | --- |
-| Commands | `cmd_*.go` for builders by family, `cmd_base.go` for shared builders and typed results, `cmd.go` for `Cmd.Raw` |
+| Commands | `cmd_*.go` for builders by family, `cmd_base.go` for shared builders and typed results, `cmd.go` for command encoding inputs, `cmd_info.go` for session and routing metadata |
 | Connections | `conn.go` for dialing and wire I/O, `pool.go` for borrowing and returning connections |
 | Cluster | `cluster.go` for node pools, `cluster_topology.go` for discovery, `cluster_slot.go` for hashing, `cluster_conn.go` for routing and binding, `cluster_retry.go` for retries |
 | RESP and replies | `resp2.go` and `resp3.go` for parsing, `resp_frame.go` for frame storage, `value.go` for reply views, `result.go` and `tuple.go` for typed conversion |
@@ -35,8 +35,9 @@
 ## Implementation checks
 
 - For builder changes, check argument order in direct execution and pipelines, the typed decoder, and cluster key positions where relevant. Builders copy argument slices shallowly. Keep mutable arguments stable during execution.
+- Keep string lists typed through encoding. Use `newKeyCmd` for a single key and `newKeyStringsCmd` for a key plus string arguments. Check `BenchmarkHotCommands` and `BenchmarkPipeBuild` for allocation changes.
 - For decoder changes, check RESP2 and RESP3 reply shapes and preserve the distinction between null replies and empty collections.
-- `Value` shares read-only reply bytes. Keep pooled frame storage separate from returned views.
+- `Value` shares read-only reply bytes. A standalone bulk value may contain only the payload. Use `Value.appendTo` to reconstruct its RESP frame. Keep pooled storage separate from returned views.
 
 ## Verification
 

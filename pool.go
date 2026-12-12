@@ -21,7 +21,6 @@ import (
 	"errors"
 	"runtime"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 )
@@ -413,67 +412,10 @@ func (p *Pool) put(pc *poolConn, forceClose bool) error {
 	return err
 }
 
-const (
-	_ConnWatchState = 1 << iota
-	_ConnMultiState
-	_ConnSubscribeState
-	_ConnShardSubscribeState
-	_ConnDiscardState
-)
-
-type cmdInfo struct {
-	// Set or Clear these states on connection.
-	Set, Clear int
-}
-
-// lookupCmdInfo describes session state for both Executor validation and
-// pool cleanup. Discard sessions whose original settings cannot be restored.
-func lookupCmdInfo(cmd string, args ...any) cmdInfo {
-	switch strings.ToUpper(cmd) {
-	case "WATCH":
-		return cmdInfo{Set: _ConnWatchState}
-	case "UNWATCH":
-		return cmdInfo{Clear: _ConnWatchState}
-	case "MULTI":
-		return cmdInfo{Set: _ConnMultiState}
-	case "EXEC", "DISCARD":
-		return cmdInfo{Clear: _ConnWatchState | _ConnMultiState}
-	case "PSUBSCRIBE", "SUBSCRIBE":
-		return cmdInfo{Set: _ConnSubscribeState}
-	case "SSUBSCRIBE":
-		return cmdInfo{Set: _ConnShardSubscribeState}
-	case "MONITOR", "SELECT", "AUTH", "HELLO", "QUIT", "RESET", "READONLY", "READWRITE", "ASKING":
-		return cmdInfo{Set: _ConnDiscardState}
-	case "CLIENT":
-		if len(args) > 0 && changesClientState(args[0]) {
-			return cmdInfo{Set: _ConnDiscardState}
-		}
-	}
-	return cmdInfo{}
-}
-
-func changesClientState(arg any) bool {
-	var sub string
-	switch arg := arg.(type) {
-	case string:
-		sub = arg
-	case []byte:
-		sub = string(arg)
-	default:
-		// A custom Argument is only evaluated when encoding the command.
-		return true
-	}
-	switch strings.ToUpper(sub) {
-	case "CACHING", "REPLY", "SETNAME", "SETINFO", "TRACKING", "NO-EVICT", "NO-TOUCH":
-		return true
-	}
-	return false
-}
-
 type activeConn struct {
 	p     *Pool
 	pc    *poolConn
-	state int
+	state uint8
 }
 
 func (ac *activeConn) connForExec(context.Context) (Conn, bool, error) {
@@ -609,49 +551,44 @@ func (ac *activeConn) Err() error {
 	return ac.pc.c.Err()
 }
 
-func (ac *activeConn) exec(ctx context.Context, cmd string, args ...any) (Value, error) {
-	reply, err := ac.do(ctx, cmd, args...)
-	if err == nil || isServerError(err) {
-		ac.track(cmd, args)
+func (ac *activeConn) exec(ctx context.Context, q command) (Value, error) {
+	if ac.pc == nil {
+		return Value{}, ac.Err()
+	}
+	if ctx != nil && ctx != baseCtx() {
+		if err := ctx.Err(); err != nil {
+			return Value{}, err
+		}
+	}
+	reply, err := ac.pc.c.doCommand(ctx, q)
+	if q.info.Set|q.info.Clear != 0 && (err == nil || isServerError(err)) {
+		ac.track(q.info)
 	}
 	return reply, err
 }
 
-// do also serves internal commands whose state is managed by the cluster.
+// do serves internal commands whose state is managed by the cluster.
 func (ac *activeConn) do(ctx context.Context, cmd string, args ...any) (Value, error) {
-	if ac.pc == nil {
-		return Value{}, ac.Err()
-	}
-	if ctx == nil || ctx == baseCtx() {
-		return ac.pc.c.Do(cmd, args...)
-	}
-	if err := ctx.Err(); err != nil {
-		return Value{}, err
-	}
-	return ac.pc.c.DoCtx(ctx, cmd, args...)
+	return ac.exec(ctx, command{cmd: cmd, args: args})
 }
 
 func (ac *activeConn) Send(cmd string, args ...any) error {
-	if err := checkCmd(cmd); err != nil {
-		return err
-	}
-	return ac.sendWithCtx(baseCtx(), cmd, args...)
+	return rawCommand(cmd, args...).Send(ac)
 }
 
-func (ac *activeConn) sendWithCtx(ctx context.Context, cmd string, args ...any) error {
-	pc := ac.pc
-	if pc == nil {
+func (ac *activeConn) sendWithCtx(ctx context.Context, q command) error {
+	if ac.pc == nil {
 		return ac.Err()
 	}
-	if err := sendConn(pc.c, ctx, cmd, args...); err != nil {
+	if err := ac.pc.c.sendWithCtx(ctx, q); err != nil {
 		return err
 	}
-	ac.track(cmd, args)
+	q.resolveClient()
+	ac.track(q.info)
 	return nil
 }
 
-func (ac *activeConn) track(cmd string, args []any) {
-	ci := lookupCmdInfo(cmd, args...)
+func (ac *activeConn) track(ci cmdInfo) {
 	ac.state = (ac.state | ci.Set) &^ ci.Clear
 }
 
@@ -684,7 +621,9 @@ func (ac *activeConn) receiveWithCtx(ctx context.Context) (Value, error) {
 
 type errorConn struct{ err error }
 
-func (ec errorConn) Do(string, ...any) (Value, error) { return Value{}, ec.err }
+func (ec errorConn) doCommand(context.Context, command) (Value, error) { return Value{}, ec.err }
+func (ec errorConn) sendWithCtx(context.Context, command) error        { return ec.err }
+func (ec errorConn) Do(string, ...any) (Value, error)                  { return Value{}, ec.err }
 func (ec errorConn) DoCtx(context.Context, string, ...any) (Value, error) {
 	return Value{}, ec.err
 }

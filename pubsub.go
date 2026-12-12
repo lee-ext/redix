@@ -148,7 +148,7 @@ func (p *PubSubReceiver) send(cmd string, channels []string) error {
 	if p.conn == nil {
 		return _ErrNoConn
 	}
-	if err := p.conn.sendWithCtx(p.ctx, cmd, cmdArgs(nil, channels)...); err != nil {
+	if err := p.conn.sendWithCtx(p.ctx, command{cmd: cmd, words: channels, info: lookupCmdInfo(cmd)}); err != nil {
 		return err
 	}
 	if err := p.conn.flushWithCtx(p.ctx); err != nil {

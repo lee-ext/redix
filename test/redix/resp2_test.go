@@ -124,11 +124,36 @@ func TestRESPDirectBulkReply(t *testing.T) {
 
 	next, err := readRESP3(reader)
 	check.Require.NoError(t, err)
-	check.Require.Equal(t, empty, string(next.raw))
+	check.Require.Equal(t, empty, string(appendTestData(nil, next)))
 	next, err = readRESP3(reader)
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, _PongData, next)
 	check.Require.Equal(t, first, string(value.raw))
+}
+
+func TestRESPDirectBulkPayload(t *testing.T) {
+	for _, read := range []func(*bufio.Reader) (Value, error){readRESP2, readRESP3} {
+		for _, body := range []string{"", "$-1\r\n", "$?\r\n;0\r\n", strings.Repeat("x", 16*1024)} {
+			wire := "$" + strconv.Itoa(len(body)) + "\r\n" + body + "\r\n"
+			reader := bufio.NewReaderSize(strings.NewReader(wire+"+PONG\r\n"), 16)
+			value, err := read(reader)
+			check.Require.NoError(t, err)
+			check.Require.Equal(t, KindBulkStr, value.Kind())
+			check.Require.Zero(t, value.Len())
+			check.Require.Equal(t, len(body), cap(value.raw))
+			next, err := read(reader)
+			check.Require.NoError(t, err)
+			check.Require.Equal(t, _PongData, next)
+			data, present, err := value.Get[[]byte]()
+			check.Require.NoError(t, err)
+			check.Require.True(t, present)
+			check.Require.Equal(t, []byte(body), data)
+			if len(data) != 0 {
+				data[0] ^= 1
+			}
+			check.Require.Equal(t, body, string(value.raw))
+		}
+	}
 }
 
 func TestRESPDirectBulkErrors(t *testing.T) {
@@ -138,6 +163,25 @@ func TestRESPDirectBulkErrors(t *testing.T) {
 	check.Require.ErrorIs(t, err, io.EOF)
 	_, err = readRESP3(bufio.NewReader(strings.NewReader("$4\r\nABCDxx")))
 	check.Require.ErrorContains(t, err, "bad bulk string format")
+}
+
+func BenchmarkRESPDirectBulk(b *testing.B) {
+	for _, size := range []int{64, 4096, 16384} {
+		b.Run(strconv.Itoa(size), func(b *testing.B) {
+			wire := "$" + strconv.Itoa(size) + "\r\n" + strings.Repeat("x", size) + "\r\n"
+			var source strings.Reader
+			reader := bufio.NewReader(&source)
+			b.ReportAllocs()
+			b.SetBytes(int64(size))
+			for b.Loop() {
+				source.Reset(wire)
+				reader.Reset(&source)
+				if _, err := readRESP3(reader); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
 }
 
 func TestRESPAggregateBufferOwnership(t *testing.T) {

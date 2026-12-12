@@ -227,6 +227,10 @@ type askTestConn struct {
 	closed bool
 }
 
+func (c *askTestConn) doCommand(ctx context.Context, q command) (Value, error) {
+	return c.DoCtx(ctx, q.cmd, q.args...)
+}
+
 func (c *askTestConn) DoCtx(_ context.Context, cmd string, _ ...any) (Value, error) {
 	return c.do(cmd)
 }
@@ -265,7 +269,8 @@ func TestRetryConnAskDiscardsCanceledTarget(t *testing.T) {
 	t.Cleanup(func() { check.Require.NoError(t, conn.close()) })
 
 	retry := retryConn{c: conn, maxAttempts: 2}
-	_, err := retry.doWithCtx(ctx, Slot("key"), "GET", "key")
+	q := Cmd.Get("key").rawCmd()
+	_, err := retry.doWithCtx(ctx, q.slot(), &q)
 	check.Require.ErrorIs(t, err, context.Canceled)
 	check.Require.True(t, target.closed)
 	check.Require.Zero(t, pool.ActiveCount())
@@ -479,7 +484,7 @@ func testRetryConnTriggerRefreshes(t *testing.T, ports []string) {
 	for addr := range stats {
 		conn, err := c.getConnForAddr(baseCtx(), addr)
 		check.Require.NoError(t, err)
-		reply, err := conn.exec(baseCtx(), "CLIENT", "LIST", "TYPE", "normal")
+		reply, err := conn.exec(baseCtx(), rawCommand("CLIENT", "LIST", "TYPE", "normal"))
 		closeErr := conn.close()
 		check.Require.NoError(t, err)
 		check.Require.NoError(t, closeErr)

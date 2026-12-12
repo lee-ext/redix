@@ -68,24 +68,29 @@ func (_CmdAPI) RPop(key string, count ...int64) CmdRPop {
 	return CmdRPop{newCmd[MGetRes]("RPOP", cmdArgs([]any{key}, count)...)}
 }
 
+func newPopCmd(cmd string, keys []string, timeout time.Duration) cmdStrings[ListPopRes] {
+	return cmdStrings[ListPopRes]{raw: command{
+		cmd: cmd, words: slices.Clone(keys), flags: _CmdWordsFirst,
+		args: []any{timeout.Seconds()},
+	}}
+}
+
 // CmdBLPop prepares BLPOP.
-type CmdBLPop struct{ cmdSpec[ListPopRes] }
+type CmdBLPop struct{ cmdStrings[ListPopRes] }
 
 // BLPop waits for an element at the head of the first nonempty list.
 // A zero timeout waits indefinitely on the server.
 func (_CmdAPI) BLPop(timeout time.Duration, keys ...string) CmdBLPop {
-	args := append(cmdArgs(nil, keys), timeout.Seconds())
-	return CmdBLPop{newCmd[ListPopRes]("BLPOP", args...)}
+	return CmdBLPop{newPopCmd("BLPOP", keys, timeout)}
 }
 
 // CmdBRPop prepares BRPOP.
-type CmdBRPop struct{ cmdSpec[ListPopRes] }
+type CmdBRPop struct{ cmdStrings[ListPopRes] }
 
 // BRPop waits for an element at the tail of the first nonempty list.
 // A zero timeout waits indefinitely on the server.
 func (_CmdAPI) BRPop(timeout time.Duration, keys ...string) CmdBRPop {
-	args := append(cmdArgs(nil, keys), timeout.Seconds())
-	return CmdBRPop{newCmd[ListPopRes]("BRPOP", args...)}
+	return CmdBRPop{newPopCmd("BRPOP", keys, timeout)}
 }
 
 // CmdLMPop prepares LMPOP.
@@ -107,25 +112,21 @@ func (c CmdLMPop) Count(count int64) CmdLMPop {
 	return c
 }
 
-func (c CmdLMPop) rawCmd() CmdRaw {
-	args := make([]any, 0, len(c.keys)+4)
-	args = append(args, len(c.keys))
-	for _, key := range c.keys {
-		args = append(args, key)
-	}
+func (c CmdLMPop) rawCmd() command {
+	args := make([]any, 0, 3)
 	args = append(args, c.side)
 	if c.hasCount {
 		args = append(args, "COUNT", c.count)
 	}
-	return CmdRaw{cmd: "LMPOP", args: args}
+	return command{cmd: "LMPOP", words: c.keys, flags: _CmdWordsFirst | _CmdKeyCount, args: args}
 }
 
 func (c CmdLMPop) Exec(ex Executor) ListMPopRes {
-	return (cmdSpec[ListMPopRes]{raw: c.rawCmd()}).Exec(ex)
+	return ListMPopRes{cmdReply{base: c.rawCmd().exec(baseCtx(), ex)}}
 }
 
 func (c CmdLMPop) ExecWithCtx(ctx context.Context, ex Executor) ListMPopRes {
-	return (cmdSpec[ListMPopRes]{raw: c.rawCmd()}).ExecWithCtx(ctx, ex)
+	return ListMPopRes{cmdReply{base: c.rawCmd().exec(ctx, ex)}}
 }
 
 func (c CmdLMPop) Send(conn Conn) error {
@@ -140,10 +141,10 @@ func (_CmdAPI) LRange(key string, start, stop int64) CmdLRange {
 }
 
 // CmdLLen prepares LLEN.
-type CmdLLen struct{ cmdSpec[OneRes] }
+type CmdLLen struct{ cmdKey[OneRes] }
 
 func (_CmdAPI) LLen(key string) CmdLLen {
-	return CmdLLen{newCmd[OneRes]("LLEN", key)}
+	return CmdLLen{newKeyCmd[OneRes]("LLEN", key)}
 }
 
 // CmdLIndex prepares LINDEX.
@@ -196,7 +197,7 @@ func (c CmdLPos) MaxLen(maxLen int64) CmdLPos {
 	return c
 }
 
-func (c CmdLPos) rawCmd() CmdRaw {
+func (c CmdLPos) rawCmd() command {
 	args := make([]any, 0, 8)
 	args = append(args, c.key, c.element)
 	if c.hasRank {
@@ -208,15 +209,15 @@ func (c CmdLPos) rawCmd() CmdRaw {
 	if c.hasMaxLen {
 		args = append(args, "MAXLEN", c.maxLen)
 	}
-	return CmdRaw{cmd: "LPOS", args: args}
+	return command{cmd: "LPOS", args: args}
 }
 
 func (c CmdLPos) Exec(ex Executor) MGetRes {
-	return (cmdSpec[MGetRes]{raw: c.rawCmd()}).Exec(ex)
+	return MGetRes{cmdReply{base: c.rawCmd().exec(baseCtx(), ex)}}
 }
 
 func (c CmdLPos) ExecWithCtx(ctx context.Context, ex Executor) MGetRes {
-	return (cmdSpec[MGetRes]{raw: c.rawCmd()}).ExecWithCtx(ctx, ex)
+	return MGetRes{cmdReply{base: c.rawCmd().exec(ctx, ex)}}
 }
 
 func (c CmdLPos) Send(conn Conn) error {
@@ -245,10 +246,10 @@ func (_CmdAPI) LTrim(key string, start, stop int64) CmdLTrim {
 }
 
 // CmdLMove prepares LMOVE.
-type CmdLMove struct{ cmdSpec[OneRes] }
+type CmdLMove struct{ cmdStrings[OneRes] }
 
 func (_CmdAPI) LMove(source, destination, from, to string) CmdLMove {
-	return CmdLMove{newCmd[OneRes]("LMOVE", source, destination, from, to)}
+	return CmdLMove{newKeyStringsCmd[OneRes]("LMOVE", source, destination, from, to)}
 }
 
 // CmdBLMove prepares BLMOVE.

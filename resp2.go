@@ -85,8 +85,9 @@ func readRESPReply(reader *bufio.Reader, resp3 bool) (Value, error) {
 			if err != nil {
 				return Value{}, err
 			}
-			if length <= _MaxDirectBulkPrealloc {
-				return readDirectBulk(reader, line, length)
+			// Keep noncanonical headers intact when a pipeline is reassembled.
+			if len(line) == 4 || line[1] != '0' {
+				return readBulkReply(reader, length)
 			}
 		}
 	}
@@ -213,20 +214,25 @@ func parseRESPLength(payload []byte) (int, error) {
 	return int(length), nil
 }
 
-// readDirectBulk preserves the full wire frame while reading the body directly
-// into the result's owned buffer. The caller bounds length before allocation.
-func readDirectBulk(reader *bufio.Reader, header []byte, length int) (Value, error) {
-	end := len(header) + length
-	raw := make([]byte, end+len(_RespCRLF))
-	copy(raw, header)
-	if _, err := io.ReadFull(reader, raw[len(header):end]); err != nil {
+// readBulkReply owns just the payload. A large advertised length must be
+// backed by received bytes before we allocate the full result.
+func readBulkReply(reader *bufio.Reader, length int) (Value, error) {
+	if length > _MaxDirectBulkPrealloc {
+		var frame respFrame
+		defer frame.release()
+		if err := readRESPBlob(reader, &frame, length); err != nil {
+			return Value{}, err
+		}
+		return bulkData(frame.copyBytes(0, length)), nil
+	}
+	payload := make([]byte, length)
+	if _, err := io.ReadFull(reader, payload); err != nil {
 		return Value{}, err
 	}
 	if err := readRESPBlobEnd(reader); err != nil {
 		return Value{}, err
 	}
-	copy(raw[end:], _RespCRLF)
-	return Value{raw: raw}, nil
+	return bulkData(payload), nil
 }
 
 func readRESPBlob(reader *bufio.Reader, frame *respFrame, length int) error {

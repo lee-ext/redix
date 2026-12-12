@@ -285,7 +285,8 @@ func cmdOnBorrowed(conn Conn, cmd string, args ...any) (any, error) {
 
 // doOnce exercises MOVED and ASK replies before the retry policy handles them.
 func (c *clusterConn) doOnce(cmd string, args ...any) (Value, error) {
-	return c.doCtx(baseCtx(), cmdSlot(cmd, args), cmd, args...)
+	q := rawCommand(cmd, args...)
+	return c.doCtx(baseCtx(), q.slot(), &q)
 }
 
 // retryTestConn lets older low-level tests select a custom retry budget.
@@ -295,7 +296,8 @@ type retryTestConn struct {
 }
 
 func (c retryTestConn) Do(cmd string, args ...any) (Value, error) {
-	return c.retry.doWithCtx(baseCtx(), cmdSlot(cmd, args), cmd, args...)
+	q := rawCommand(cmd, args...)
+	return c.retry.doWithCtx(baseCtx(), q.slot(), &q)
 }
 
 func newRetryConn(cluster *clusterConn, attempts int, delay time.Duration) retryTestConn {

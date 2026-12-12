@@ -36,7 +36,7 @@ func TestResultReadOnce(t *testing.T) {
 
 func TestResultGetCopiesBulkStrings(t *testing.T) {
 	reply := bulkData([]byte("hello"))
-	start := &reply.raw[len("$5\r\n")]
+	start := &reply.raw[0]
 	text, present, err := receivedRes(reply, nil).Get[string]()
 	check.Require.NoError(t, err)
 	check.Require.True(t, present)

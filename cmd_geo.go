@@ -56,10 +56,12 @@ func (_CmdAPI) GeoPos(key string, members ...any) CmdGeoPos {
 }
 
 // CmdGeoDist prepares GEODIST.
-type CmdGeoDist struct{ cmdSpec[OneRes] }
+type CmdGeoDist struct{ cmdStrings[OneRes] }
 
 func (_CmdAPI) GeoDist(key string, first, second any, unit ...string) CmdGeoDist {
-	return CmdGeoDist{newCmd[OneRes]("GEODIST", cmdArgs([]any{key, first, second}, unit)...)}
+	c := newKeyStringsCmd[OneRes]("GEODIST", key, unit...)
+	c.raw.args = []any{first, second}
+	return CmdGeoDist{c}
 }
 
 // CmdGeoHash prepares GEOHASH.
@@ -79,16 +81,16 @@ func (_CmdAPI) GeoSearch(key string, options ...any) CmdGeoSearch {
 	return CmdGeoSearch{key: key, options: slices.Clone(options)}
 }
 
-func (c CmdGeoSearch) rawCmd() CmdRaw {
-	return CmdRaw{cmd: "GEOSEARCH", args: cmdArgs([]any{c.key}, c.options)}
+func (c CmdGeoSearch) rawCmd() command {
+	return command{cmd: "GEOSEARCH", args: cmdArgs([]any{c.key}, c.options)}
 }
 
 func (c CmdGeoSearch) Exec(ex Executor) GeoSearchRes {
-	return (cmdSpec[GeoSearchRes]{raw: c.rawCmd()}).Exec(ex)
+	return GeoSearchRes{cmdReply{base: c.rawCmd().exec(baseCtx(), ex)}}
 }
 
 func (c CmdGeoSearch) ExecWithCtx(ctx context.Context, ex Executor) GeoSearchRes {
-	return (cmdSpec[GeoSearchRes]{raw: c.rawCmd()}).ExecWithCtx(ctx, ex)
+	return GeoSearchRes{cmdReply{base: c.rawCmd().exec(ctx, ex)}}
 }
 
 func (c CmdGeoSearch) Send(conn Conn) error {

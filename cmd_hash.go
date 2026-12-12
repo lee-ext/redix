@@ -22,59 +22,59 @@ func (_CmdAPI) HSetNX(key, field string, value any) CmdHSetNX {
 }
 
 // CmdHGet prepares HGET.
-type CmdHGet struct{ cmdSpec[OneRes] }
+type CmdHGet struct{ cmdStrings[OneRes] }
 
 func (_CmdAPI) HGet(key, field string) CmdHGet {
-	return CmdHGet{newCmd[OneRes]("HGET", key, field)}
+	return CmdHGet{newKeyStringsCmd[OneRes]("HGET", key, field)}
 }
 
 // CmdHMGet prepares HMGET.
-type CmdHMGet struct{ cmdSpec[MGetRes] }
+type CmdHMGet struct{ cmdStrings[MGetRes] }
 
 func (_CmdAPI) HMGet(key string, fields ...string) CmdHMGet {
-	return CmdHMGet{newCmd[MGetRes]("HMGET", cmdArgs([]any{key}, fields)...)}
+	return CmdHMGet{newKeyStringsCmd[MGetRes]("HMGET", key, fields...)}
 }
 
 // CmdHGetAll prepares HGETALL.
-type CmdHGetAll struct{ cmdSpec[MapRes] }
+type CmdHGetAll struct{ cmdKey[MapRes] }
 
 func (_CmdAPI) HGetAll(key string) CmdHGetAll {
-	return CmdHGetAll{newCmd[MapRes]("HGETALL", key)}
+	return CmdHGetAll{newKeyCmd[MapRes]("HGETALL", key)}
 }
 
 // CmdHDel prepares HDEL.
-type CmdHDel struct{ cmdSpec[OneRes] }
+type CmdHDel struct{ cmdStrings[OneRes] }
 
 func (_CmdAPI) HDel(key string, fields ...string) CmdHDel {
-	return CmdHDel{newCmd[OneRes]("HDEL", cmdArgs([]any{key}, fields)...)}
+	return CmdHDel{newKeyStringsCmd[OneRes]("HDEL", key, fields...)}
 }
 
 // CmdHExists prepares HEXISTS.
-type CmdHExists struct{ cmdSpec[OneRes] }
+type CmdHExists struct{ cmdStrings[OneRes] }
 
 func (_CmdAPI) HExists(key, field string) CmdHExists {
-	return CmdHExists{newCmd[OneRes]("HEXISTS", key, field)}
+	return CmdHExists{newKeyStringsCmd[OneRes]("HEXISTS", key, field)}
 }
 
 // CmdHLen prepares HLEN.
-type CmdHLen struct{ cmdSpec[OneRes] }
+type CmdHLen struct{ cmdKey[OneRes] }
 
 func (_CmdAPI) HLen(key string) CmdHLen {
-	return CmdHLen{newCmd[OneRes]("HLEN", key)}
+	return CmdHLen{newKeyCmd[OneRes]("HLEN", key)}
 }
 
 // CmdHKeys prepares HKEYS.
-type CmdHKeys struct{ cmdSpec[MGetRes] }
+type CmdHKeys struct{ cmdKey[MGetRes] }
 
 func (_CmdAPI) HKeys(key string) CmdHKeys {
-	return CmdHKeys{newCmd[MGetRes]("HKEYS", key)}
+	return CmdHKeys{newKeyCmd[MGetRes]("HKEYS", key)}
 }
 
 // CmdHVals prepares HVALS.
-type CmdHVals struct{ cmdSpec[MGetRes] }
+type CmdHVals struct{ cmdKey[MGetRes] }
 
 func (_CmdAPI) HVals(key string) CmdHVals {
-	return CmdHVals{newCmd[MGetRes]("HVALS", key)}
+	return CmdHVals{newKeyCmd[MGetRes]("HVALS", key)}
 }
 
 // CmdHIncrBy prepares HINCRBY.
@@ -152,25 +152,22 @@ func (c CmdHExpire) LT() CmdHExpire {
 }
 
 // Exec returns one integer status per requested field when the hash exists.
-func (c CmdHExpire) rawCmd() CmdRaw {
-	args := make([]any, 0, len(c.fields)+5)
-	args = append(args, c.key, c.expiry)
+func (c CmdHExpire) rawCmd() command {
+	args := make([]any, 0, 4)
+	args = append(args, c.expiry)
 	if c.condition != "" {
 		args = append(args, c.condition)
 	}
 	args = append(args, "FIELDS", len(c.fields))
-	for _, field := range c.fields {
-		args = append(args, field)
-	}
-	return CmdRaw{cmd: c.cmd, args: args}
+	return command{key: c.key, flags: _CmdKey, words: c.fields, cmd: c.cmd, args: args}
 }
 
 func (c CmdHExpire) Exec(ex Executor) MGetRes {
-	return (cmdSpec[MGetRes]{raw: c.rawCmd()}).Exec(ex)
+	return MGetRes{cmdReply{base: c.rawCmd().exec(baseCtx(), ex)}}
 }
 
 func (c CmdHExpire) ExecWithCtx(ctx context.Context, ex Executor) MGetRes {
-	return (cmdSpec[MGetRes]{raw: c.rawCmd()}).ExecWithCtx(ctx, ex)
+	return MGetRes{cmdReply{base: c.rawCmd().exec(ctx, ex)}}
 }
 
 func (c CmdHExpire) Send(conn Conn) error {
@@ -178,36 +175,37 @@ func (c CmdHExpire) Send(conn Conn) error {
 }
 
 // CmdHashFieldTTL queries or clears expiration for one or more hash fields.
-type CmdHashFieldTTL struct{ cmdSpec[MGetRes] }
+type CmdHashFieldTTL struct{ cmdStrings[MGetRes] }
+
+func hashFieldTTL(cmd, key string, fields []string) CmdHashFieldTTL {
+	c := newKeyStringsCmd[MGetRes](cmd, key, fields...)
+	c.raw.args = []any{"FIELDS", len(fields)}
+	return CmdHashFieldTTL{c}
+}
 
 // HTTL returns the remaining field TTL in seconds.
 func (_CmdAPI) HTTL(key string, fields ...string) CmdHashFieldTTL {
-	args := cmdArgs([]any{key, "FIELDS", len(fields)}, fields)
-	return CmdHashFieldTTL{newCmd[MGetRes]("HTTL", args...)}
+	return hashFieldTTL("HTTL", key, fields)
 }
 
 // HPTTL returns the remaining field TTL in milliseconds.
 func (_CmdAPI) HPTTL(key string, fields ...string) CmdHashFieldTTL {
-	args := cmdArgs([]any{key, "FIELDS", len(fields)}, fields)
-	return CmdHashFieldTTL{newCmd[MGetRes]("HPTTL", args...)}
+	return hashFieldTTL("HPTTL", key, fields)
 }
 
 // HExpireTime returns the field expiration timestamp in seconds.
 func (_CmdAPI) HExpireTime(key string, fields ...string) CmdHashFieldTTL {
-	args := cmdArgs([]any{key, "FIELDS", len(fields)}, fields)
-	return CmdHashFieldTTL{newCmd[MGetRes]("HEXPIRETIME", args...)}
+	return hashFieldTTL("HEXPIRETIME", key, fields)
 }
 
 // HPExpireTime returns the field expiration timestamp in milliseconds.
 func (_CmdAPI) HPExpireTime(key string, fields ...string) CmdHashFieldTTL {
-	args := cmdArgs([]any{key, "FIELDS", len(fields)}, fields)
-	return CmdHashFieldTTL{newCmd[MGetRes]("HPEXPIRETIME", args...)}
+	return hashFieldTTL("HPEXPIRETIME", key, fields)
 }
 
 // HPersist removes the expiration from the specified hash fields.
 func (_CmdAPI) HPersist(key string, fields ...string) CmdHashFieldTTL {
-	args := cmdArgs([]any{key, "FIELDS", len(fields)}, fields)
-	return CmdHashFieldTTL{newCmd[MGetRes]("HPERSIST", args...)}
+	return hashFieldTTL("HPERSIST", key, fields)
 }
 
 // CmdHGetEx reads hash fields and optionally updates or clears their expiration.
@@ -238,9 +236,8 @@ func (c CmdHGetEx) withExpiry(expiry string, ttl int64) CmdHGetEx {
 	return c
 }
 
-func (c CmdHGetEx) rawCmd() CmdRaw {
-	args := make([]any, 0, len(c.fields)+5)
-	args = append(args, c.key)
+func (c CmdHGetEx) rawCmd() command {
+	args := make([]any, 0, 4)
 	if c.expiry != "" {
 		args = append(args, c.expiry)
 		if c.expiry != "PERSIST" {
@@ -248,18 +245,15 @@ func (c CmdHGetEx) rawCmd() CmdRaw {
 		}
 	}
 	args = append(args, "FIELDS", len(c.fields))
-	for _, field := range c.fields {
-		args = append(args, field)
-	}
-	return CmdRaw{cmd: "HGETEX", args: args}
+	return command{key: c.key, flags: _CmdKey, words: c.fields, cmd: "HGETEX", args: args}
 }
 
 func (c CmdHGetEx) Exec(ex Executor) MGetRes {
-	return (cmdSpec[MGetRes]{raw: c.rawCmd()}).Exec(ex)
+	return MGetRes{cmdReply{base: c.rawCmd().exec(baseCtx(), ex)}}
 }
 
 func (c CmdHGetEx) ExecWithCtx(ctx context.Context, ex Executor) MGetRes {
-	return (cmdSpec[MGetRes]{raw: c.rawCmd()}).ExecWithCtx(ctx, ex)
+	return MGetRes{cmdReply{base: c.rawCmd().exec(ctx, ex)}}
 }
 
 func (c CmdHGetEx) Send(conn Conn) error {
@@ -309,7 +303,7 @@ func (c CmdHSetEx) withExpiry(expiry string, ttl int64) CmdHSetEx {
 }
 
 // Exec returns 1 when the fields were written and 0 when the condition failed.
-func (c CmdHSetEx) rawCmd() CmdRaw {
+func (c CmdHSetEx) rawCmd() command {
 	args := make([]any, 0, len(c.pairs)+6)
 	args = append(args, c.key)
 	if c.condition != "" {
@@ -323,15 +317,15 @@ func (c CmdHSetEx) rawCmd() CmdRaw {
 	}
 	args = append(args, "FIELDS", len(c.pairs)/2)
 	args = append(args, c.pairs...)
-	return CmdRaw{cmd: "HSETEX", args: args}
+	return command{cmd: "HSETEX", args: args}
 }
 
 func (c CmdHSetEx) Exec(ex Executor) OneRes {
-	return (cmdSpec[OneRes]{raw: c.rawCmd()}).Exec(ex)
+	return OneRes{cmdReply{base: c.rawCmd().exec(baseCtx(), ex)}}
 }
 
 func (c CmdHSetEx) ExecWithCtx(ctx context.Context, ex Executor) OneRes {
-	return (cmdSpec[OneRes]{raw: c.rawCmd()}).ExecWithCtx(ctx, ex)
+	return OneRes{cmdReply{base: c.rawCmd().exec(ctx, ex)}}
 }
 
 func (c CmdHSetEx) Send(conn Conn) error {

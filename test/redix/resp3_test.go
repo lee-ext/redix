@@ -46,7 +46,7 @@ func TestRESP3Values(t *testing.T) {
 		value, err := readRESP3(reader)
 		check.Require.NoError(t, err, "%q", tt.wire)
 		check.Require.Equal(t, tt.kind, value.Kind())
-		check.Require.Equal(t, tt.wire, string(value.raw))
+		check.Require.Equal(t, tt.wire, string(appendTestData(nil, value)))
 		value, err = readRESP3(reader)
 		check.Require.NoError(t, err)
 		text, err := value.toString()
@@ -156,10 +156,21 @@ func TestRESP3CommandRepliesAndPushes(t *testing.T) {
 	check.Require.NoError(t, err)
 	check.Require.True(t, present)
 	check.Require.Equal(t, KindPush, event.Kind())
-	values, flags, err := receivedRes(query.exec(baseCtx(), "")).MGet[int64]()
+	values, flags, err := receivedRes(query.exec(baseCtx(), rawCommand(""))).MGet[int64]()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, []int64{7, 8}, values)
 	check.Require.Equal(t, []bool{true, true}, flags)
+}
+
+func TestRESP3PendingBulkReplies(t *testing.T) {
+	const wire = "$4\r\nA\r\nB\r\n$0\r\n\r\n$0002\r\n42\r\n$-1\r\n"
+	query := newConn(&testConn{Reader: strings.NewReader(wire), Writer: io.Discard}, RESP3, 0, 0)
+	for range 4 {
+		check.Require.NoError(t, query.Send("GET", "key"))
+	}
+	reply, err := query.Do("")
+	check.Require.NoError(t, err)
+	check.Require.Equal(t, "*4\r\n"+wire, string(reply.raw))
 }
 
 func TestRESP3MapResult(t *testing.T) {

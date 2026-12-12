@@ -38,10 +38,12 @@ func (_CmdAPI) BitPos(key string, bit int64, options ...any) CmdBitPos {
 }
 
 // CmdBitOp prepares BITOP.
-type CmdBitOp struct{ cmdSpec[OneRes] }
+type CmdBitOp struct{ cmdStrings[OneRes] }
 
 func (_CmdAPI) BitOp(operation, destination string, sources ...string) CmdBitOp {
-	return CmdBitOp{newCmd[OneRes]("BITOP", cmdArgs([]any{operation, destination}, sources)...)}
+	q := rawCommand("BITOP")
+	q.words = slices.Concat([]string{operation, destination}, sources)
+	return CmdBitOp{cmdStrings[OneRes]{raw: q}}
 }
 
 // CmdBitField prepares ordered bitfield reads and writes.
@@ -80,16 +82,16 @@ func (c CmdBitField) Overflow(mode string) CmdBitField {
 
 // Exec returns subcommand results in order. Overflow with FAIL produces a null
 // item, reported by MGet with a false presence flag.
-func (c CmdBitField) rawCmd() CmdRaw {
-	return CmdRaw{cmd: "BITFIELD", args: cmdArgs([]any{c.key}, c.ops)}
+func (c CmdBitField) rawCmd() command {
+	return command{cmd: "BITFIELD", args: cmdArgs([]any{c.key}, c.ops)}
 }
 
 func (c CmdBitField) Exec(ex Executor) MGetRes {
-	return (cmdSpec[MGetRes]{raw: c.rawCmd()}).Exec(ex)
+	return MGetRes{cmdReply{base: c.rawCmd().exec(baseCtx(), ex)}}
 }
 
 func (c CmdBitField) ExecWithCtx(ctx context.Context, ex Executor) MGetRes {
-	return (cmdSpec[MGetRes]{raw: c.rawCmd()}).ExecWithCtx(ctx, ex)
+	return MGetRes{cmdReply{base: c.rawCmd().exec(ctx, ex)}}
 }
 
 func (c CmdBitField) Send(conn Conn) error {
@@ -111,16 +113,16 @@ func (c CmdBitFieldRO) Get(encoding string, offset any) CmdBitFieldRO {
 	return c
 }
 
-func (c CmdBitFieldRO) rawCmd() CmdRaw {
-	return CmdRaw{cmd: "BITFIELD_RO", args: cmdArgs([]any{c.key}, c.ops)}
+func (c CmdBitFieldRO) rawCmd() command {
+	return command{cmd: "BITFIELD_RO", args: cmdArgs([]any{c.key}, c.ops)}
 }
 
 func (c CmdBitFieldRO) Exec(ex Executor) MGetRes {
-	return (cmdSpec[MGetRes]{raw: c.rawCmd()}).Exec(ex)
+	return MGetRes{cmdReply{base: c.rawCmd().exec(baseCtx(), ex)}}
 }
 
 func (c CmdBitFieldRO) ExecWithCtx(ctx context.Context, ex Executor) MGetRes {
-	return (cmdSpec[MGetRes]{raw: c.rawCmd()}).ExecWithCtx(ctx, ex)
+	return MGetRes{cmdReply{base: c.rawCmd().exec(ctx, ex)}}
 }
 
 func (c CmdBitFieldRO) Send(conn Conn) error {

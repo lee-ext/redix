@@ -133,32 +133,32 @@ func TestTakeBulkBytes(t *testing.T) {
 	t.Cleanup(conn.Close)
 
 	result := Cmd.Get("key").Exec(conn)
-	frame := result.base.data.raw
+	owned := result.base.data.raw
 	value, present, err := result.Take[[]byte]()
 	check.Require.NoError(t, err)
 	check.Require.True(t, present)
 	check.Require.Equal(t, []byte(payload), value)
-	check.Require.True(t, &frame[len("$5\r\n")] == &value[0], "want identical pointers")
+	check.Require.True(t, &owned[0] == &value[0], "want identical pointers")
 	check.Require.Equal(t, len(value), cap(value))
 	_, _, err = result.Get[[]byte]()
 	check.Require.ErrorIs(t, err, ErrResultRead)
 	value[0] = 'b'
 
 	raw := Cmd.Raw("get", "key").ExecWithCtx(t.Context(), conn)
-	frame = raw.data.raw
+	owned = raw.data.raw
 	value, present, err = raw.Take[[]byte]()
 	check.Require.NoError(t, err)
 	check.Require.True(t, present)
 	check.Require.Equal(t, []byte(payload), value)
-	check.Require.True(t, &frame[len("$5\r\n")] == &value[0], "want identical pointers")
+	check.Require.True(t, &owned[0] == &value[0], "want identical pointers")
 	check.Require.Equal(t, _ResRead, raw.state)
 
 	other := Cmd.GetDel("key").Exec(conn)
-	frame = other.base.data.raw
+	owned = other.base.data.raw
 	value, _, err = other.Take[[]byte]()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, []byte(payload), value)
-	check.Require.True(t, &frame[len("$5\r\n")] == &value[0], "want identical pointers")
+	check.Require.True(t, &owned[0] == &value[0], "want identical pointers")
 
 	getRes := Cmd.Get("empty").Exec(conn)
 	value, present, err = getRes.Take[[]byte]()
@@ -182,12 +182,12 @@ func TestTakeBulkBytes(t *testing.T) {
 	pipe, err := Pipe.Batch(Cmd.JSONGet("key", "$"), Cmd.Echo("message")).Send(conn)
 	check.Require.NoError(t, err)
 	first := pipe.Receive()
-	frame = first.data.raw
+	owned = first.data.raw
 	value, present, err = first.Take[[]byte]()
 	check.Require.NoError(t, err)
 	check.Require.True(t, present)
 	check.Require.Equal(t, []byte(payload), value)
-	check.Require.True(t, &frame[len("$5\r\n")] == &value[0], "want identical pointers")
+	check.Require.True(t, &owned[0] == &value[0], "want identical pointers")
 	value[0] = 'b'
 	second := pipe.Receive()
 	secondValue, present, err := second.Take[[]byte]()
@@ -200,28 +200,27 @@ func TestTakeBulkBytes(t *testing.T) {
 
 func TestTakeBulkString(t *testing.T) {
 	const payload = "a\r\n\x00\xff"
-	const header = "$5\r\n"
-	const bulk = header + payload + "\r\n"
+	const bulk = "$5\r\n" + payload + "\r\n"
 	conn, err := borrowTestConn(baseCtx(), "tcp", "", dialTestConn("%1\r\n+proto\r\n:3\r\n"+bulk+bulk+"$0\r\n\r\n_\r\n", io.Discard))
 	check.Require.NoError(t, err)
 
 	result := Cmd.Get("key").Exec(conn)
-	frame := result.base.data.raw
+	owned := result.base.data.raw
 	text, present, err := result.Take[string]()
 	check.Require.NoError(t, err)
 	check.Require.True(t, present)
 	check.Require.Equal(t, payload, text)
-	check.Require.True(t, &frame[len(header)] == unsafe.StringData(text), "want identical pointers")
+	check.Require.True(t, &owned[0] == unsafe.StringData(text), "want identical pointers")
 	_, _, err = result.Get[[]byte]()
 	check.Require.ErrorIs(t, err, ErrResultRead)
 
 	other := Cmd.GetDel("key").Exec(conn)
-	frame = other.base.data.raw
+	owned = other.base.data.raw
 	otherText, present, err := other.Take[string]()
 	check.Require.NoError(t, err)
 	check.Require.True(t, present)
 	check.Require.Equal(t, payload, otherText)
-	check.Require.True(t, &frame[len(header)] == unsafe.StringData(otherText), "want identical pointers")
+	check.Require.True(t, &owned[0] == unsafe.StringData(otherText), "want identical pointers")
 
 	getRes := Cmd.Get("empty").Exec(conn)
 	empty, present, err := getRes.Take[string]()

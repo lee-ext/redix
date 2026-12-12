@@ -14,6 +14,9 @@ func testData(reply any) Value {
 func appendTestData(raw []byte, reply any) []byte {
 	switch value := reply.(type) {
 	case Value:
+		if value.arrayOffsets == &_BulkPayload {
+			return appendTestData(raw, value.raw)
+		}
 		return append(raw, value.raw...)
 	case nil:
 		return append(raw, _NullData.raw...)

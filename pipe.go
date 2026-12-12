@@ -14,30 +14,47 @@ var Pipe _PipeAPI
 
 // PipeCmd is a command builder that can be added to a batch.
 type PipeCmd interface {
-	rawCmd() CmdRaw
+	rawCmd() command
 }
+
+// prepared marks builders that do not allocate when rawCmd is called again.
+func (CmdRaw) prepared()         {}
+func (typedCmd[R, C]) prepared() {}
+func (CmdSet) prepared()         {}
 
 // Pipeline holds an ordered batch of Redis commands.
 type Pipeline struct {
-	cmds []CmdRaw
-	err  error
+	cmds    []PipeCmd
+	err     error
+	sendErr error
 }
 
 // Batch captures the commands and options. Keep mutable argument values stable
 // while the batch is sent.
 func (_PipeAPI) Batch(cmds ...PipeCmd) Pipeline {
-	raw := make([]CmdRaw, len(cmds))
+	p := Pipeline{cmds: make([]PipeCmd, len(cmds))}
 	for i, cmd := range cmds {
 		value := reflect.ValueOf(cmd)
 		if cmd == nil || (value.Kind() == reflect.Pointer && value.IsNil()) {
 			return Pipeline{err: fmt.Errorf("redix: pipe command %d: nil command", i+1)}
 		}
-		raw[i] = cmd.rawCmd()
-		if raw[i].cmd == "" {
+		q := cmd.rawCmd()
+		if q.cmd == "" {
 			return Pipeline{err: fmt.Errorf("redix: pipe command %d: empty command", i+1)}
 		}
+		if q.info.pubSub && p.sendErr == nil {
+			p.sendErr = fmt.Errorf("redix: pipe command %d (%s): %w", i+1, q.cmd, _ErrPubSubCmd)
+		}
+		// Immutable builder values are already captured by their interfaces.
+		// Snapshot pointers and external wrappers (which may embed pointers).
+		// For other builders assemble the argument list only once.
+		if _, ok := cmd.(interface{ prepared() }); ok && value.Type().PkgPath() == reflect.TypeFor[CmdRaw]().PkgPath() {
+			p.cmds[i] = cmd
+		} else {
+			p.cmds[i] = q
+		}
 	}
-	return Pipeline{cmds: raw}
+	return p
 }
 
 // Send writes and flushes the batch on conn.
@@ -59,13 +76,12 @@ func (p Pipeline) SendWithCtx(ctx context.Context, conn Conn) (*PipeReceiver, er
 		return nil, err
 	}
 
-	for i, cmd := range p.cmds {
-		if err := checkCmd(cmd.cmd); err != nil {
-			return nil, fmt.Errorf("redix: pipe command %d (%s): %w", i+1, cmd.cmd, err)
-		}
+	if p.sendErr != nil {
+		return nil, p.sendErr
 	}
-	for i, cmd := range p.cmds {
-		if err := conn.sendWithCtx(ctx, cmd.cmd, cmd.args...); err != nil {
+	for i, item := range p.cmds {
+		cmd := item.rawCmd()
+		if err := conn.sendWithCtx(ctx, cmd); err != nil {
 			if i > 0 {
 				conn.abort(err)
 			}

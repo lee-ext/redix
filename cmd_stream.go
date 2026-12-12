@@ -1,5 +1,7 @@
 package redix
 
+import "slices"
+
 // StreamRowsRes decodes stream entries or per-stream batches.
 type StreamRowsRes struct{ cmdReply }
 
@@ -91,10 +93,10 @@ func (c CmdXAdd) MinIDApprox(id string) CmdXAdd { return c.WithOpt("MINID", "~",
 func (c CmdXAdd) Limit(count int64) CmdXAdd { return c.WithOpt("LIMIT", count) }
 
 // CmdXLen prepares XLEN.
-type CmdXLen struct{ cmdSpec[OneRes] }
+type CmdXLen struct{ cmdKey[OneRes] }
 
 func (_CmdAPI) XLen(key string) CmdXLen {
-	return CmdXLen{newCmd[OneRes]("XLEN", key)}
+	return CmdXLen{newKeyCmd[OneRes]("XLEN", key)}
 }
 
 // CmdXRange prepares XRANGE.
@@ -126,17 +128,18 @@ func (_CmdAPI) XReadGroup(group, consumer string, args ...any) CmdXReadGroup {
 }
 
 // CmdXAck prepares XACK.
-type CmdXAck struct{ cmdSpec[OneRes] }
+type CmdXAck struct{ cmdStrings[OneRes] }
 
 func (_CmdAPI) XAck(key, group string, ids ...string) CmdXAck {
-	return CmdXAck{newCmd[OneRes]("XACK", cmdArgs([]any{key, group}, ids)...)}
+	q := command{cmd: "XACK", key: key, flags: _CmdKey, words: slices.Concat([]string{group}, ids)}
+	return CmdXAck{cmdStrings[OneRes]{raw: q}}
 }
 
 // CmdXDel prepares XDEL.
-type CmdXDel struct{ cmdSpec[OneRes] }
+type CmdXDel struct{ cmdStrings[OneRes] }
 
 func (_CmdAPI) XDel(key string, ids ...string) CmdXDel {
-	return CmdXDel{newCmd[OneRes]("XDEL", cmdArgs([]any{key}, ids)...)}
+	return CmdXDel{newKeyStringsCmd[OneRes]("XDEL", key, ids...)}
 }
 
 // CmdXTrim prepares XTRIM.

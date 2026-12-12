@@ -17,6 +17,8 @@ var (
 	_RespCRLF              = []byte{'\r', '\n'}
 	_RespStreamEnd         = []byte{'.', '\r', '\n'}
 	_RespChunkedBlobHeader = []byte{'$', '?', '\r', '\n'}
+	// A distinct address marks an unframed bulk payload without growing Value.
+	_BulkPayload [3]uint32
 )
 
 // Value is a read-only view of a reply or one nested element. It keeps the
@@ -24,7 +26,7 @@ var (
 // Use Get, MGet, tuple or map methods repeatedly. Take requires exclusive access.
 type Value struct {
 	raw          []byte
-	arrayOffsets *[3]uint32 // A map entry's key and value boundaries in raw.
+	arrayOffsets *[3]uint32 // A map entry's boundaries, or &_BulkPayload.
 }
 
 // arrayView is an indexed view of reply elements.
@@ -50,6 +52,11 @@ func (v Value) indexItems(kind DataKind) (arrayView, error) {
 	if v.arrayOffsets != nil {
 		return arrayView{raw: v.raw, offsets: v.arrayOffsets[:]}, nil
 	}
+	return v.indexItemsInto(kind, nil)
+}
+
+// The view borrows offsets until the caller finishes decoding its elements.
+func (v Value) indexItemsInto(kind DataKind, offsets []uint32) (arrayView, error) {
 	if uint64(len(v.raw)) > math.MaxUint32 {
 		return arrayView{}, protocolError("RESP array exceeds index range")
 	}
@@ -62,7 +69,11 @@ func (v Value) indexItems(kind DataKind) (arrayView, error) {
 		return arrayView{}, protocolError("truncated RESP array")
 	}
 
-	offsets := make([]uint32, 1, max(count, 0)+1)
+	if n := max(count, 0) + 1; cap(offsets) < n {
+		offsets = make([]uint32, 1, n)
+	} else {
+		offsets = offsets[:1]
+	}
 	offsets[0] = uint32(len(v.raw) - len(remaining))
 	for i := 0; i < count || count == _Resp3Streamed; i++ {
 		if count == _Resp3Streamed && bytes.HasPrefix(remaining, _RespStreamEnd) {
@@ -116,16 +127,24 @@ func (a arrayView) slice(start, end int) arrayView {
 	return arrayView{raw: a.raw, offsets: a.offsets[start : end+1]}
 }
 
-// bulkData copies a payload into a complete, caller-independent RESP frame.
-func bulkData(payload []byte) Value {
+// appendTo restores the RESP header and terminator for a standalone bulk
+// string when combining pending replies into an array.
+func (v Value) appendTo(frame *respFrame) {
+	if v.arrayOffsets != &_BulkPayload {
+		frame.append(v.raw)
+		return
+	}
 	var scratch [24]byte
 	scratch[0] = '$'
-	header := strconv.AppendInt(scratch[:1], int64(len(payload)), 10)
-	header = append(header, _RespCRLF...)
-	raw := make([]byte, 0, len(header)+len(payload)+len(_RespCRLF))
-	raw = append(raw, header...)
-	raw = append(raw, payload...)
-	return Value{raw: append(raw, _RespCRLF...)}
+	header := strconv.AppendInt(scratch[:1], int64(len(v.raw)), 10)
+	frame.append(append(header, _RespCRLF...))
+	frame.append(v.raw)
+	frame.append(_RespCRLF)
+}
+
+// bulkData takes ownership of a non-nil payload without its RESP framing.
+func bulkData(payload []byte) Value {
+	return Value{raw: payload, arrayOffsets: &_BulkPayload}
 }
 
 func convertPayload[T RedisType](payload []byte) (T, error) {
@@ -151,7 +170,9 @@ func convertPayload[T RedisType](payload []byte) (T, error) {
 	case GeoPos:
 		value, err = GeoPos{}, (Value{}).convErr(KindBulkStr, "array")
 	case Value:
-		value = bulkData(payload)
+		raw := make([]byte, len(payload))
+		copy(raw, payload)
+		value = bulkData(raw)
 	default:
 		panic("redix: missing RedisType converter")
 	}
@@ -237,6 +258,9 @@ func (k DataKind) String() string {
 // Kind reports the RESP type. The zero Value value has kind KindInvalid.
 func (v Value) Kind() DataKind {
 	if v.arrayOffsets != nil {
+		if v.arrayOffsets == &_BulkPayload {
+			return KindBulkStr
+		}
 		return KindArray
 	}
 	if len(v.raw) == 0 {
@@ -261,7 +285,7 @@ func (v Value) Kind() DataKind {
 // Len returns the number of immediate children. Each map entry counts as one
 // child, and scalar values have no children.
 func (v Value) Len() int {
-	if v.arrayOffsets != nil {
+	if v.arrayOffsets != nil && v.arrayOffsets != &_BulkPayload {
 		return len(v.arrayOffsets) - 1
 	}
 	kind := v.Kind()
@@ -605,7 +629,7 @@ func (v Value) transferString() (string, error) {
 }
 
 func (v Value) ownedPayload(payload []byte) []byte {
-	if bytes.HasPrefix(v.raw, _RespChunkedBlobHeader) {
+	if v.arrayOffsets != &_BulkPayload && bytes.HasPrefix(v.raw, _RespChunkedBlobHeader) {
 		return payload // The chunks were already copied into a new buffer.
 	}
 	return bytes.Clone(payload)
@@ -701,8 +725,11 @@ func (v Value) convErr(kind DataKind, target string) error {
 	}
 }
 
-// payload extracts a scalar's contents from its complete RESP frame.
+// payload returns a scalar's contents, unwrapping its RESP frame if present.
 func (v Value) payload(kind DataKind) ([]byte, error) {
+	if v.arrayOffsets == &_BulkPayload {
+		return v.raw, nil
+	}
 	if kind != KindBulkStr && kind != KindBulkErr && kind != KindVerbatimStr {
 		line, ok := bytes.CutSuffix(v.raw[1:], _RespCRLF)
 		if !ok {

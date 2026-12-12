@@ -99,13 +99,13 @@ func (c CmdScript) ExecWithCtx(ctx context.Context, ex Executor) BaseRes {
 		defer conn.Close()
 	}
 	args := script.args(script.hash, c.args)
-	reply, err := conn.exec(ctx, "EVALSHA", args...)
+	reply, err := conn.exec(ctx, rawCommand("EVALSHA", args...))
 	if err != nil && strings.HasPrefix(err.Error(), "NOSCRIPT ") {
 		if log := debugLogger(ctx); log != nil {
 			log.DebugContext(ctx, "redix: script fallback", "reason", "NOSCRIPT")
 		}
 		args[0] = script.src
-		return newBaseRes(conn.exec(ctx, "EVAL", args...))
+		return newBaseRes(conn.exec(ctx, rawCommand("EVAL", args...)))
 	}
 	return newBaseRes(reply, err)
 }
@@ -118,23 +118,23 @@ func (c CmdScript) Send(conn Conn) error {
 	return c.rawCmd().Send(conn)
 }
 
-func (c CmdScript) rawCmd() CmdRaw {
+func (c CmdScript) rawCmd() command {
 	if c.script == nil {
-		return CmdRaw{}
+		return command{}
 	}
-	return CmdRaw{cmd: "EVAL", args: c.script.args(c.script.src, c.args)}
+	return rawCommand("EVAL", c.script.args(c.script.src, c.args)...)
 }
 
 // SendHash evaluates the script without waiting for the reply. The script is
 // evaluated with the EVALSHA command. The application must ensure that the
 // script is loaded by a previous call to Send, Cmd.Eval, or Load.
 func (s *LuaScript) SendHash(q Conn, keysAndArgs ...any) error {
-	return (CmdRaw{cmd: "EVALSHA", args: s.args(s.hash, keysAndArgs)}).Send(q)
+	return rawCommand("EVALSHA", s.args(s.hash, keysAndArgs)...).Send(q)
 }
 
 // Send evaluates the script without waiting for the reply.
 func (s *LuaScript) Send(q Conn, keysAndArgs ...any) error {
-	return (CmdRaw{cmd: "EVAL", args: s.args(s.src, keysAndArgs)}).Send(q)
+	return rawCommand("EVAL", s.args(s.src, keysAndArgs)...).Send(q)
 }
 
 // Load loads the script without evaluating it.

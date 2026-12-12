@@ -3,6 +3,7 @@ package redix
 import (
 	"errors"
 	"fmt"
+	"sync"
 )
 
 // ErrResultRead means a result has been consumed or a Value has no reply left.
@@ -35,7 +36,7 @@ func (r *BaseRes) Err() error {
 }
 
 func newBaseRes(reply Value, err error) BaseRes {
-	if len(reply.raw) == 0 && err == nil {
+	if reply.raw == nil && err == nil {
 		err = _ErrNoConn
 	}
 	return BaseRes{state: _ResPending, data: reply, err: err}
@@ -322,13 +323,24 @@ func (v Value) flatArrayReply() (arrayView, error) {
 	return v.arrayReply()
 }
 
+const _MaxPooledOffsets = 8192 // 32 KiB of uint32 offsets.
+
+var _MGetOffsets = sync.Pool{New: func() any { return new([]uint32) }}
+
 // MGet returns new slices of elements and presence flags. Null items have
 // their zero value. MGet[Value] keeps embedded errors for per-item decoding.
 func (v Value) MGet[T RedisType]() ([]T, []bool, error) {
 	var values arrayView
 	var err error
-	if v.Kind() == KindSet {
-		values, err = v.indexItems(KindSet)
+	// Array and set elements retain only reply bytes. Map rows can retain
+	// their offsets through Value.arrayOffsets, so index those independently.
+	if kind := v.Kind(); v.arrayOffsets == nil && (kind == KindArray || kind == KindSet) {
+		offsets := _MGetOffsets.Get().(*[]uint32)
+		defer _MGetOffsets.Put(offsets)
+		values, err = v.indexItemsInto(kind, *offsets)
+		if cap(values.offsets) <= _MaxPooledOffsets {
+			*offsets = values.offsets[:0]
+		}
 	} else {
 		values, err = v.arrayReply()
 	}

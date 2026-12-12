@@ -8,11 +8,11 @@ import (
 )
 
 // exec follows redirects while selecting the initial node for a query.
-func (c *clusterConn) exec(ctx context.Context, cmd string, args ...any) (Value, error) {
-	return c.doQueryAtSlot(ctx, cmdSlot(cmd, args), c.unbound(), cmd, args...)
+func (c *clusterConn) exec(ctx context.Context, q command) (Value, error) {
+	return c.doQueryAtSlot(ctx, q.slot(), c.unbound(), &q)
 }
 
-func (c *clusterConn) doQueryAtSlot(ctx context.Context, slot int, followRedirects bool, cmd string, args ...any) (Value, error) {
+func (c *clusterConn) doQueryAtSlot(ctx context.Context, slot int, followRedirects bool, q *command) (Value, error) {
 	if ctx == nil {
 		ctx = baseCtx()
 	}
@@ -20,10 +20,10 @@ func (c *clusterConn) doQueryAtSlot(ctx context.Context, slot int, followRedirec
 		if err := ctx.Err(); err != nil {
 			return Value{}, err
 		}
-		return c.doCtx(ctx, slot, cmd, args...)
+		return c.doCtx(ctx, slot, q)
 	}
 	retry := retryConn{c: c, maxAttempts: 4, tryAgainDelay: 25 * time.Millisecond}
-	return retry.doWithCtx(ctx, slot, cmd, args...)
+	return retry.doWithCtx(ctx, slot, q)
 }
 
 type retryConn struct {
@@ -33,7 +33,7 @@ type retryConn struct {
 	tryAgainDelay time.Duration
 }
 
-func (rc *retryConn) doWithCtx(ctx context.Context, slot int, cmd string, args ...any) (Value, error) {
+func (rc *retryConn) doWithCtx(ctx context.Context, slot int, q *command) (Value, error) {
 	var askAddr string
 	var lastErr error
 	for attempt := 1; rc.maxAttempts <= 0 || attempt <= rc.maxAttempts; attempt++ {
@@ -44,10 +44,10 @@ func (rc *retryConn) doWithCtx(ctx context.Context, slot int, cmd string, args .
 		var err error
 		source := askAddr
 		if source == "" {
-			reply, err = rc.c.doCtx(ctx, slot, cmd, args...)
+			reply, err = rc.c.doCtx(ctx, slot, q)
 		} else {
 			var askErr error
-			reply, err, askErr = rc.c.doAsk(ctx, source, cmd, args...)
+			reply, err, askErr = rc.c.doAsk(ctx, source, q)
 			if askErr != nil {
 				return Value{}, askErr
 			}
@@ -106,7 +106,7 @@ func (rc *retryConn) doWithCtx(ctx context.Context, slot int, cmd string, args .
 	return Value{}, fmt.Errorf("redix: cluster too many attempts: %w", lastErr)
 }
 
-func (c *clusterConn) doAsk(ctx context.Context, addr, cmd string, args ...any) (reply Value, cmdErr, askErr error) {
+func (c *clusterConn) doAsk(ctx context.Context, addr string, q *command) (reply Value, cmdErr, askErr error) {
 	if ctx != nil && ctx.Err() != nil {
 		return Value{}, nil, ctx.Err()
 	}
@@ -145,7 +145,7 @@ func (c *clusterConn) doAsk(ctx context.Context, addr, cmd string, args ...any) 
 	if _, askErr = conn.do(ctx, "ASKING"); askErr != nil {
 		return Value{}, nil, askErr
 	}
-	reply, cmdErr = conn.exec(ctx, cmd, args...)
+	reply, cmdErr = conn.exec(ctx, *q)
 	return reply, cmdErr, nil
 }
 

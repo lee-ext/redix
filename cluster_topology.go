@@ -154,7 +154,7 @@ func (c *Cluster) getClusterSlots(addr string) ([]slotMapping, error) {
 	}
 	defer conn.Close()
 
-	reply, err := conn.exec(baseCtx(), "CLUSTER", "SLOTS")
+	reply, err := conn.exec(baseCtx(), rawCommand("CLUSTER", "SLOTS"))
 	if err != nil {
 		return nil, err
 	}

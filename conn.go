@@ -22,7 +22,6 @@ import (
 	"fmt"
 	"net"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 )
@@ -58,7 +57,7 @@ type Conn interface {
 	// ReadOnly enables replica routing before binding a cluster connection.
 	ReadOnly() error
 
-	exec(ctx context.Context, cmd string, args ...any) (Value, error)
+	exec(ctx context.Context, cmd command) (Value, error)
 	connWriterWithCtx
 	receiveWithCtx(ctx context.Context) (Value, error)
 	abort(err error)
@@ -69,15 +68,6 @@ var (
 	_ErrNotClusterConn = errors.New("redix: not a cluster connection")
 	_ErrNeedsConn      = errors.New("redix: command requires a borrowed connection")
 )
-
-func checkCmd(cmd string) error {
-	// One subscription command can produce multiple replies and misalign the pipeline.
-	switch strings.ToUpper(cmd) {
-	case "SUBSCRIBE", "PSUBSCRIBE", "SSUBSCRIBE", "UNSUBSCRIBE", "PUNSUBSCRIBE", "SUNSUBSCRIBE":
-		return _ErrPubSubCmd
-	}
-	return nil
-}
 
 // conn is the low-level implementation of connection
 type conn struct {
@@ -479,15 +469,54 @@ func (c *conn) writeFloat64(n float64) error {
 	return c.writeBytes(strconv.AppendFloat(c.numScratch[:0], n, 'g', -1, 64))
 }
 
-func (c *conn) writeCmd(cmd string, args []any) error {
-	if err := c.writeLen('*', 1+len(args)); err != nil {
+func (c *conn) writeCmd(q *command) error {
+	var options [3]string
+	words := q.stringArgs(&options)
+	if err := c.writeLen('*', 1+q.argCount(words)); err != nil {
 		return err
 	}
-	if err := c.writeString(cmd); err != nil {
+	if err := c.writeString(q.cmd); err != nil {
 		return err
 	}
-	for _, arg := range args {
+	if q.flags&_CmdKey != 0 {
+		if err := c.writeString(q.key); err != nil {
+			return err
+		}
+	}
+	if q.flags&_CmdSet != 0 {
+		if err := c.writeArg(q.value, true); err != nil {
+			return err
+		}
+	}
+	if q.flags&_CmdKeyCount != 0 {
+		if err := c.writeInt64(int64(len(words))); err != nil {
+			return err
+		}
+	}
+	if q.flags&_CmdWordsFirst != 0 {
+		if err := c.writeStrings(words); err != nil {
+			return err
+		}
+	}
+	for _, arg := range q.args {
 		if err := c.writeArg(arg, true); err != nil {
+			return err
+		}
+	}
+	if q.flags&_CmdWordsFirst == 0 && len(words) > 0 {
+		if err := c.writeStrings(words); err != nil {
+			return err
+		}
+	}
+	if q.flags&_SetWithTTL != 0 {
+		return c.writeInt64(q.ttl)
+	}
+	return nil
+}
+
+func (c *conn) writeStrings(words []string) error {
+	for _, word := range words {
+		if err := c.writeString(word); err != nil {
 			return err
 		}
 	}
@@ -527,6 +556,10 @@ func (c *conn) writeArg(arg any, argumentTypeOK bool) (err error) {
 }
 
 func (c *conn) Send(cmd string, args ...any) error {
+	return c.send(command{cmd: cmd, args: args})
+}
+
+func (c *conn) send(q command) error {
 	c.mu.Lock()
 	c.pending += 1
 	c.mu.Unlock()
@@ -535,7 +568,7 @@ func (c *conn) Send(cmd string, args ...any) error {
 			return c.fatal(err)
 		}
 	}
-	if err := c.writeCmd(cmd, args); err != nil {
+	if err := c.writeCmd(&q); err != nil {
 		return c.fatal(err)
 	}
 	return nil
@@ -553,8 +586,11 @@ func (c *conn) Flush() error {
 	return nil
 }
 
-func (c *conn) sendWithCtx(ctx context.Context, cmd string, args ...any) error {
-	return c.withCancel(ctx, func() error { return c.Send(cmd, args...) })
+func (c *conn) sendWithCtx(ctx context.Context, q command) error {
+	if ctx.Done() == nil {
+		return c.send(q)
+	}
+	return c.withCancel(ctx, func() error { return c.send(q) })
 }
 
 func (c *conn) flushWithCtx(ctx context.Context) error {
@@ -661,21 +697,28 @@ func (c *conn) receiveWithReadTimeout(timeout time.Duration) (reply Value, err e
 }
 
 func (c *conn) Do(cmd string, args ...any) (Value, error) {
-	return c.do(c.readTimeout, cmd, args...)
+	return c.do(c.readTimeout, command{cmd: cmd, args: args})
 }
 
 func (c *conn) DoCtx(ctx context.Context, cmd string, args ...any) (Value, error) {
+	return c.doCommand(ctx, command{cmd: cmd, args: args})
+}
+
+func (c *conn) doCommand(ctx context.Context, q command) (Value, error) {
+	if ctx == nil || ctx == baseCtx() {
+		return c.do(c.readTimeout, q)
+	}
 	timeout, err := c.readTimeoutFor(ctx)
 	if err != nil {
 		return Value{}, c.fatal(err)
 	}
 	if ctx.Done() == nil {
-		return c.do(timeout, cmd, args...)
+		return c.do(timeout, q)
 	}
 	var reply Value
 	err = c.withCancel(ctx, func() error {
 		var err error
-		reply, err = c.do(timeout, cmd, args...)
+		reply, err = c.do(timeout, q)
 		return err
 	})
 	if ctxErr := ctx.Err(); ctxErr != nil && errors.Is(err, ctxErr) {
@@ -692,9 +735,9 @@ func (c *conn) takePending() int {
 	return pending
 }
 
-func (c *conn) do(readTimeout time.Duration, cmd string, args ...any) (Value, error) {
+func (c *conn) do(readTimeout time.Duration, q command) (Value, error) {
 	pending := c.takePending()
-	if cmd == "" && pending == 0 {
+	if q.cmd == "" && pending == 0 {
 		return _NullData, nil
 	}
 
@@ -704,8 +747,8 @@ func (c *conn) do(readTimeout time.Duration, cmd string, args ...any) (Value, er
 		}
 	}
 
-	if cmd != "" {
-		if err := c.writeCmd(cmd, args); err != nil {
+	if q.cmd != "" {
+		if err := c.writeCmd(&q); err != nil {
 			return Value{}, c.fatal(err)
 		}
 	}
@@ -718,7 +761,7 @@ func (c *conn) do(readTimeout time.Duration, cmd string, args ...any) (Value, er
 		return Value{}, err
 	}
 
-	if cmd == "" {
+	if q.cmd == "" {
 		var frame respFrame
 		defer frame.release()
 		var scratch [24]byte
@@ -731,7 +774,7 @@ func (c *conn) do(readTimeout time.Duration, cmd string, args ...any) (Value, er
 				if err != nil {
 					return Value{}, c.fatal(err)
 				}
-				frame.append(reply.raw)
+				reply.appendTo(&frame)
 			} else if err := readRESPFrame(c.br, &frame, false, 0); err != nil {
 				return Value{}, c.fatal(err)
 			}

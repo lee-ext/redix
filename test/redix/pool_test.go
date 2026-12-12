@@ -51,30 +51,28 @@ func (c *poolTestConn) Close() error {
 
 func (c *poolTestConn) Err() error { return c.err }
 
+func (c *poolTestConn) doCommand(ctx context.Context, q command) (Value, error) {
+	if q.cmd == "ERR" {
+		c.err = q.args[0].(error)
+		q = rawCommand("PING")
+	}
+	if q.cmd != "" {
+		c.d.commands = append(c.d.commands, q.cmd)
+	}
+	return c.connWithCtx.doCommand(ctx, q)
+}
+
+func (c *poolTestConn) sendWithCtx(ctx context.Context, q command) error {
+	c.d.commands = append(c.d.commands, q.cmd)
+	return c.connWithCtx.sendWithCtx(ctx, q)
+}
+
 func (c *poolTestConn) Do(cmd string, args ...any) (Value, error) {
-	return c.do(c.connWithCtx.Do, cmd, args...)
+	return c.doCommand(baseCtx(), rawCommand(cmd, args...))
 }
 
 func (c *poolTestConn) DoCtx(ctx context.Context, cmd string, args ...any) (Value, error) {
-	return c.do(
-		func(cmd string, args ...any) (Value, error) {
-			return c.connWithCtx.DoCtx(ctx, cmd, args...)
-		},
-		cmd, args...)
-}
-
-func (c *poolTestConn) do(
-	fn func(cmd string, args ...any) (Value, error),
-	cmd string, args ...any,
-) (Value, error) {
-	if cmd == "ERR" {
-		c.err = args[0].(error)
-		cmd = "PING"
-	}
-	if cmd != "" {
-		c.d.commands = append(c.d.commands, cmd)
-	}
-	return fn(cmd, args...)
+	return c.doCommand(ctx, rawCommand(cmd, args...))
 }
 
 func (c *poolTestConn) Send(cmd string, args ...any) error {
@@ -335,10 +333,10 @@ func TestPoolReuse(t *testing.T) {
 
 	for i := 0; i < 10; i++ {
 		c1 := getPoolConn(p)
-		_, err := c1.exec(baseCtx(), "PING")
+		_, err := c1.exec(baseCtx(), rawCommand("PING"))
 		check.Require.NoError(t, err)
 		c2 := getPoolConn(p)
-		_, err = c2.exec(baseCtx(), "PING")
+		_, err = c2.exec(baseCtx(), rawCommand("PING"))
 		check.Require.NoError(t, err)
 		check.Require.NoError(t, c1.(*activeConn).close())
 		check.Require.NoError(t, c2.(*activeConn).close())
@@ -451,13 +449,13 @@ func TestPoolMaxIdle(t *testing.T) {
 
 	for i := 0; i < 10; i++ {
 		c1 := getPoolConn(p)
-		_, err := c1.exec(baseCtx(), "PING")
+		_, err := c1.exec(baseCtx(), rawCommand("PING"))
 		check.Require.NoError(t, err)
 		c2 := getPoolConn(p)
-		_, err = c2.exec(baseCtx(), "PING")
+		_, err = c2.exec(baseCtx(), rawCommand("PING"))
 		check.Require.NoError(t, err)
 		c3 := getPoolConn(p)
-		_, err = c3.exec(baseCtx(), "PING")
+		_, err = c3.exec(baseCtx(), rawCommand("PING"))
 		check.Require.NoError(t, err)
 		check.Require.NoError(t, c1.(*activeConn).close())
 		check.Require.NoError(t, c2.(*activeConn).close())
@@ -477,7 +475,7 @@ func TestPoolError(t *testing.T) {
 	defer p.Close()
 
 	c := getPoolConn(p)
-	_, err := c.exec(baseCtx(), "ERR", io.EOF)
+	_, err := c.exec(baseCtx(), rawCommand("ERR", io.EOF))
 	check.Require.NoError(t, err)
 	if c.Err() == nil {
 		t.Errorf("expected c.Err() != nil")
@@ -485,7 +483,7 @@ func TestPoolError(t *testing.T) {
 	c.Close()
 
 	c = getPoolConn(p)
-	_, err = c.exec(baseCtx(), "ERR", io.EOF)
+	_, err = c.exec(baseCtx(), rawCommand("ERR", io.EOF))
 	check.Require.NoError(t, err)
 	c.Close()
 
@@ -501,17 +499,17 @@ func TestPoolClose(t *testing.T) {
 	defer p.Close()
 
 	c1 := getPoolConn(p)
-	_, err := c1.exec(baseCtx(), "PING")
+	_, err := c1.exec(baseCtx(), rawCommand("PING"))
 	check.Require.NoError(t, err)
 	c2 := getPoolConn(p)
-	_, err = c2.exec(baseCtx(), "PING")
+	_, err = c2.exec(baseCtx(), rawCommand("PING"))
 	check.Require.NoError(t, err)
 	c3 := getPoolConn(p)
-	_, err = c3.exec(baseCtx(), "PING")
+	_, err = c3.exec(baseCtx(), rawCommand("PING"))
 	check.Require.NoError(t, err)
 
 	c1.Close()
-	if _, err := c1.exec(baseCtx(), "PING"); err == nil {
+	if _, err := c1.exec(baseCtx(), rawCommand("PING")); err == nil {
 		t.Errorf("expected error after connection closed")
 	}
 
@@ -522,7 +520,7 @@ func TestPoolClose(t *testing.T) {
 
 	d.check("after pool close", p, 3, 1, 1)
 
-	if _, err := c1.exec(baseCtx(), "PING"); err == nil {
+	if _, err := c1.exec(baseCtx(), rawCommand("PING")); err == nil {
 		t.Errorf("expected error after connection and pool closed")
 	}
 
@@ -531,7 +529,7 @@ func TestPoolClose(t *testing.T) {
 	d.check("after conn close", p, 3, 0, 0)
 
 	c1 = getPoolConn(p)
-	if _, err := c1.exec(baseCtx(), "PING"); err == nil {
+	if _, err := c1.exec(baseCtx(), rawCommand("PING")); err == nil {
 		t.Errorf("expected error after pool closed")
 	}
 }
@@ -552,7 +550,7 @@ func TestPoolClosedConn(t *testing.T) {
 	if err := c.Err(); err == nil {
 		t.Fatal("Err on closed connection did not return error")
 	}
-	if _, err := c.exec(baseCtx(), "PING"); err == nil {
+	if _, err := c.exec(baseCtx(), rawCommand("PING")); err == nil {
 		t.Fatal("Do on closed connection did not return error")
 	}
 	if err := c.Send("PING"); err == nil {
@@ -580,7 +578,7 @@ func TestPoolIdleTimeout(t *testing.T) {
 	defer SetNowFunc(time.Now)
 
 	c := getPoolConn(p)
-	_, err := c.exec(baseCtx(), "PING")
+	_, err := c.exec(baseCtx(), rawCommand("PING"))
 	check.Require.NoError(t, err)
 	c.Close()
 
@@ -589,7 +587,7 @@ func TestPoolIdleTimeout(t *testing.T) {
 	now = now.Add(p.IdleTimeout + 1)
 
 	c = getPoolConn(p)
-	_, err = c.exec(baseCtx(), "PING")
+	_, err = c.exec(baseCtx(), rawCommand("PING"))
 	check.Require.NoError(t, err)
 	c.Close()
 
@@ -610,7 +608,7 @@ func TestPoolMaxLifetime(t *testing.T) {
 	defer SetNowFunc(time.Now)
 
 	c := getPoolConn(p)
-	_, err := c.exec(baseCtx(), "PING")
+	_, err := c.exec(baseCtx(), rawCommand("PING"))
 	check.Require.NoError(t, err)
 	c.Close()
 
@@ -619,7 +617,7 @@ func TestPoolMaxLifetime(t *testing.T) {
 	now = now.Add(p.MaxConnLifetime + 1)
 
 	c = getPoolConn(p)
-	_, err = c.exec(baseCtx(), "PING")
+	_, err = c.exec(baseCtx(), rawCommand("PING"))
 	check.Require.NoError(t, err)
 	c.Close()
 
@@ -644,7 +642,7 @@ func TestPoolConcurrenSendReceive(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Receive() returned error %v", err)
 	}
-	_, err = c.exec(baseCtx(), "")
+	_, err = c.exec(baseCtx(), rawCommand(""))
 	if err != nil {
 		t.Fatalf("Do() returned error %v", err)
 	}
@@ -745,16 +743,16 @@ func TestPoolMaxActive(t *testing.T) {
 	defer p.Close()
 
 	c1 := getPoolConn(p)
-	_, err := c1.exec(baseCtx(), "PING")
+	_, err := c1.exec(baseCtx(), rawCommand("PING"))
 	check.Require.NoError(t, err)
 	c2 := getPoolConn(p)
-	_, err = c2.exec(baseCtx(), "PING")
+	_, err = c2.exec(baseCtx(), rawCommand("PING"))
 	check.Require.NoError(t, err)
 
 	d.check("1", p, 2, 2, 2)
 
 	c3 := getPoolConn(p)
-	if _, err := c3.exec(baseCtx(), "PING"); err != ErrPoolExhausted {
+	if _, err := c3.exec(baseCtx(), rawCommand("PING")); err != ErrPoolExhausted {
 		t.Errorf("expected pool exhausted")
 	}
 
@@ -764,7 +762,7 @@ func TestPoolMaxActive(t *testing.T) {
 	d.check("3", p, 2, 2, 1)
 
 	c3 = getPoolConn(p)
-	if _, err := c3.exec(baseCtx(), "PING"); err != nil {
+	if _, err := c3.exec(baseCtx(), rawCommand("PING")); err != nil {
 		t.Errorf("expected good channel, err=%v", err)
 	}
 	c3.Close()
@@ -783,10 +781,10 @@ func TestPoolWaitStats(t *testing.T) {
 	defer p.Close()
 
 	c1 := getPoolConn(p)
-	_, err := c1.exec(baseCtx(), "PING")
+	_, err := c1.exec(baseCtx(), rawCommand("PING"))
 	check.Require.NoError(t, err)
 	c2 := getPoolConn(p)
-	_, err = c2.exec(baseCtx(), "PING")
+	_, err = c2.exec(baseCtx(), rawCommand("PING"))
 	check.Require.NoError(t, err)
 
 	d.checkAll("1", p, 2, 2, 2, 0, 0)
@@ -800,7 +798,7 @@ func TestPoolWaitStats(t *testing.T) {
 	c3 := getPoolConn(p)
 	d.checkAll("2", p, 2, 2, 2, 1, time.Since(start))
 
-	if _, err := c3.exec(baseCtx(), "PING"); err != nil {
+	if _, err := c3.exec(baseCtx(), rawCommand("PING")); err != nil {
 		t.Errorf("expected good channel, err=%v", err)
 	}
 }
@@ -831,7 +829,7 @@ func TestPoolPubSubCleanup(t *testing.T) {
 	defer p.Close()
 
 	c := getPoolConn(p)
-	check.Require.NoError(t, c.sendWithCtx(baseCtx(), "SUBSCRIBE", "x"))
+	check.Require.NoError(t, c.sendWithCtx(baseCtx(), rawCommand("SUBSCRIBE", "x")))
 	c.Close()
 
 	want := []string{"SUBSCRIBE", "UNSUBSCRIBE", "PUNSUBSCRIBE", "ECHO"}
@@ -841,7 +839,7 @@ func TestPoolPubSubCleanup(t *testing.T) {
 	d.commands = nil
 
 	c = getPoolConn(p)
-	check.Require.NoError(t, c.sendWithCtx(baseCtx(), "PSUBSCRIBE", "x*"))
+	check.Require.NoError(t, c.sendWithCtx(baseCtx(), rawCommand("PSUBSCRIBE", "x*")))
 	c.Close()
 
 	want = []string{"PSUBSCRIBE", "UNSUBSCRIBE", "PUNSUBSCRIBE", "ECHO"}
@@ -861,9 +859,9 @@ func TestPoolTransactionCleanup(t *testing.T) {
 	defer p.Close()
 
 	c := getPoolConn(p)
-	_, err := c.exec(baseCtx(), "WATCH", "key")
+	_, err := c.exec(baseCtx(), rawCommand("WATCH", "key"))
 	check.Require.NoError(t, err)
-	_, err = c.exec(baseCtx(), "PING")
+	_, err = c.exec(baseCtx(), rawCommand("PING"))
 	check.Require.NoError(t, err)
 	c.Close()
 
@@ -874,11 +872,11 @@ func TestPoolTransactionCleanup(t *testing.T) {
 	d.commands = nil
 
 	c = getPoolConn(p)
-	_, err = c.exec(baseCtx(), "WATCH", "key")
+	_, err = c.exec(baseCtx(), rawCommand("WATCH", "key"))
 	check.Require.NoError(t, err)
-	_, err = c.exec(baseCtx(), "UNWATCH")
+	_, err = c.exec(baseCtx(), rawCommand("UNWATCH"))
 	check.Require.NoError(t, err)
-	_, err = c.exec(baseCtx(), "PING")
+	_, err = c.exec(baseCtx(), rawCommand("PING"))
 	check.Require.NoError(t, err)
 	c.Close()
 
@@ -889,11 +887,11 @@ func TestPoolTransactionCleanup(t *testing.T) {
 	d.commands = nil
 
 	c = getPoolConn(p)
-	_, err = c.exec(baseCtx(), "WATCH", "key")
+	_, err = c.exec(baseCtx(), rawCommand("WATCH", "key"))
 	check.Require.NoError(t, err)
-	_, err = c.exec(baseCtx(), "MULTI")
+	_, err = c.exec(baseCtx(), rawCommand("MULTI"))
 	check.Require.NoError(t, err)
-	_, err = c.exec(baseCtx(), "PING")
+	_, err = c.exec(baseCtx(), rawCommand("PING"))
 	check.Require.NoError(t, err)
 	c.Close()
 
@@ -904,13 +902,13 @@ func TestPoolTransactionCleanup(t *testing.T) {
 	d.commands = nil
 
 	c = getPoolConn(p)
-	_, err = c.exec(baseCtx(), "WATCH", "key")
+	_, err = c.exec(baseCtx(), rawCommand("WATCH", "key"))
 	check.Require.NoError(t, err)
-	_, err = c.exec(baseCtx(), "MULTI")
+	_, err = c.exec(baseCtx(), rawCommand("MULTI"))
 	check.Require.NoError(t, err)
-	_, err = c.exec(baseCtx(), "DISCARD")
+	_, err = c.exec(baseCtx(), rawCommand("DISCARD"))
 	check.Require.NoError(t, err)
-	_, err = c.exec(baseCtx(), "PING")
+	_, err = c.exec(baseCtx(), rawCommand("PING"))
 	check.Require.NoError(t, err)
 	c.Close()
 
@@ -921,13 +919,13 @@ func TestPoolTransactionCleanup(t *testing.T) {
 	d.commands = nil
 
 	c = getPoolConn(p)
-	_, err = c.exec(baseCtx(), "WATCH", "key")
+	_, err = c.exec(baseCtx(), rawCommand("WATCH", "key"))
 	check.Require.NoError(t, err)
-	_, err = c.exec(baseCtx(), "MULTI")
+	_, err = c.exec(baseCtx(), rawCommand("MULTI"))
 	check.Require.NoError(t, err)
-	_, err = c.exec(baseCtx(), "EXEC")
+	_, err = c.exec(baseCtx(), rawCommand("EXEC"))
 	check.Require.NoError(t, err)
-	_, err = c.exec(baseCtx(), "PING")
+	_, err = c.exec(baseCtx(), rawCommand("PING"))
 	check.Require.NoError(t, err)
 	c.Close()
 
@@ -943,7 +941,7 @@ func startGoroutines(p *Pool, cmd string, args ...any) chan error {
 	for i := 0; i < cap(errs); i++ {
 		go func() {
 			c := getPoolConn(p)
-			_, err := c.exec(baseCtx(), cmd, args...)
+			_, err := c.exec(baseCtx(), rawCommand(cmd, args...))
 			c.Close()
 			errs <- err
 		}()
@@ -992,7 +990,7 @@ func TestWaitPoolClose(t *testing.T) {
 	defer p.Close()
 
 	c := getPoolConn(p)
-	if _, err := c.exec(baseCtx(), "PING"); err != nil {
+	if _, err := c.exec(baseCtx(), rawCommand("PING")); err != nil {
 		t.Fatal(err)
 	}
 	start := time.Now()
@@ -1188,7 +1186,7 @@ func BenchmarkPoolGetPing(b *testing.B) {
 
 	for b.Loop() {
 		c = getPoolConn(&p)
-		if _, err := c.exec(baseCtx(), "PING"); err != nil {
+		if _, err := c.exec(baseCtx(), rawCommand("PING")); err != nil {
 			b.Fatal(err)
 		}
 		c.Close()

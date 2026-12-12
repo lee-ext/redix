@@ -7,7 +7,7 @@ import (
 
 const _Resp3Streamed = -1
 
-// readRESP3 reads one value or push and preserves its wire encoding.
+// readRESP3 reads one value or push.
 func readRESP3(reader *bufio.Reader) (Value, error) {
 	return readRESPReply(reader, true)
 }

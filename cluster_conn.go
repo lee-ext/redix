@@ -96,28 +96,43 @@ func (c *clusterConn) unbound() bool {
 	return c.rc == nil && c.err == nil
 }
 
-func cmdSlot(cmd string, args []any) int {
-	switch strings.ToUpper(cmd) {
-	case "FT.CREATE", "FT.SEARCH", "FT.INFO":
-		return -1 // The first argument names an index rather than a key.
-	case "TS.MGET", "TS.MRANGE", "TS.MREVRANGE", "TS.QUERYINDEX", "TS.QUERYLABELS":
-		return -1 // These commands select series by labels.
-	case "EVAL", "EVALSHA", "EVAL_RO", "EVALSHA_RO", "FCALL", "FCALL_RO":
+func (q *command) slot() int {
+	if q.info.route == _RouteNoKey {
+		return -1
+	}
+	if q.flags&_CmdKey != 0 {
+		return Slot(q.key)
+	}
+	if len(q.words) > 0 {
+		if q.info.route == _RouteBitOp {
+			if len(q.words) < 3 {
+				return -1
+			}
+			return Slot(q.words[1])
+		}
+		return Slot(q.words[0])
+	}
+	if q.flags&_CmdKeyCount != 0 {
+		return -1
+	}
+	args := q.args
+	switch q.info.route {
+	case _RouteScript:
 		if len(args) < 3 || !hasKeyCount(args[1]) {
 			return -1
 		}
 		args = args[2:]
-	case "LMPOP", "MSETEX", "TS.NRANGE", "TS.NREVRANGE":
+	case _RouteCounted:
 		if len(args) < 3 || !hasKeyCount(args[0]) {
 			return -1
 		}
 		args = args[1:]
-	case "BITOP":
+	case _RouteBitOp:
 		if len(args) < 3 {
 			return -1
 		}
 		args = args[1:]
-	case "XGROUP":
+	case _RouteXGroup:
 		if len(args) < 2 {
 			break
 		}
@@ -125,7 +140,7 @@ func cmdSlot(cmd string, args []any) int {
 		case "CREATE", "CREATECONSUMER", "DELCONSUMER", "DESTROY", "SETID":
 			args = args[1:]
 		}
-	case "XINFO":
+	case _RouteXInfo:
 		if len(args) < 2 {
 			return -1
 		}
@@ -204,19 +219,19 @@ func (c *clusterConn) connForExec(context.Context) (Conn, bool, error) {
 	return c, false, nil
 }
 
-func (c *clusterConn) doCtx(ctx context.Context, slot int, cmd string, args ...any) (Value, error) {
-	rc, err := c.bindCmd(ctx, slot, cmd, args)
+func (c *clusterConn) doCtx(ctx context.Context, slot int, q *command) (Value, error) {
+	rc, err := c.bindCmd(ctx, slot, q)
 	if rc == nil || err != nil {
 		return _NullData, err
 	}
-	reply, err := rc.exec(ctx, cmd, args...)
+	reply, err := rc.exec(ctx, *q)
 	c.observeMove(err)
 	return reply, err
 }
 
-func (c *clusterConn) bindCmd(ctx context.Context, slot int, cmd string, args []any) (*activeConn, error) {
+func (c *clusterConn) bindCmd(ctx context.Context, slot int, q *command) (*activeConn, error) {
 	// An empty command drains pending replies on an existing binding.
-	if cmd == "" && len(args) == 0 {
+	if q.cmd == "" && len(q.args) == 0 {
 		c.mu.Lock()
 		rc, err := c.rc, c.err
 		c.mu.Unlock()
@@ -228,18 +243,15 @@ func (c *clusterConn) bindCmd(ctx context.Context, slot int, cmd string, args []
 }
 
 func (c *clusterConn) Send(cmd string, args ...any) error {
-	if err := checkCmd(cmd); err != nil {
-		return err
-	}
-	return c.sendWithCtx(baseCtx(), cmd, args...)
+	return rawCommand(cmd, args...).Send(c)
 }
 
-func (c *clusterConn) sendWithCtx(ctx context.Context, cmd string, args ...any) error {
-	rc, _, err := c.bind(ctx, cmdSlot(cmd, args))
+func (c *clusterConn) sendWithCtx(ctx context.Context, q command) error {
+	rc, _, err := c.bind(ctx, q.slot())
 	if err != nil {
 		return err
 	}
-	return rc.sendWithCtx(ctx, cmd, args...)
+	return rc.sendWithCtx(ctx, q)
 }
 
 func (c *clusterConn) Receive() *BaseRes {

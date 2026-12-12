@@ -14,6 +14,11 @@ import (
 	"github.com/lee-ext/redix/test/check"
 )
 
+func cmdSlot(cmd string, args []any) int {
+	q := rawCommand(cmd, args...)
+	return q.slot()
+}
+
 func TestScriptCommandSlot(t *testing.T) {
 	const key = "lua:{orders}"
 	check.Require.Equal(t, Slot(key), cmdSlot("EVAL", []any{"return KEYS[1]", 1, key}))

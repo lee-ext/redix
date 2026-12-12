@@ -24,6 +24,14 @@ import (
 
 type contextDeadTestConn int
 
+func (cc contextDeadTestConn) doCommand(ctx context.Context, q command) (Value, error) {
+	if ctx == nil || ctx == baseCtx() {
+		return cc.Do(q.cmd, q.args...)
+	}
+	return cc.DoCtx(ctx, q.cmd, q.args...)
+}
+func (cc contextDeadTestConn) sendWithCtx(ctx context.Context, q command) error { return ctx.Err() }
+
 func (cc contextDeadTestConn) Do(string, ...any) (Value, error) {
 	return testData(int64(-1)), nil
 }

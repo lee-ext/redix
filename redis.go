@@ -32,6 +32,9 @@ func isServerError(err error) bool {
 
 // connWithCtx represents a physical connection held by a pool.
 type connWithCtx interface {
+	doCommand(context.Context, command) (Value, error)
+	sendWithCtx(context.Context, command) error
+
 	// Close closes the connection.
 	Close() error
 
@@ -61,18 +64,8 @@ type connWithCtx interface {
 var _ErrNoConn = errors.New("redix: no connection")
 
 type connWriterWithCtx interface {
-	sendWithCtx(context.Context, string, ...any) error
+	sendWithCtx(context.Context, command) error
 	flushWithCtx(context.Context) error
-}
-
-func sendConn(c connWithCtx, ctx context.Context, cmd string, args ...any) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if writer, ok := c.(connWriterWithCtx); ok && ctx.Done() != nil {
-		return writer.sendWithCtx(ctx, cmd, args...)
-	}
-	return c.Send(cmd, args...)
 }
 
 func flushConn(c connWithCtx, ctx context.Context) error {

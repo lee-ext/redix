@@ -25,11 +25,11 @@ func (r *JSONGetRes) GetJSON[T any]() (T, bool, error) {
 }
 
 // CmdJSONGet prepares JSON.GET. This API is experimental.
-type CmdJSONGet struct{ cmdSpec[JSONGetRes] }
+type CmdJSONGet struct{ cmdStrings[JSONGetRes] }
 
 // JSONGet reads JSON at the given paths. This API is experimental.
 func (_CmdAPI) JSONGet(key string, paths ...string) CmdJSONGet {
-	return CmdJSONGet{newCmd[JSONGetRes]("JSON.GET", cmdArgs([]any{key}, paths)...)}
+	return CmdJSONGet{newKeyStringsCmd[JSONGetRes]("JSON.GET", key, paths...)}
 }
 
 // CmdJSONSet prepares JSON.SET. This API is experimental.
@@ -58,32 +58,32 @@ func (c CmdJSONSet) XX() CmdJSONSet {
 	return c
 }
 
-func (c CmdJSONSet) rawCmd() CmdRaw {
+func (c CmdJSONSet) rawCmd() command {
 	args := make([]any, 3, 4)
 	args[0], args[1], args[2] = c.key, c.path, c.data
 	if c.condition != "" {
 		args = append(args, c.condition)
 	}
-	return CmdRaw{cmd: "JSON.SET", args: args}
+	return command{cmd: "JSON.SET", args: args}
 }
 
 // Exec executes JSON.SET and returns its status or a null reply.
 func (c CmdJSONSet) Exec(ex Executor) OneRes {
-	return (cmdSpec[OneRes]{raw: c.rawCmd()}).Exec(ex)
+	return OneRes{cmdReply{base: c.rawCmd().exec(baseCtx(), ex)}}
 }
 
 // ExecWithCtx executes JSON.SET with cancellation.
 func (c CmdJSONSet) ExecWithCtx(ctx context.Context, ex Executor) OneRes {
-	return (cmdSpec[OneRes]{raw: c.rawCmd()}).ExecWithCtx(ctx, ex)
+	return OneRes{cmdReply{base: c.rawCmd().exec(ctx, ex)}}
 }
 
 // Send buffers JSON.SET on conn.
 func (c CmdJSONSet) Send(conn Conn) error { return c.rawCmd().Send(conn) }
 
 // CmdJSONDel prepares JSON.DEL. This API is experimental.
-type CmdJSONDel struct{ cmdSpec[OneRes] }
+type CmdJSONDel struct{ cmdStrings[OneRes] }
 
 // JSONDel deletes matches at path. This API is experimental.
 func (_CmdAPI) JSONDel(key, path string) CmdJSONDel {
-	return CmdJSONDel{newCmd[OneRes]("JSON.DEL", key, path)}
+	return CmdJSONDel{newKeyStringsCmd[OneRes]("JSON.DEL", key, path)}
 }

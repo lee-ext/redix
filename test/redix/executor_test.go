@@ -50,6 +50,8 @@ func TestConcurrentExecutors(t *testing.T) {
 // executorBenchConn returns a fixed RESP null to isolate client-side overhead.
 type executorBenchConn struct{ contextDeadTestConn }
 
+func (executorBenchConn) doCommand(context.Context, command) (Value, error) { return _NullData, nil }
+
 func (executorBenchConn) Do(string, ...any) (Value, error) { return _NullData, nil }
 
 func TestPoolExecAllocs(t *testing.T) {

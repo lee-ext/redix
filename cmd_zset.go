@@ -98,16 +98,16 @@ func (_CmdAPI) ZRange(key string, start, stop any, options ...any) CmdZRange {
 	return CmdZRange{key: key, start: start, stop: stop, options: slices.Clone(options)}
 }
 
-func (c CmdZRange) rawCmd() CmdRaw {
-	return CmdRaw{cmd: "ZRANGE", args: cmdArgs([]any{c.key, c.start, c.stop}, c.options)}
+func (c CmdZRange) rawCmd() command {
+	return command{cmd: "ZRANGE", args: cmdArgs([]any{c.key, c.start, c.stop}, c.options)}
 }
 
 func (c CmdZRange) Exec(ex Executor) ScoredRes {
-	return (cmdSpec[ScoredRes]{raw: c.rawCmd()}).Exec(ex)
+	return ScoredRes{cmdReply{base: c.rawCmd().exec(baseCtx(), ex)}}
 }
 
 func (c CmdZRange) ExecWithCtx(ctx context.Context, ex Executor) ScoredRes {
-	return (cmdSpec[ScoredRes]{raw: c.rawCmd()}).ExecWithCtx(ctx, ex)
+	return ScoredRes{cmdReply{base: c.rawCmd().exec(ctx, ex)}}
 }
 
 func (c CmdZRange) Send(conn Conn) error {
@@ -135,10 +135,10 @@ func (_CmdAPI) ZRevRank(key string, member any) CmdZRevRank {
 }
 
 // CmdZCard prepares ZCARD.
-type CmdZCard struct{ cmdSpec[OneRes] }
+type CmdZCard struct{ cmdKey[OneRes] }
 
 func (_CmdAPI) ZCard(key string) CmdZCard {
-	return CmdZCard{newCmd[OneRes]("ZCARD", key)}
+	return CmdZCard{newKeyCmd[OneRes]("ZCARD", key)}
 }
 
 // CmdZCount prepares ZCOUNT.

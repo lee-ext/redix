@@ -123,12 +123,7 @@ func (s _StreamAPI) Ack(ex Executor, key, group string, ids ...string) (int64, e
 
 // AckWithCtx is like Ack with cancellation.
 func (s _StreamAPI) AckWithCtx(ctx context.Context, ex Executor, key, group string, ids ...string) (int64, error) {
-	args := make([]any, 2, 2+len(ids))
-	args[0], args[1] = key, group
-	for _, id := range ids {
-		args = append(args, id)
-	}
-	reply, err := execCmd(ctx, ex, "XACK", args...)
+	reply, err := Cmd.XAck(key, group, ids...).rawCmd().run(ctx, ex)
 	if err != nil {
 		return 0, err
 	}
@@ -452,13 +447,13 @@ func (s *StreamReceiver) Receive() ([]StreamBatch, error) {
 			if cursor.ID != "$" {
 				continue
 			}
-			args := []any{cursor.Key, "+", "-", "COUNT", 1}
+			q := rawCommand("XREVRANGE", cursor.Key, "+", "-", "COUNT", 1)
 			var data Value
 			var err error
 			if clustered {
-				data, err = cluster.doQueryAtSlot(s.ctx, slot, followRedirects, "XREVRANGE", args...)
+				data, err = cluster.doQueryAtSlot(s.ctx, slot, followRedirects, &q)
 			} else {
-				data, err = s.conn.exec(s.ctx, "XREVRANGE", args...)
+				data, err = s.conn.exec(s.ctx, q)
 			}
 			if err != nil {
 				return nil, err
@@ -474,7 +469,7 @@ func (s *StreamReceiver) Receive() ([]StreamBatch, error) {
 		}
 	}
 
-	args := make([]any, 0, 8+2*len(s.cursors))
+	args := make([]any, 0, 8)
 	if s.cmd == "XREADGROUP" {
 		args = append(args, "GROUP", s.group, s.consumer)
 	}
@@ -485,19 +480,18 @@ func (s *StreamReceiver) Receive() ([]StreamBatch, error) {
 		args = append(args, "BLOCK", streamMillis(max(block, 0)))
 	}
 	args = append(args, "STREAMS")
-	for _, cursor := range s.cursors {
-		args = append(args, cursor.Key)
-	}
-	for _, cursor := range s.cursors {
-		args = append(args, cursor.ID)
+	q := rawCommand(s.cmd, args...)
+	q.words = make([]string, 2*len(s.cursors))
+	for i, cursor := range s.cursors {
+		q.words[i], q.words[len(s.cursors)+i] = cursor.Key, cursor.ID
 	}
 
 	var reply Value
 	var err error
 	if clustered {
-		reply, err = cluster.doQueryAtSlot(s.ctx, slot, followRedirects, s.cmd, args...)
+		reply, err = cluster.doQueryAtSlot(s.ctx, slot, followRedirects, &q)
 	} else {
-		reply, err = s.conn.exec(s.ctx, s.cmd, args...)
+		reply, err = s.conn.exec(s.ctx, q)
 	}
 	if err != nil {
 		return nil, err

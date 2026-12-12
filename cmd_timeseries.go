@@ -1,5 +1,7 @@
 package redix
 
+import "slices"
+
 // TimeSeriesSampleRes decodes the latest sample returned by TS.GET. This API is experimental.
 type TimeSeriesSampleRes struct{ cmdReply }
 
@@ -96,21 +98,23 @@ func (_CmdAPI) TSCreateRule(source, destination, aggregator string, bucketDurati
 }
 
 // CmdTSDeleteRule prepares TS.DELETERULE. This API is experimental.
-type CmdTSDeleteRule struct{ cmdSpec[OneRes] }
+type CmdTSDeleteRule struct{ cmdStrings[OneRes] }
 
 // TSDeleteRule removes a compaction rule. This API is experimental.
 func (_CmdAPI) TSDeleteRule(source, destination string) CmdTSDeleteRule {
-	return CmdTSDeleteRule{newCmd[OneRes]("TS.DELETERULE", source, destination)}
+	return CmdTSDeleteRule{newKeyStringsCmd[OneRes]("TS.DELETERULE", source, destination)}
 }
 
 // CmdTSGet prepares TS.GET. This API is experimental.
-type CmdTSGet struct{ cmdSpec[TimeSeriesSampleRes] }
+type CmdTSGet struct {
+	cmdStrings[TimeSeriesSampleRes]
+}
 
 // TSGet reads the sample with the highest timestamp. Pass "LATEST" to include
 // the latest possibly partial compaction bucket.
 // This API is experimental.
 func (_CmdAPI) TSGet(key string, options ...string) CmdTSGet {
-	return CmdTSGet{newCmd[TimeSeriesSampleRes]("TS.GET", cmdArgs([]any{key}, options)...)}
+	return CmdTSGet{newKeyStringsCmd[TimeSeriesSampleRes]("TS.GET", key, options...)}
 }
 
 // CmdTSRange prepares TS.RANGE. This API is experimental.
@@ -147,21 +151,21 @@ func (_CmdAPI) TSRead(key string, timestamp any, options ...any) CmdTSRead {
 // Use BaseRes to decode the series, labels, and values.
 // This API is experimental.
 func (_CmdAPI) TSMGet(options ...any) CmdRaw {
-	return CmdRaw{cmd: "TS.MGET", args: cmdArgs(nil, options)}
+	return newRaw("TS.MGET", cmdArgs(nil, options)...)
 }
 
 // TSMRange reads a range across series matching the supplied FILTER. This API is experimental.
 func (_CmdAPI) TSMRange(from, to any, options ...any) CmdRaw {
-	return CmdRaw{cmd: "TS.MRANGE", args: cmdArgs([]any{from, to}, options)}
+	return newRaw("TS.MRANGE", cmdArgs([]any{from, to}, options)...)
 }
 
 // TSMRevRange reads a range across matching series in decreasing timestamp order. This API is experimental.
 func (_CmdAPI) TSMRevRange(from, to any, options ...any) CmdRaw {
-	return CmdRaw{cmd: "TS.MREVRANGE", args: cmdArgs([]any{from, to}, options)}
+	return newRaw("TS.MREVRANGE", cmdArgs([]any{from, to}, options)...)
 }
 
 // CmdTSNRange prepares TS.NRANGE. This API is experimental.
-type CmdTSNRange struct{ cmdSpec[TimeSeriesRowsRes] }
+type CmdTSNRange struct{ cmdStrings[TimeSeriesRowsRes] }
 
 // TSNRange reads a range across explicit keys and groups values by timestamp.
 // It requires Redis 8.10 or later. Cluster keys must share a slot.
@@ -171,45 +175,44 @@ func (_CmdAPI) TSNRange(keys []string, from, to any, options ...any) CmdTSNRange
 }
 
 // CmdTSNRevRange prepares TS.NREVRANGE. This API is experimental.
-type CmdTSNRevRange struct{ cmdSpec[TimeSeriesRowsRes] }
+type CmdTSNRevRange struct{ cmdStrings[TimeSeriesRowsRes] }
 
 // TSNRevRange is like TSNRange with timestamps in decreasing order. This API is experimental.
 func (_CmdAPI) TSNRevRange(keys []string, from, to any, options ...any) CmdTSNRevRange {
 	return CmdTSNRevRange{newTSNRange("TS.NREVRANGE", keys, from, to, options)}
 }
 
-func newTSNRange(command string, keys []string, from, to any, options []any) cmdSpec[TimeSeriesRowsRes] {
-	args := make([]any, 1, 3+len(keys)+len(options))
-	args[0] = len(keys)
-	for _, key := range keys {
-		args = append(args, key)
-	}
-	args = append(args, from, to)
-	return newCmd[TimeSeriesRowsRes](command, append(args, options...)...)
+func newTSNRange(cmd string, keys []string, from, to any, options []any) cmdStrings[TimeSeriesRowsRes] {
+	return cmdStrings[TimeSeriesRowsRes]{raw: command{
+		cmd: cmd, words: slices.Clone(keys), flags: _CmdWordsFirst | _CmdKeyCount,
+		args: cmdArgs([]any{from, to}, options),
+	}}
 }
 
 // CmdTSInfo prepares TS.INFO. This API is experimental.
-type CmdTSInfo struct{ cmdSpec[MapRes] }
+type CmdTSInfo struct{ cmdStrings[MapRes] }
 
 // TSInfo returns a series' metadata. Pass "DEBUG" for chunk details. This API is experimental.
 func (_CmdAPI) TSInfo(key string, options ...string) CmdTSInfo {
-	return CmdTSInfo{newCmd[MapRes]("TS.INFO", cmdArgs([]any{key}, options)...)}
+	return CmdTSInfo{newKeyStringsCmd[MapRes]("TS.INFO", key, options...)}
 }
 
 // CmdTSQueryIndex prepares TS.QUERYINDEX. This API is experimental.
-type CmdTSQueryIndex struct{ cmdSpec[MGetRes] }
+type CmdTSQueryIndex struct{ cmdStrings[MGetRes] }
 
 // TSQueryIndex lists series matching the filters. This API is experimental.
 func (_CmdAPI) TSQueryIndex(filters ...string) CmdTSQueryIndex {
-	return CmdTSQueryIndex{newCmd[MGetRes]("TS.QUERYINDEX", cmdArgs(nil, filters)...)}
+	return CmdTSQueryIndex{newStringsCmd[MGetRes]("TS.QUERYINDEX", filters)}
 }
 
 // CmdTSQueryLabels prepares TS.QUERYLABELS. This API is experimental.
-type CmdTSQueryLabels struct{ cmdSpec[MGetRes] }
+type CmdTSQueryLabels struct{ cmdStrings[MGetRes] }
 
 // TSQueryLabels lists label names with "LABELS", or values with "VALUES" and
 // a label name. Filters can follow. It requires Redis 8.10 or later.
 // This API is experimental.
 func (_CmdAPI) TSQueryLabels(subcommand string, args ...string) CmdTSQueryLabels {
-	return CmdTSQueryLabels{newCmd[MGetRes]("TS.QUERYLABELS", cmdArgs([]any{subcommand}, args)...)}
+	q := rawCommand("TS.QUERYLABELS")
+	q.words = slices.Concat([]string{subcommand}, args)
+	return CmdTSQueryLabels{cmdStrings[MGetRes]{raw: q}}
 }
