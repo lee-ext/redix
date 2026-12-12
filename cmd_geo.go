@@ -83,12 +83,12 @@ func (c CmdGeoSearch) rawCmd() CmdRaw {
 	return CmdRaw{cmd: "GEOSEARCH", args: cmdArgs([]any{c.key}, c.options)}
 }
 
-func (c CmdGeoSearch) Exec(conn Conn) GeoSearchRes {
-	return (cmdSpec[GeoSearchRes]{raw: c.rawCmd()}).Exec(conn)
+func (c CmdGeoSearch) Exec(ex Executor) GeoSearchRes {
+	return (cmdSpec[GeoSearchRes]{raw: c.rawCmd()}).Exec(ex)
 }
 
-func (c CmdGeoSearch) ExecWithCtx(ctx context.Context, conn Conn) GeoSearchRes {
-	return (cmdSpec[GeoSearchRes]{raw: c.rawCmd()}).ExecWithCtx(ctx, conn)
+func (c CmdGeoSearch) ExecWithCtx(ctx context.Context, ex Executor) GeoSearchRes {
+	return (cmdSpec[GeoSearchRes]{raw: c.rawCmd()}).ExecWithCtx(ctx, ex)
 }
 
 func (c CmdGeoSearch) Send(conn Conn) error {

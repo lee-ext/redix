@@ -4,6 +4,7 @@ package redix
 
 import (
 	"context"
+	"log/slog"
 	"net"
 	"strconv"
 	"strings"
@@ -28,6 +29,7 @@ func TestClusterStreamRetriesInitialMoved(t *testing.T) {
 
 func testClusterStreamRetriesInitialMoved(t *testing.T, cursorID string) {
 	t.Helper()
+	output := captureLogs(t, slog.LevelDebug)
 	const key = "events"
 	target := fixture.StartMockServer(t, func(cmd string, args ...string) any {
 		if cmd == "XREAD" {
@@ -56,6 +58,10 @@ func testClusterStreamRetriesInitialMoved(t *testing.T, cursorID string) {
 	cluster, err := DialCluster([]string{source.Addr}, DialProtocol(RESP2))
 	check.Require.NoError(t, err)
 	defer cluster.Close()
+	// Let the MOVED refresh finish before closing either mock server.
+	refreshed := make(chan error, 1)
+	cluster.LayoutRefresh = func(_, _ [HashSlots][]string) { refreshed <- nil }
+	cluster.BgError = func(_ BgErrorSrc, err error) { refreshed <- err }
 	conn, err := cluster.GetConn(t.Context())
 	check.Require.NoError(t, err)
 	defer conn.Close()
@@ -65,9 +71,17 @@ func testClusterStreamRetriesInitialMoved(t *testing.T, cursorID string) {
 	check.Require.Equal(t, 1, len(batches))
 	check.Require.Equal(t, 1, len(batches[0].Msgs))
 	check.Require.Equal(t, "1-0", batches[0].Msgs[0].ID)
+	select {
+	case err := <-refreshed:
+		check.Require.NoError(t, err)
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for MOVED refresh")
+	}
+	check.Require.Contains(t, output.take(), `"type":"MOVED"`)
 }
 
 func TestRetryConnAsk(t *testing.T) {
+	output := captureLogs(t, slog.LevelDebug)
 	var s *fixture.MockServer
 	var asking int32
 
@@ -110,16 +124,16 @@ func TestRetryConnAsk(t *testing.T) {
 	defer func() { _ = c.Close() }()
 	check.Require.NoError(t, c.Refresh(), "Refresh")
 
-	conn := getConn(c).conn
+	conn := getConn(c).(*clusterConn)
 
-	_, err := conn.Do("GET", "x")
+	_, err := conn.doOnce("GET", "x")
 	if check.Assert.Error(t, err, "GET without retry") {
 		re := parseRedir(err)
 		if check.Assert.NotNil(t, re, "parseRedir") {
 			check.Assert.Equal(t, "ASK", re.Type, "ASK")
 		}
 	}
-	check.Require.NoError(t, conn.Close())
+	check.Require.NoError(t, conn.close())
 
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
@@ -131,6 +145,10 @@ func TestRetryConnAsk(t *testing.T) {
 	check.Require.NoError(t, err)
 	check.Require.True(t, present)
 	check.Require.Equal(t, "ok", value)
+	logs := output.take()
+	check.Require.Contains(t, logs, `"msg":"redix: cluster refreshed"`)
+	check.Require.Contains(t, logs, `"type":"ASK"`)
+	check.Require.Contains(t, logs, `"slot":1234`)
 }
 
 func TestRetryConnAskDistinctServers(t *testing.T) {
@@ -213,6 +231,8 @@ func (c *askTestConn) DoCtx(_ context.Context, cmd string, _ ...any) (Value, err
 	return c.do(cmd)
 }
 
+func (*askTestConn) Do(string, ...any) (Value, error) { return nullData, nil }
+
 func (*askTestConn) Err() error { return nil }
 
 func (c *askTestConn) Close() error {
@@ -233,7 +253,7 @@ func TestRetryConnAskDiscardsCanceledTarget(t *testing.T) {
 		cancel()
 		return nullData, nil
 	}}
-	pool := &Pool{MaxIdle: 1, dialFn: func() (connWithCtx, error) { return target, nil }}
+	pool := &Pool{MaxIdle: 1, dialCtxFn: func(context.Context) (connWithCtx, error) { return target, nil }}
 	cluster := &Cluster{
 		CreatePool: func(addr string, _ ...DialOption) (*Pool, error) {
 			check.Require.Equal(t, targetAddr, addr)
@@ -241,8 +261,8 @@ func TestRetryConnAskDiscardsCanceledTarget(t *testing.T) {
 		},
 	}
 	t.Cleanup(func() { check.Require.NoError(t, cluster.Close()) })
-	conn := &clusterConn{cluster: cluster, rc: source, boundAddr: sourceAddr}
-	t.Cleanup(func() { check.Require.NoError(t, conn.Close()) })
+	conn := &clusterConn{cluster: cluster, rc: pooledTestConn(source), boundAddr: sourceAddr}
+	t.Cleanup(func() { check.Require.NoError(t, conn.close()) })
 
 	retry := retryConn{c: conn, maxAttempts: 2}
 	_, err := retry.doWithCtx(ctx, Slot("key"), "GET", "key")
@@ -251,11 +271,12 @@ func TestRetryConnAskDiscardsCanceledTarget(t *testing.T) {
 	check.Require.Zero(t, pool.ActiveCount())
 	check.Require.Zero(t, pool.IdleCount())
 	check.Require.False(t, source.closed)
-	check.Require.True(t, source == conn.rc, "want identical pointers")
+	check.Require.True(t, source == conn.rc.pc.c, "want identical pointers")
 	check.Require.Equal(t, sourceAddr, conn.boundAddr)
 }
 
 func TestRetryConnTryAgain(t *testing.T) {
+	output := captureLogs(t, slog.LevelDebug)
 	var s *fixture.MockServer
 	var tryagain int32
 
@@ -283,20 +304,22 @@ func TestRetryConnTryAgain(t *testing.T) {
 	defer func() { _ = c.Close() }()
 	check.Require.NoError(t, c.Refresh(), "Refresh")
 
-	conn := getConn(c).conn
-	defer func() { _ = conn.Close() }()
+	conn := getConn(c).(*clusterConn)
+	defer conn.Close()
 
-	_, err := conn.Do("GET", "x")
+	_, err := conn.doOnce("GET", "x")
 	if check.Assert.Error(t, err, "GET without retry") {
 		check.Assert.True(t, isTryAgain(err), "isTryAgain")
 	}
 
-	rc, err := newRetryConn(conn, 3, 1*time.Millisecond)
-	check.Require.NoError(t, err, "newRetryConn")
+	rc := newRetryConn(conn, 3, 1*time.Millisecond)
 	v, err := rc.Do("GET", "x")
 	if check.Assert.NoError(t, err, "GET with retry") {
 		check.Assert.Equal(t, []byte("ok"), testReplyValue(v), "expected result")
 	}
+	logs := output.take()
+	check.Require.Contains(t, logs, `"reason":"TRYAGAIN"`)
+	check.Require.Contains(t, logs, `"attempt":2`)
 }
 
 func testRetryConnTooManyAttempts(t *testing.T, ports []string) {
@@ -309,15 +332,14 @@ func testRetryConnTooManyAttempts(t *testing.T, ports []string) {
 	check.Require.NoError(t, c.Refresh(), "Refresh")
 
 	// create a connection and bind to key "a"
-	conn := getConn(c).conn
-	defer func() { _ = conn.Close() }()
-	check.Require.NoError(t, conn.(*clusterConn).bindKeys(baseCtx(), "a"), "Bind")
+	conn := getConn(c).(*clusterConn)
+	defer conn.Close()
+	check.Require.NoError(t, conn.BindWithCtx(baseCtx(), "a"), "Bind")
 
 	// wrap it in a newRetryConn with a single attempt allowed
-	rc, err := newRetryConn(conn, 1, 100*time.Millisecond)
-	check.Require.NoError(t, err, "newRetryConn")
+	rc := newRetryConn(conn, 1, 100*time.Millisecond)
 
-	_, err = rc.Do("SET", "b", "x")
+	_, err := rc.Do("SET", "b", "x")
 	if check.Assert.Error(t, err, "SET b") {
 		check.Assert.Contains(t, err.Error(), "too many attempts")
 	}
@@ -333,9 +355,9 @@ func testRetryConnMoved(t *testing.T, ports []string) {
 	check.Require.NoError(t, c.Refresh(), "Refresh")
 
 	// create a connection and bind to key "a"
-	conn := getConn(c).conn
-	defer func() { _ = conn.Close() }()
-	check.Require.NoError(t, conn.(*clusterConn).bindKeys(baseCtx(), "a"), "Bind")
+	conn := getConn(c).(*clusterConn)
+	defer conn.Close()
+	check.Require.NoError(t, conn.BindWithCtx(baseCtx(), "a"), "Bind")
 
 	// cluster's mapping for "a" should be 15495, "b" is 3300, check that
 	// the MOVED did update the mapping of "b", and did not touch "a"
@@ -346,7 +368,7 @@ func testRetryConnMoved(t *testing.T, ports []string) {
 	c.mu.Unlock()
 
 	// set key "b", which is on a different node (generates a MOVED) - this is NOT a newRetryConn
-	_, err := conn.Do("SET", "b", "x")
+	_, err := conn.doOnce("SET", "b", "x")
 	if check.Assert.Error(t, err, "SET b") {
 		re := parseRedir(err)
 		if check.Assert.NotNil(t, re, "parseRedir") {
@@ -362,8 +384,7 @@ func testRetryConnMoved(t *testing.T, ports []string) {
 	c.mu.Unlock()
 
 	// now wrap it in a newRetryConn
-	rc, err := newRetryConn(conn, 3, 100*time.Millisecond)
-	check.Require.NoError(t, err, "newRetryConn")
+	rc := newRetryConn(conn, 3, 100*time.Millisecond)
 
 	_, err = rc.Do("SET", "b", "x")
 	check.Assert.NoError(t, err, "SET b")
@@ -399,9 +420,8 @@ func testRetryConnTriggerRefreshes(t *testing.T, ports []string) {
 	}
 	defer func() { _ = c.Close() }()
 
-	conn := getConn(c).conn
-	conn, _ = newRetryConn(conn, 3, 100*time.Millisecond)
-	defer func() { _ = conn.Close() }()
+	conn := newRetryConn(getConn(c).(*clusterConn), 3, 100*time.Millisecond)
+	defer conn.Close()
 
 	// set keys from different slots served by different servers
 	// (a=15495, b=3300, abc=7638).
@@ -437,7 +457,7 @@ func testRetryConnTriggerRefreshes(t *testing.T, ports []string) {
 		check.Assert.Equal(t, int64(4), v)
 	}
 	// return the conn to the pool
-	check.Assert.NoError(t, conn.Close(), "Close conn")
+	check.Assert.NoError(t, conn.close(), "Close conn")
 
 	waitForClusterRefresh(c, nil)
 	<-done
@@ -457,10 +477,10 @@ func testRetryConnTriggerRefreshes(t *testing.T, ports []string) {
 	// verify the connections count from the servers
 	var clients int
 	for addr := range stats {
-		conn, err := c.getConnForAddr(baseCtx(), addr, false)
+		conn, err := c.getConnForAddr(baseCtx(), addr)
 		check.Require.NoError(t, err)
-		reply, err := conn.Do("CLIENT", "LIST", "TYPE", "normal")
-		closeErr := conn.Close()
+		reply, err := conn.exec(baseCtx(), "CLIENT", "LIST", "TYPE", "normal")
+		closeErr := conn.close()
 		check.Require.NoError(t, err)
 		check.Require.NoError(t, closeErr)
 		s, err := stringReply(reply)

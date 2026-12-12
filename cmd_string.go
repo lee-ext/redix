@@ -77,12 +77,12 @@ func (s CmdSet) rawCmd() CmdRaw {
 	return CmdRaw{cmd: "SET", args: args}
 }
 
-func (s CmdSet) Exec(conn Conn) OneRes {
-	return (cmdSpec[OneRes]{raw: s.rawCmd()}).Exec(conn)
+func (s CmdSet) Exec(ex Executor) OneRes {
+	return (cmdSpec[OneRes]{raw: s.rawCmd()}).Exec(ex)
 }
 
-func (s CmdSet) ExecWithCtx(ctx context.Context, conn Conn) OneRes {
-	return (cmdSpec[OneRes]{raw: s.rawCmd()}).ExecWithCtx(ctx, conn)
+func (s CmdSet) ExecWithCtx(ctx context.Context, ex Executor) OneRes {
+	return (cmdSpec[OneRes]{raw: s.rawCmd()}).ExecWithCtx(ctx, ex)
 }
 
 func (s CmdSet) Send(conn Conn) error {
@@ -202,13 +202,13 @@ func (c CmdMSetEx) rawCmd() CmdRaw {
 }
 
 // Exec returns 1 when all keys were written and 0 when the condition failed.
-func (c CmdMSetEx) Exec(conn Conn) OneRes {
-	return (cmdSpec[OneRes]{raw: c.rawCmd()}).Exec(conn)
+func (c CmdMSetEx) Exec(ex Executor) OneRes {
+	return (cmdSpec[OneRes]{raw: c.rawCmd()}).Exec(ex)
 }
 
 // ExecWithCtx executes the command with cancellation.
-func (c CmdMSetEx) ExecWithCtx(ctx context.Context, conn Conn) OneRes {
-	return (cmdSpec[OneRes]{raw: c.rawCmd()}).ExecWithCtx(ctx, conn)
+func (c CmdMSetEx) ExecWithCtx(ctx context.Context, ex Executor) OneRes {
+	return (cmdSpec[OneRes]{raw: c.rawCmd()}).ExecWithCtx(ctx, ex)
 }
 
 // Send writes the command to the connection's output buffer.

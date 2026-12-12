@@ -17,6 +17,9 @@ func TestPubSubPayloadConversions(t *testing.T) {
 	integer, err := msg.Get[int32]()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, int32(42), integer)
+	unsigned, err := msg.Get[uint32]()
+	check.Require.NoError(t, err)
+	check.Require.Equal(t, uint32(42), unsigned)
 	number, err := msg.Get[float64]()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, float64(42), number)
@@ -41,6 +44,8 @@ func TestPubSubPayloadConversions(t *testing.T) {
 	check.Require.Equal(t, []byte{}, empty)
 	_, err = (PubSubMsg{Data: []byte("2147483648")}).Get[int32]()
 	check.Require.ErrorIs(t, err, strconv.ErrRange)
+	_, err = (PubSubMsg{Data: []byte("4294967296")}).Get[uint32]()
+	check.Require.ErrorIs(t, err, strconv.ErrRange)
 }
 
 func TestQueryConnRejectsSubscriptionCommands(t *testing.T) {
@@ -54,7 +59,7 @@ func TestQueryConnRejectsSubscriptionCommands(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var written bytes.Buffer
-			query, err := DialCtx(t.Context(), "tcp", "", DialProtocol(tt.protocol), dialTestConn(tt.hello+"$2\r\nok\r\n", &written))
+			query, err := borrowTestConn(t.Context(), "tcp", "", DialProtocol(tt.protocol), dialTestConn(tt.hello+"$2\r\nok\r\n", &written))
 			check.Require.NoError(t, err)
 			t.Cleanup(query.Close)
 			written.Reset()
@@ -76,6 +81,16 @@ func TestQueryConnRejectsSubscriptionCommands(t *testing.T) {
 	}
 }
 
+func pubSubTestConn(t *testing.T, events string, wire io.Writer) Conn {
+	t.Helper()
+	raw, err := dial("tcp", "", DialProtocol(RESP2), dialTestConn(events, wire))
+	check.Require.NoError(t, err)
+	conn := pooledTestConn(raw)
+	// These scripted replies end before the pool's unsubscribe handshake.
+	t.Cleanup(func() { check.Require.NoError(t, conn.discard()) })
+	return conn
+}
+
 func TestPubSubSubscribeDefaults(t *testing.T) {
 	for cmd, subscribe := range map[string]func(Conn, ...string) (*PubSubReceiver, error){
 		"SUBSCRIBE":  PubSub.Subscribe,
@@ -84,9 +99,7 @@ func TestPubSubSubscribeDefaults(t *testing.T) {
 	} {
 		t.Run(cmd, func(t *testing.T) {
 			var wire bytes.Buffer
-			conn, err := Dial("tcp", "", DialProtocol(RESP2), dialTestConn("", &wire))
-			check.Require.NoError(t, err)
-			defer conn.Close()
+			conn := pubSubTestConn(t, "", &wire)
 
 			sub, err := subscribe(conn, "orders")
 			check.Require.NoError(t, err)
@@ -101,13 +114,10 @@ func TestPubSubReceiveEvents(t *testing.T) {
 		"*2\r\n+pong\r\n+ready\r\n" +
 		"*3\r\n+message\r\n+orders\r\n$2\r\n42\r\n" +
 		"*4\r\n+pmessage\r\n$0\r\n\r\n$0\r\n\r\n$2\r\n43\r\n"
-	conn, err := dial("tcp", "", DialProtocol(RESP2), dialTestConn(events, io.Discard))
-	check.Require.NoError(t, err)
+	conn := pubSubTestConn(t, events, io.Discard)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	handle := Conn{conn: conn}
-	defer handle.Close()
-	sub, err := PubSub.SubscribeWithCtx(ctx, handle, "orders")
+	sub, err := PubSub.SubscribeWithCtx(ctx, conn, "orders")
 	check.Require.NoError(t, err)
 	event, err := sub.Receive()
 	check.Require.NoError(t, err)

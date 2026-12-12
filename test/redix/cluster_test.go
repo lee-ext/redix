@@ -41,6 +41,29 @@ func TestClusterRedis(t *testing.T) {
 
 	t.Run("refresh", func(t *testing.T) { testClusterRefresh(t, ports) })
 	t.Run("typed queries", func(t *testing.T) { testClusterQueries(t, ports) })
+	t.Run("executor", func(t *testing.T) {
+		// A Cluster without a custom factory must use node pools too.
+		cluster := &Cluster{StartupNodes: ports}
+		defer cluster.Close()
+		check.Require.NoError(t, cluster.Refresh())
+		for _, key := range []string{"exec:{a}", "exec:{b}"} {
+			set := Cmd.Set(key, key).Exec(cluster)
+			_, _, err := set.Get[string]()
+			check.Require.NoError(t, err)
+			get := Cmd.Get(key).ExecWithCtx(t.Context(), cluster)
+			got, _, err := get.Get[string]()
+			check.Require.NoError(t, err)
+			check.Require.Equal(t, key, got)
+			del := Cmd.Raw("DEL", key).Exec(cluster)
+			check.Require.NoError(t, del.Err())
+		}
+		stats := cluster.Stats()
+		check.Require.True(t, len(stats) >= 2)
+		for _, node := range stats {
+			check.Require.Equal(t, 1, node.IdleCount)
+			check.Require.Equal(t, node.ActiveCount, node.IdleCount)
+		}
+	})
 	t.Run("RESP3", func(t *testing.T) {
 		cluster, err := DialCluster(ports, DialReadTimeout(2*time.Second))
 		check.Require.NoError(t, err)
@@ -97,7 +120,7 @@ func testClusterShardPubSub(t *testing.T, ports []string) {
 	sub, err := PubSub.SSubscribe(subConn, first, second)
 	check.Require.NoError(t, err)
 	defer func() {
-		if subConn.conn != nil {
+		if subConn != nil {
 			subConn.Close()
 		}
 	}()
@@ -130,15 +153,15 @@ func testClusterShardPubSub(t *testing.T, ports []string) {
 	check.Require.NoError(t, sub.Subscribe(second))
 	ack("subscribe", second, 1)
 	publish(1)
-	conn := subConn.conn.(*clusterConn)
-	previous := conn.rc.(*activeConn).pc.c
+	conn := subConn.(*clusterConn)
+	previous := conn.rc.pc.c
 	subConn.Close()
-	subConn = Conn{}
+	subConn = nil
 
 	query := getConn(cluster)
 	t.Cleanup(query.Close)
 	check.Require.NoError(t, query.Bind(first))
-	check.Require.True(t, previous == query.conn.(*clusterConn).rc.(*activeConn).pc.c, "want identical pointers")
+	check.Require.True(t, previous == query.(*clusterConn).rc.pc.c, "want identical pointers")
 	pingRes := Cmd.Raw("PING").Exec(query)
 	pong, _, err := pingRes.Get[string]()
 	check.Require.NoError(t, err)
@@ -245,6 +268,7 @@ func testClusterQueries(t *testing.T, ports []string) {
 	check.Require.Equal(t, "hello", value)
 	_, err = cmdOnBorrowed(getConn(cluster), "MGET", first, second)
 	check.Require.True(t, IsCrossSlot(err), "MGET across slots: %v", err)
+	waitForClusterRefresh(cluster, nil)
 }
 
 func TestClusterRedisWithReplica(t *testing.T) {
@@ -323,13 +347,13 @@ func testLayoutMovedWithReplica(t *testing.T, ports []string) {
 	}
 	defer func() { _ = c.Close() }()
 
-	conn := getConn(c).conn.(*clusterConn)
-	defer func() { _ = conn.Close() }()
+	conn := getConn(c).(*clusterConn)
+	defer conn.Close()
 
 	// Bind to the startup node before asking for a key in another node's slot.
 	_, _, err := conn.bind(baseCtx(), -1)
 	check.Require.NoError(t, err)
-	_, err = conn.Do("GET", "a")
+	_, err = conn.doOnce("GET", "a")
 	check.Require.ErrorContains(t, err, "MOVED")
 
 	// LayoutRefresh call might not have completed yet, so wait for the channel
@@ -389,19 +413,26 @@ func TestClusterRefreshAllFail(t *testing.T) {
 }
 
 func TestClusterNoNode(t *testing.T) {
-	c := &Cluster{}
+	failed := make(chan error, 1)
+	c := &Cluster{BgError: func(_ BgErrorSrc, err error) { failed <- err }}
 	defer func() { _ = c.Close() }()
 
-	conn := getConn(c).conn.(*clusterConn)
-	_, err := conn.Do("A")
+	conn := getConn(c).(*clusterConn)
+	_, err := conn.doOnce("A")
 	if check.Assert.Error(t, err, "Do") {
 		check.Assert.Contains(t, err.Error(), "failed to get a connection", "expected message")
 	}
-	if err := conn.bindKeys(baseCtx()); check.Assert.Error(t, err, "Bind without key") {
+	if err := conn.BindWithCtx(baseCtx()); check.Assert.Error(t, err, "Bind without key") {
 		check.Assert.Contains(t, err.Error(), "failed to get a connection", "expected message")
 	}
-	if err := conn.bindKeys(baseCtx(), "A"); check.Assert.Error(t, err, "Bind with key") {
+	if err := conn.BindWithCtx(baseCtx(), "A"); check.Assert.Error(t, err, "Bind with key") {
 		check.Assert.Contains(t, err.Error(), "failed to get a connection", "expected message")
+	}
+	select {
+	case err := <-failed:
+		check.Require.ErrorContains(t, err, "all nodes failed")
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for failed cluster refresh")
 	}
 }
 
@@ -411,8 +442,8 @@ func testClusterNeedsRefresh(t *testing.T, ports []string) {
 	}
 	defer func() { _ = c.Close() }()
 
-	conn := getConn(c).conn.(*clusterConn)
-	defer func() { _ = conn.Close() }()
+	conn := getConn(c).(*clusterConn)
+	defer conn.Close()
 
 	// at this point, no mapping is stored
 	c.mu.Lock()
@@ -425,7 +456,7 @@ func testClusterNeedsRefresh(t *testing.T, ports []string) {
 
 	// calling Do may or may not generate a MOVED error (it will get a
 	// random node, because no mapping is known yet)
-	_, _ = conn.Do("GET", "b")
+	_, _ = conn.doOnce("GET", "b")
 
 	waitForClusterRefresh(c, func() {
 		for i, v := range c.mapping {
@@ -447,16 +478,15 @@ func testClusterClose(t *testing.T, ports []string) {
 	check.Require.NoError(t, c.Refresh())
 
 	// get some connections before closing
-	connUnbound := getConn(c).conn
-	defer func() { _ = connUnbound.Close() }()
+	connUnbound := getConn(c).(*clusterConn)
+	defer connUnbound.Close()
 
-	connBound := getConn(c).conn.(*clusterConn)
-	defer func() { _ = connBound.Close() }()
-	_ = connBound.bindKeys(baseCtx(), "b")
+	connBound := getConn(c).(*clusterConn)
+	defer connBound.Close()
+	_ = connBound.BindWithCtx(baseCtx(), "b")
 
-	connRetry := getConn(c).conn
-	defer func() { _ = connRetry.Close() }()
-	connRetry, _ = newRetryConn(connRetry, 3, time.Millisecond)
+	connRetry := newRetryConn(getConn(c).(*clusterConn), 3, time.Millisecond)
+	defer connRetry.Close()
 
 	// close the cluster and check that all API works as expected
 	check.Assert.NoError(t, c.Close(), "Close")
@@ -464,22 +494,19 @@ func testClusterClose(t *testing.T, ports []string) {
 	if err := c.Close(); check.Assert.Error(t, err, "Close after Close") {
 		check.Assert.Contains(t, err.Error(), "redix: cluster closed", "expected message")
 	}
-	if conn := getConn(c).conn; check.Assert.Error(t, conn.Err(), "GetConn after Close") {
+	if conn := getConn(c).(*clusterConn); check.Assert.Error(t, conn.Err(), "GetConn after Close") {
 		check.Assert.Contains(t, conn.Err().Error(), "redix: cluster closed", "expected message")
-	}
-	if _, err := c.Dial(); check.Assert.Error(t, err, "Dial after Close") {
-		check.Assert.Contains(t, err.Error(), "redix: cluster closed", "expected message")
 	}
 	if err := c.Refresh(); check.Assert.Error(t, err, "Refresh after Close") {
 		check.Assert.Contains(t, err.Error(), "redix: cluster closed", "expected message")
 	}
 
-	if _, err := connUnbound.Do("SET", "a", 1); check.Assert.Error(t, err, "unbound connection Do") {
+	if _, err := connUnbound.doOnce("SET", "a", 1); check.Assert.Error(t, err, "unbound connection Do") {
 		check.Assert.Contains(t, err.Error(), "redix: cluster closed", "expected message")
 	}
 	// connection was bound pre-cluster-close, so it already has a valid connection
-	if _, err := connBound.Do("SET", "b", 1); check.Assert.NoError(t, err, "bound connection Do") {
-		err = connBound.Close()
+	if _, err := connBound.doOnce("SET", "b", 1); check.Assert.NoError(t, err, "bound connection Do") {
+		err = connBound.close()
 		check.Assert.NoError(t, err)
 	}
 	if _, err := connRetry.Do("GET", "a"); check.Assert.Error(t, err, "retry connection Do") {
@@ -493,11 +520,11 @@ func testClusterClose(t *testing.T, ports []string) {
 
 func testClusterClosedRefresh(t *testing.T, ports []string) {
 	c := &Cluster{StartupNodes: ports}
-	conn := getConn(c).conn
-	defer func() { _ = conn.Close() }()
+	conn := getConn(c).(*clusterConn)
+	defer conn.Close()
 
 	check.Require.NoError(t, c.Close())
-	_, err := conn.Do("SET", "a", 1)
+	_, err := conn.doOnce("SET", "a", 1)
 	check.Require.ErrorContains(t, err, "redix: cluster closed")
 	check.Require.ErrorContains(t, c.Refresh(), "redix: cluster closed")
 
@@ -514,7 +541,7 @@ func TestClusterPoolDiscardsBrokenConnection(t *testing.T) {
 			broken := newConn(client, RESP2, 0, 0)
 			check.Require.NoError(t, broken.Close())
 
-			pool := &Pool{MaxIdle: 1, dialFn: func() (connWithCtx, error) { return broken, nil }}
+			pool := &Pool{MaxIdle: 1, dialCtxFn: func(context.Context) (connWithCtx, error) { return broken, nil }}
 			t.Cleanup(func() { check.Require.NoError(t, pool.Close()) })
 			c := &Cluster{PoolWaitTime: wait}
 			conn, err := c.getFromPool(baseCtx(), pool)
@@ -533,8 +560,8 @@ func TestGetPoolTimedOut(t *testing.T) {
 
 	p := &Pool{
 		MaxActive: 1,
-		dialFn: func() (connWithCtx, error) {
-			return dial("tcp", s.Addr, DialProtocol(RESP2))
+		dialCtxFn: func(ctx context.Context) (connWithCtx, error) {
+			return dialCtx(ctx, "tcp", s.Addr, DialProtocol(RESP2))
 		},
 		Wait: true,
 	}
@@ -545,7 +572,7 @@ func TestGetPoolTimedOut(t *testing.T) {
 
 	conn, err := c.getFromPool(baseCtx(), p)
 	if check.Assert.NoError(t, err) {
-		defer func() { _ = conn.Close() }()
+		defer conn.Close()
 	}
 
 	// second connection should be failed because we only have 1 MaxActive
@@ -572,8 +599,8 @@ func TestGetPoolWaitOnFull(t *testing.T) {
 
 	p := &Pool{
 		MaxActive: 1,
-		dialFn: func() (connWithCtx, error) {
-			return dial("tcp", s.Addr, DialProtocol(RESP2))
+		dialCtxFn: func(ctx context.Context) (connWithCtx, error) {
+			return dialCtx(ctx, "tcp", s.Addr, DialProtocol(RESP2))
 		},
 		Wait: true,
 	}
@@ -596,7 +623,7 @@ func TestGetPoolWaitOnFull(t *testing.T) {
 
 	go func() {
 		time.Sleep(usageTime) // sleep before close, to simulate waiting for connection
-		_ = conn.Close()
+		conn.Close()
 	}()
 
 	start = time.Now()
@@ -604,7 +631,7 @@ func TestGetPoolWaitOnFull(t *testing.T) {
 	if check.Assert.NoError(t, err) {
 		check.Assert.True(t, time.Since(start) >= usageTime)
 	}
-	_ = conn2.Close()
+	conn2.Close()
 }
 
 func createPool(addr string, opts ...DialOption) (*Pool, error) {
@@ -612,8 +639,8 @@ func createPool(addr string, opts ...DialOption) (*Pool, error) {
 		MaxIdle:     5,
 		MaxActive:   10,
 		IdleTimeout: time.Minute,
-		dialFn: func() (connWithCtx, error) {
-			return dial("tcp", addr, opts...)
+		dialCtxFn: func(ctx context.Context) (connWithCtx, error) {
+			return dialCtx(ctx, "tcp", addr, opts...)
 		},
 		TestOnBorrow: func(c Conn, _ time.Time) error {
 			pingRes := Cmd.Raw("PING").Exec(c)
@@ -676,22 +703,22 @@ func TestClusterCommands(t *testing.T) {
 }
 
 func runTransactionsCommands(t *testing.T, c *Cluster) {
-	conn := getConn(c).conn.(*clusterConn)
-	defer func() { _ = conn.Close() }()
-	check.Require.NoError(t, conn.bindKeys(baseCtx(), "tr{a}1", "tr{a}2"), "Bind")
+	conn := getConn(c).(*clusterConn)
+	defer conn.Close()
+	check.Require.NoError(t, conn.BindWithCtx(baseCtx(), "tr{a}1", "tr{a}2"), "Bind")
 
-	_, err := conn.Do("WATCH", "tr{a}1")
+	_, err := conn.doOnce("WATCH", "tr{a}1")
 	check.Assert.NoError(t, err, "WATCH")
-	_, err = conn.Do("MULTI")
+	_, err = conn.doOnce("MULTI")
 	check.Assert.NoError(t, err, "MULTI")
-	_, err = conn.Do("SET", "tr{a}1", "a")
+	_, err = conn.doOnce("SET", "tr{a}1", "a")
 	check.Assert.NoError(t, err, "SET 1")
-	_, err = conn.Do("SET", "tr{a}2", "b")
+	_, err = conn.doOnce("SET", "tr{a}2", "b")
 	check.Assert.NoError(t, err, "SET 2")
-	_, err = conn.Do("EXEC")
+	_, err = conn.doOnce("EXEC")
 	check.Assert.NoError(t, err, "EXEC")
 
-	reply, err := conn.Do("MGET", "tr{a}1", "tr{a}2")
+	reply, err := conn.doOnce("MGET", "tr{a}1", "tr{a}2")
 	check.Require.NoError(t, err, "MGET")
 	values, present, err := receivedRes(reply, nil).MGet[string]()
 	check.Require.NoError(t, err, "MGET")

@@ -66,7 +66,7 @@ func (r *BaseRes) consume() (Value, error) {
 // RedisType is a target for converting one Redis reply or one element of a
 // collection.
 type RedisType interface {
-	int32 | int64 | uint64 | float64 | bool | string | []byte | GeoPos | Value
+	int32 | int64 | uint32 | uint64 | float64 | bool | string | []byte | GeoPos | Value
 }
 
 // OwnedType limits Take to types that can own a bulk string payload.
@@ -83,6 +83,8 @@ func getConvFunc[T RedisType]() _ConvFunc[T] {
 		converter = Value.toInt32
 	case int64:
 		converter = Value.toInt64
+	case uint32:
+		converter = Value.toUint32
 	case uint64:
 		converter = Value.toUint64
 	case float64:

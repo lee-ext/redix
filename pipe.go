@@ -2,7 +2,6 @@ package redix
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"reflect"
@@ -53,26 +52,29 @@ func (p Pipeline) SendWithCtx(ctx context.Context, conn Conn) (*PipeReceiver, er
 	if p.err != nil {
 		return nil, p.err
 	}
+	if conn == nil {
+		return nil, errNoConn
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 
 	for i, cmd := range p.cmds {
-		if err := conn.checkCmd(cmd.cmd); err != nil {
+		if err := checkCmd(cmd.cmd); err != nil {
 			return nil, fmt.Errorf("redix: pipe command %d (%s): %w", i+1, cmd.cmd, err)
 		}
 	}
 	for i, cmd := range p.cmds {
 		if err := conn.sendWithCtx(ctx, cmd.cmd, cmd.args...); err != nil {
 			if i > 0 {
-				abortConn(conn.conn, err)
+				conn.abort(err)
 			}
 			return nil, fmt.Errorf("redix: pipe command %d (%s): %w", i+1, cmd.cmd, err)
 		}
 	}
 	if len(p.cmds) > 0 {
 		if err := conn.flushWithCtx(ctx); err != nil {
-			abortConn(conn.conn, err)
+			conn.abort(err)
 			return nil, err
 		}
 	}
@@ -102,10 +104,9 @@ func (p *PipeReceiver) Receive() *BaseRes {
 			continue
 		}
 		reply := receivedRes(data, err)
-		var serverErr Error
-		if err := reply.Err(); err != nil && !errors.As(err, &serverErr) {
+		if err := reply.Err(); err != nil && !isServerError(err) {
 			p.remaining = 0
-			abortConn(p.conn.conn, err)
+			p.conn.abort(err)
 		} else {
 			p.remaining--
 		}

@@ -145,13 +145,16 @@ func (p *PubSubReceiver) Ping(data string) error {
 }
 
 func (p *PubSubReceiver) send(cmd string, channels []string) error {
+	if p.conn == nil {
+		return errNoConn
+	}
 	if err := p.conn.sendWithCtx(p.ctx, cmd, cmdArgs(nil, channels)...); err != nil {
 		return err
 	}
 	if err := p.conn.flushWithCtx(p.ctx); err != nil {
 		// The command may still be buffered. Drop the connection instead of
 		// returning it to the pool with a pending subscription change.
-		abortConn(p.conn.conn, err)
+		p.conn.abort(err)
 		return err
 	}
 	return nil
@@ -159,10 +162,10 @@ func (p *PubSubReceiver) send(cmd string, channels []string) error {
 
 // Receive reads the next event using the connection's read timeout.
 func (p *PubSubReceiver) Receive() (PubSubEvent, error) {
-	if p.conn.conn == nil {
+	if p.conn == nil {
 		return nil, errNoConn
 	}
-	reply, err := receiveConn(p.conn.conn, p.ctx)
+	reply, err := p.conn.receiveWithCtx(p.ctx)
 	if err != nil {
 		return nil, err
 	}

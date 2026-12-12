@@ -29,7 +29,7 @@ func TestDialProtocol(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var written bytes.Buffer
-			query, err := Dial("tcp", "", append(tc.options, dialTestConn(tc.replies, &written))...)
+			query, err := borrowTestConn(baseCtx(), "tcp", "", append(tc.options, dialTestConn(tc.replies, &written))...)
 			check.Require.NoError(t, err)
 			t.Cleanup(query.Close)
 			pingRes := Cmd.Raw("PING").Exec(query)
@@ -46,7 +46,7 @@ func TestDialProtocol(t *testing.T) {
 		called = true
 		return nil, errors.New("unexpected network dial")
 	})
-	_, err := Dial("tcp", "", dial, DialProtocol(4))
+	_, err := borrowTestConn(baseCtx(), "tcp", "", dial, DialProtocol(4))
 	check.Require.ErrorContains(t, err, "invalid RESP version 4")
 	check.Require.False(t, called)
 }
@@ -91,7 +91,7 @@ func TestRESP2Bounds(t *testing.T) {
 
 func TestRESP2ResultPreservesWireBytes(t *testing.T) {
 	const first = "*3\r\n:00042\r\n$5\r\na\r\nbc\r\n$-1\r\n"
-	c, err := Dial("tcp", "", DialProtocol(RESP2), dialTestConn(first+"+PONG\r\n", io.Discard))
+	c, err := borrowTestConn(baseCtx(), "tcp", "", DialProtocol(RESP2), dialTestConn(first+"+PONG\r\n", io.Discard))
 	check.Require.NoError(t, err)
 	t.Cleanup(c.Close)
 	result := Cmd.Raw("MGET", "x", "y", "z").Exec(c)

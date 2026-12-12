@@ -61,6 +61,23 @@ func TestValueScalars(t *testing.T) {
 	check.Require.Error(t, err)
 }
 
+func TestValueUint32(t *testing.T) {
+	reply := testData([]any{int64(0), []byte("4294967295"), nil, 42.0, true})
+	values, present, err := reply.MGet[uint32]()
+	check.Require.NoError(t, err)
+	check.Require.Equal(t, []uint32{0, math.MaxUint32, 0, 42, 1}, values)
+	check.Require.Equal(t, []bool{true, true, false, true, true}, present)
+
+	_, _, err = testData(int64(math.MaxUint32 + 1)).Get[uint32]()
+	check.Require.ErrorIs(t, err, strconv.ErrRange)
+	for _, invalid := range []any{int64(-1), 1.5, "4294967296"} {
+		number, found, err := testData(invalid).Get[uint32]()
+		check.Require.Error(t, err)
+		check.Require.False(t, found)
+		check.Require.Zero(t, number)
+	}
+}
+
 func TestValueScalarConversions(t *testing.T) {
 	for _, tt := range []struct {
 		wire string

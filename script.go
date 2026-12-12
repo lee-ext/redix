@@ -75,22 +75,37 @@ func (_CmdAPI) Eval(script *LuaScript, keysAndArgs ...any) CmdScript {
 }
 
 // Exec tries EVALSHA first and falls back to EVAL on a NOSCRIPT reply.
-func (c CmdScript) Exec(conn Conn) BaseRes {
-	return c.ExecWithCtx(baseCtx(), conn)
+func (c CmdScript) Exec(ex Executor) BaseRes {
+	return c.ExecWithCtx(baseCtx(), ex)
 }
 
-// ExecWithCtx executes the script with cancellation.
-func (c CmdScript) ExecWithCtx(ctx context.Context, conn Conn) BaseRes {
-	if conn.conn == nil {
+// ExecWithCtx keeps the same connection for EVALSHA and its EVAL fallback.
+func (c CmdScript) ExecWithCtx(ctx context.Context, ex Executor) BaseRes {
+	if ex == nil {
 		return newBaseRes(Value{}, errNoConn)
 	}
 	script := c.script
 	if script == nil {
 		return newBaseRes(Value{}, errNilScript)
 	}
-	reply, err := doConn(conn.conn, ctx, "EVALSHA", script.args(script.hash, c.args)...)
+	if ctx == nil {
+		ctx = baseCtx()
+	}
+	conn, release, err := ex.connForExec(ctx)
+	if err != nil {
+		return newBaseRes(Value{}, err)
+	}
+	if release {
+		defer conn.Close()
+	}
+	args := script.args(script.hash, c.args)
+	reply, err := conn.exec(ctx, "EVALSHA", args...)
 	if err != nil && strings.HasPrefix(err.Error(), "NOSCRIPT ") {
-		return newBaseRes(doConn(conn.conn, ctx, "EVAL", script.args(script.src, c.args)...))
+		if log := debugLogger(ctx); log != nil {
+			log.DebugContext(ctx, "redix: script fallback", "reason", "NOSCRIPT")
+		}
+		args[0] = script.src
+		return newBaseRes(conn.exec(ctx, "EVAL", args...))
 	}
 	return newBaseRes(reply, err)
 }
@@ -114,16 +129,16 @@ func (c CmdScript) rawCmd() CmdRaw {
 // evaluated with the EVALSHA command. The application must ensure that the
 // script is loaded by a previous call to Send, Cmd.Eval, or Load.
 func (s *LuaScript) SendHash(q Conn, keysAndArgs ...any) error {
-	return q.Send("EVALSHA", s.args(s.hash, keysAndArgs)...)
+	return (CmdRaw{cmd: "EVALSHA", args: s.args(s.hash, keysAndArgs)}).Send(q)
 }
 
 // Send evaluates the script without waiting for the reply.
 func (s *LuaScript) Send(q Conn, keysAndArgs ...any) error {
-	return q.Send("EVAL", s.args(s.src, keysAndArgs)...)
+	return (CmdRaw{cmd: "EVAL", args: s.args(s.src, keysAndArgs)}).Send(q)
 }
 
 // Load loads the script without evaluating it.
-func (s *LuaScript) Load(q Conn) error {
-	_, err := q.exec(baseCtx(), "SCRIPT", "LOAD", s.src)
+func (s *LuaScript) Load(ex Executor) error {
+	_, err := execCmd(baseCtx(), ex, "SCRIPT", "LOAD", s.src)
 	return err
 }

@@ -120,12 +120,12 @@ func (c CmdLMPop) rawCmd() CmdRaw {
 	return CmdRaw{cmd: "LMPOP", args: args}
 }
 
-func (c CmdLMPop) Exec(conn Conn) ListMPopRes {
-	return (cmdSpec[ListMPopRes]{raw: c.rawCmd()}).Exec(conn)
+func (c CmdLMPop) Exec(ex Executor) ListMPopRes {
+	return (cmdSpec[ListMPopRes]{raw: c.rawCmd()}).Exec(ex)
 }
 
-func (c CmdLMPop) ExecWithCtx(ctx context.Context, conn Conn) ListMPopRes {
-	return (cmdSpec[ListMPopRes]{raw: c.rawCmd()}).ExecWithCtx(ctx, conn)
+func (c CmdLMPop) ExecWithCtx(ctx context.Context, ex Executor) ListMPopRes {
+	return (cmdSpec[ListMPopRes]{raw: c.rawCmd()}).ExecWithCtx(ctx, ex)
 }
 
 func (c CmdLMPop) Send(conn Conn) error {
@@ -211,12 +211,12 @@ func (c CmdLPos) rawCmd() CmdRaw {
 	return CmdRaw{cmd: "LPOS", args: args}
 }
 
-func (c CmdLPos) Exec(conn Conn) MGetRes {
-	return (cmdSpec[MGetRes]{raw: c.rawCmd()}).Exec(conn)
+func (c CmdLPos) Exec(ex Executor) MGetRes {
+	return (cmdSpec[MGetRes]{raw: c.rawCmd()}).Exec(ex)
 }
 
-func (c CmdLPos) ExecWithCtx(ctx context.Context, conn Conn) MGetRes {
-	return (cmdSpec[MGetRes]{raw: c.rawCmd()}).ExecWithCtx(ctx, conn)
+func (c CmdLPos) ExecWithCtx(ctx context.Context, ex Executor) MGetRes {
+	return (cmdSpec[MGetRes]{raw: c.rawCmd()}).ExecWithCtx(ctx, ex)
 }
 
 func (c CmdLPos) Send(conn Conn) error {

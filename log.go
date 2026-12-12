@@ -15,26 +15,51 @@
 package redix
 
 import (
+	"context"
 	"log/slog"
 	"sync/atomic"
 )
 
-var errLog atomic.Pointer[func(error)]
+var (
+	logOverride    atomic.Pointer[slog.Logger]
+	disabledLogger = slog.New(slog.DiscardHandler)
+)
 
-// SetErrLog sets the handler for cleanup and background errors.
-// By default, errors are reported through log/slog's default logger.
-// A nil handler disables reporting. The handler may be called concurrently.
-func SetErrLog(handler func(error)) {
-	errLog.Store(&handler)
+// SetLogger sets the logger for all pools and clusters. By default redix
+// follows slog.Default(). Pass nil to disable logging. The logger's level
+// controls debug events such as connection expiry and cluster redirects.
+// Concurrent use is safe.
+func SetLogger(logger *slog.Logger) {
+	if logger == nil {
+		logger = disabledLogger
+	}
+	logOverride.Store(logger)
+}
+
+func currentLogger() *slog.Logger {
+	if logger := logOverride.Load(); logger != nil {
+		return logger
+	}
+	return slog.Default()
+}
+
+// Check before building fields. The handler can change levels at runtime.
+func debugLogger(ctx context.Context) *slog.Logger {
+	logger := currentLogger()
+	if logger.Enabled(ctx, slog.LevelDebug) {
+		return logger
+	}
+	return nil
+}
+
+func debugDiscard(ctx context.Context, reason string) {
+	if log := debugLogger(ctx); log != nil {
+		log.DebugContext(ctx, "redix: connection discarded", "reason", reason)
+	}
 }
 
 func reportErr(err error) {
-	if err == nil {
-		return
-	}
-	if handler := errLog.Load(); handler == nil {
-		slog.Error("redix: default error log", "err", err)
-	} else if *handler != nil {
-		(*handler)(err)
+	if err != nil {
+		currentLogger().Error("redix: connection cleanup failed", "err", err)
 	}
 }

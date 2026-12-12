@@ -102,12 +102,12 @@ func (c CmdZRange) rawCmd() CmdRaw {
 	return CmdRaw{cmd: "ZRANGE", args: cmdArgs([]any{c.key, c.start, c.stop}, c.options)}
 }
 
-func (c CmdZRange) Exec(conn Conn) ScoredRes {
-	return (cmdSpec[ScoredRes]{raw: c.rawCmd()}).Exec(conn)
+func (c CmdZRange) Exec(ex Executor) ScoredRes {
+	return (cmdSpec[ScoredRes]{raw: c.rawCmd()}).Exec(ex)
 }
 
-func (c CmdZRange) ExecWithCtx(ctx context.Context, conn Conn) ScoredRes {
-	return (cmdSpec[ScoredRes]{raw: c.rawCmd()}).ExecWithCtx(ctx, conn)
+func (c CmdZRange) ExecWithCtx(ctx context.Context, ex Executor) ScoredRes {
+	return (cmdSpec[ScoredRes]{raw: c.rawCmd()}).ExecWithCtx(ctx, ex)
 }
 
 func (c CmdZRange) Send(conn Conn) error {

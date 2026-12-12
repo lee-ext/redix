@@ -25,7 +25,12 @@ type Error string
 
 func (err Error) Error() string { return string(err) }
 
-// connWithCtx is the internal Redis connection interface.
+func isServerError(err error) bool {
+	var serverErr Error
+	return errors.As(err, &serverErr)
+}
+
+// connWithCtx represents a physical connection held by a pool.
 type connWithCtx interface {
 	// Close closes the connection.
 	Close() error
@@ -84,16 +89,6 @@ func baseCtx() context.Context {
 	return context.Background()
 }
 
-func doConn(c connWithCtx, ctx context.Context, cmd string, args ...any) (Value, error) {
-	if ctx == nil || ctx == baseCtx() {
-		return c.Do(cmd, args...)
-	}
-	if err := ctx.Err(); err != nil {
-		return Value{}, err
-	}
-	return c.DoCtx(ctx, cmd, args...)
-}
-
 func receiveConn(c connWithCtx, ctx context.Context) (Value, error) {
 	if ctx == nil || ctx == baseCtx() {
 		return c.Receive()
@@ -102,34 +97,6 @@ func receiveConn(c connWithCtx, ctx context.Context) (Value, error) {
 		return Value{}, err
 	}
 	return c.ReceiveCtx(ctx)
-}
-
-func closeConn(c connWithCtx) {
-	if c != nil {
-		reportErr(c.Close())
-	}
-}
-
-// abortConn invalidates the socket so releasing a pooled connection cannot
-// flush a partially buffered batch. The borrower still releases the handle.
-func abortConn(c connWithCtx, err error) {
-	switch c := c.(type) {
-	case *conn:
-		_ = c.fatal(err)
-	case *activeConn:
-		if pc := c.pc; pc != nil {
-			abortConn(pc.c, err)
-		}
-	case *clusterConn:
-		c.mu.Lock()
-		raw := c.rc
-		c.mu.Unlock()
-		if raw != nil {
-			abortConn(raw, err)
-		}
-	default:
-		closeConn(c)
-	}
 }
 
 // Argument is the interface implemented by an object which wants to control how

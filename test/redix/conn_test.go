@@ -25,7 +25,6 @@ import (
 	"io"
 	"math"
 	"net"
-	"os"
 	"reflect"
 	"strings"
 	"sync"
@@ -67,7 +66,7 @@ func TestResultReplies(t *testing.T) {
 
 	raw, err := dial("tcp", "", DialProtocol(RESP2), dialTestConn("+OK\r\n$-1\r\n-ERR invalid command\r\n", io.Discard))
 	check.Require.NoError(t, err)
-	conn := Conn{conn: raw}
+	conn := pooledTestConn(raw)
 	t.Cleanup(conn.Close)
 
 	setRes := Cmd.Raw("SET", "key", "value").Exec(conn)
@@ -94,7 +93,7 @@ func TestRawCommandExec(t *testing.T) {
 	var wire bytes.Buffer
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	conn, err := DialCtx(ctx, "tcp", "", DialProtocol(RESP2), dialTestConn("+first\r\n+second\r\n", &wire))
+	conn, err := borrowTestConn(ctx, "tcp", "", DialProtocol(RESP2), dialTestConn("+first\r\n+second\r\n", &wire))
 	check.Require.NoError(t, err)
 	defer conn.Close()
 
@@ -129,7 +128,7 @@ func TestRawCommandExec(t *testing.T) {
 func TestTakeBulkBytes(t *testing.T) {
 	const payload = "a\r\n\x00\xff"
 	const bulk = "$5\r\n" + payload + "\r\n"
-	conn, err := Dial("tcp", "", DialProtocol(RESP2), dialTestConn(bulk+bulk+bulk+"$0\r\n\r\n$-1\r\n+PONG\r\n"+bulk+bulk, io.Discard))
+	conn, err := borrowTestConn(baseCtx(), "tcp", "", DialProtocol(RESP2), dialTestConn(bulk+bulk+bulk+"$0\r\n\r\n$-1\r\n+PONG\r\n"+bulk+bulk, io.Discard))
 	check.Require.NoError(t, err)
 	t.Cleanup(conn.Close)
 
@@ -203,7 +202,7 @@ func TestTakeBulkString(t *testing.T) {
 	const payload = "a\r\n\x00\xff"
 	const header = "$5\r\n"
 	const bulk = header + payload + "\r\n"
-	conn, err := Dial("tcp", "", dialTestConn("%1\r\n+proto\r\n:3\r\n"+bulk+bulk+"$0\r\n\r\n_\r\n", io.Discard))
+	conn, err := borrowTestConn(baseCtx(), "tcp", "", dialTestConn("%1\r\n+proto\r\n:3\r\n"+bulk+bulk+"$0\r\n\r\n_\r\n", io.Discard))
 	check.Require.NoError(t, err)
 
 	result := Cmd.Get("key").Exec(conn)
@@ -242,7 +241,7 @@ func TestTakeBulkString(t *testing.T) {
 
 func TestPreparedCommandExecution(t *testing.T) {
 	var wire bytes.Buffer
-	conn, err := Dial("tcp", "", DialProtocol(RESP2), dialTestConn("+OK\r\n+old\r\n*2\r\n$5\r\nvalue\r\n$-1\r\n+PONG\r\n", &wire))
+	conn, err := borrowTestConn(baseCtx(), "tcp", "", DialProtocol(RESP2), dialTestConn("+OK\r\n+old\r\n*2\r\n$5\r\nvalue\r\n$-1\r\n+PONG\r\n", &wire))
 	check.Require.NoError(t, err)
 	t.Cleanup(conn.Close)
 
@@ -250,7 +249,7 @@ func TestPreparedCommandExecution(t *testing.T) {
 	other := set.XX().EX(20).Get()
 	check.Require.Equal(t, 0, len(wire.String()))
 	ctx, cancel := context.WithCancel(t.Context())
-	canceled, err := DialCtx(ctx, "tcp", "", DialProtocol(RESP2), dialTestConn("", &wire))
+	canceled, err := borrowTestConn(ctx, "tcp", "", DialProtocol(RESP2), dialTestConn("", &wire))
 	check.Require.NoError(t, err)
 	t.Cleanup(canceled.Close)
 	cancel()
@@ -826,137 +825,6 @@ func TestDialCtx_CanceledCtx(t *testing.T) {
 	}
 }
 
-var dialErrors = []struct {
-	rawurl        string
-	expectedError string
-}{
-	{
-		"localhost",
-		"invalid redis URL scheme",
-	},
-	// The error message for invalid hosts is different in different
-	// versions of Go, so just check that there is an error message.
-	{
-		"redis://weird url",
-		"",
-	},
-	{
-		"redis://foo:bar:baz",
-		"",
-	},
-	{
-		"http://www.google.com",
-		"invalid redis URL scheme: http",
-	},
-	{
-		"redis://localhost:6379/abc123",
-		"invalid database: abc123",
-	},
-	{
-		"redis:foo//localhost:6379",
-		"invalid redis URL, url is opaque: redis:foo//localhost:6379",
-	},
-	{
-		"valkey://localhost:6379/abc123",
-		"invalid database: abc123",
-	},
-	{
-		"valkeys://localhost:6379/abc123",
-		"invalid database: abc123",
-	},
-	{
-		"valkey:foo//localhost:6379",
-		"invalid redis URL, url is opaque: valkey:foo//localhost:6379",
-	},
-	{
-		"valkeys:foo//localhost:6379",
-		"invalid redis URL, url is opaque: valkeys:foo//localhost:6379",
-	},
-}
-
-func TestDialURLErrors(t *testing.T) {
-	for _, d := range dialErrors {
-		_, err := dialURL(d.rawurl)
-		if err == nil || !strings.Contains(err.Error(), d.expectedError) {
-			t.Errorf("DialURL did not return expected error (expected %v to contain %s)", err, d.expectedError)
-		}
-	}
-}
-
-func TestDialURLPort(t *testing.T) {
-	checkPort := func(network, address string) (net.Conn, error) {
-		if address != "localhost:6379" {
-			t.Errorf("DialURL did not set port to 6379 by default (got %v)", address)
-		}
-		return nil, nil
-	}
-	_, err := dialURL("redis://localhost", DialProtocol(RESP2), DialNetDial(checkPort))
-	if err != nil {
-		t.Error("dial error:", err)
-	}
-}
-
-func TestDialURLIPv6(t *testing.T) {
-	var address string
-	_, err := DialURL("redis://[::1]", DialProtocol(RESP2), DialNetDial(func(_, addr string) (net.Conn, error) {
-		address = addr
-		return nil, io.EOF
-	}))
-	check.Require.ErrorIs(t, err, io.EOF)
-	check.Require.Equal(t, "[::1]:6379", address)
-}
-
-func TestDialURLHost(t *testing.T) {
-	checkHost := func(network, address string) (net.Conn, error) {
-		if address != "localhost:6379" {
-			t.Errorf("DialURL did not set host to localhost by default (got %v)", address)
-		}
-		return nil, nil
-	}
-	_, err := dialURL("redis://:6379", DialProtocol(RESP2), DialNetDial(checkHost))
-	if err != nil {
-		t.Error("dial error:", err)
-	}
-}
-
-var dialURLTests = []struct {
-	description string
-	url         string
-	r           string
-	w           string
-}{
-	{"password", "redis://:abc123@localhost", "+OK\r\n", "*2\r\n$4\r\nAUTH\r\n$6\r\nabc123\r\n"},
-	{"password redis-cli compat", "redis://abc123@localhost", "+OK\r\n", "*2\r\n$4\r\nAUTH\r\n$6\r\nabc123\r\n"},
-	{"password db1", "redis://:abc123@localhost/1", "+OK\r\n+OK\r\n", "*2\r\n$4\r\nAUTH\r\n$6\r\nabc123\r\n*2\r\n$6\r\nSELECT\r\n$1\r\n1\r\n"},
-	{"password db1 redis-cli compat", "redis://abc123@localhost/1", "+OK\r\n+OK\r\n", "*2\r\n$4\r\nAUTH\r\n$6\r\nabc123\r\n*2\r\n$6\r\nSELECT\r\n$1\r\n1\r\n"},
-	{"password no host db0", "redis://:abc123@/0", "+OK\r\n+OK\r\n", "*2\r\n$4\r\nAUTH\r\n$6\r\nabc123\r\n"},
-	{"password no host db0 redis-cli compat", "redis://abc123@/0", "+OK\r\n+OK\r\n", "*2\r\n$4\r\nAUTH\r\n$6\r\nabc123\r\n"},
-	{"password no host db1", "redis://:abc123@/1", "+OK\r\n+OK\r\n", "*2\r\n$4\r\nAUTH\r\n$6\r\nabc123\r\n*2\r\n$6\r\nSELECT\r\n$1\r\n1\r\n"},
-	{"password no host db1 redis-cli compat", "redis://abc123@/1", "+OK\r\n+OK\r\n", "*2\r\n$4\r\nAUTH\r\n$6\r\nabc123\r\n*2\r\n$6\r\nSELECT\r\n$1\r\n1\r\n"},
-	{"username and password", "redis://user:password@localhost", "+OK\r\n", "*3\r\n$4\r\nAUTH\r\n$4\r\nuser\r\n$8\r\npassword\r\n"},
-	{"username", "redis://x:@localhost", "+OK\r\n", ""},
-	{"database 3", "redis://localhost/3", "+OK\r\n", "*2\r\n$6\r\nSELECT\r\n$1\r\n3\r\n"},
-	{"database 99", "redis://localhost/99", "+OK\r\n", "*2\r\n$6\r\nSELECT\r\n$2\r\n99\r\n"},
-	{"no database", "redis://localhost/", "+OK\r\n", ""},
-}
-
-func TestDialURL(t *testing.T) {
-	for _, tt := range dialURLTests {
-		t.Run(tt.description, func(t *testing.T) {
-			var buf bytes.Buffer
-			// UseTLS should be ignored in all of these tests.
-			_, err := dialURL(tt.url, DialProtocol(RESP2), dialTestConn(tt.r, &buf), DialUseTLS(true))
-			if err != nil {
-				t.Errorf("%s dial error: %v, buf: %v", tt.description, err, buf.String())
-				return
-			}
-			if w := buf.String(); w != tt.w {
-				t.Errorf("%s commands = %q, want %q", tt.description, w, tt.w)
-			}
-		})
-	}
-}
-
 func checkPingPong(t *testing.T, buf *bytes.Buffer, c connWithCtx) {
 	resp, err := c.Do("PING")
 	if err != nil {
@@ -976,18 +844,6 @@ func checkPingPong(t *testing.T, buf *bytes.Buffer, c connWithCtx) {
 
 const pingResponse = "+PONG\r\n"
 
-func TestDialURLTLS(t *testing.T) {
-	var buf bytes.Buffer
-	c, err := dialURL("rediss://example.com/",
-		DialTLSConfig(&clientTLSConfig),
-		DialProtocol(RESP2),
-		dialTestConnTLS(pingResponse, &buf))
-	if err != nil {
-		t.Fatal("dial error:", err)
-	}
-	checkPingPong(t, &buf, c)
-}
-
 func TestDialUseTLS(t *testing.T) {
 	var buf bytes.Buffer
 	c, err := dial("tcp", "example.com:6379",
@@ -1005,7 +861,7 @@ func TestDialTLSHandshakeTimeout(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		client, peer := net.Pipe()
 		defer peer.Close()
-		_, err := Dial("tcp", "example.com:6379", DialUseTLS(true),
+		_, err := borrowTestConn(baseCtx(), "tcp", "example.com:6379", DialUseTLS(true),
 			DialTLSHandshakeTimeout(time.Millisecond),
 			DialNetDial(func(_, _ string) (net.Conn, error) { return client, nil }))
 		check.Require.ErrorIs(t, err, tlsHandshakeTimeoutError{})
@@ -1018,7 +874,7 @@ func TestDialTLSHandshakeContextDeadline(t *testing.T) {
 		defer peer.Close()
 		ctx, cancel := context.WithTimeout(t.Context(), time.Millisecond)
 		defer cancel()
-		_, err := DialCtx(ctx, "tcp", "example.com:6379", DialUseTLS(true),
+		_, err := borrowTestConn(ctx, "tcp", "example.com:6379", DialUseTLS(true),
 			DialTLSHandshakeTimeout(time.Minute),
 			DialNetDial(func(_, _ string) (net.Conn, error) { return client, nil }))
 		check.Require.ErrorIs(t, err, context.DeadlineExceeded)
@@ -1040,7 +896,7 @@ func TestExecWithCtxWaitsForArgumentOnCancel(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		client, peer := net.Pipe()
 		defer peer.Close()
-		conn := Conn{conn: newConn(client, RESP2, 0, 0)}
+		conn := pooledTestConn(newConn(client, RESP2, 0, 0))
 		defer conn.Close()
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
@@ -1093,8 +949,8 @@ func TestDialUseACL(t *testing.T) {
 }
 
 // Connect to an Redis instance using the Redis ACL system
-func ExampleDial_acl() {
-	c, err := dial("tcp", "localhost:6379",
+func ExampleDialPool_acl() {
+	c, err := DialPool("tcp", "localhost:6379",
 		DialUsername("username"),
 		DialPassword("password"),
 	)
@@ -1139,34 +995,6 @@ func TestDialClientName(t *testing.T) {
 	if vs != connectionName {
 		t.Fatalf("wrong connection name. Got '%s', expected '%s'", vs, connectionName)
 	}
-}
-
-// Connect to local instance of Redis running on the default port.
-func ExampleDial() {
-	c, err := dial("tcp", ":6379")
-	if err != nil {
-		// handle error
-	}
-	defer c.Close()
-}
-
-// Connect to local instance of Redis running on the default port using the provided context.
-func ExampleDialCtx() {
-	ctx := baseCtx()
-	c, err := dialCtx(ctx, "tcp", ":6379")
-	if err != nil {
-		// handle error
-	}
-	defer c.Close()
-}
-
-// Connect to remote instance of Redis using a URL.
-func ExampleDialURL() {
-	c, err := dialURL(os.Getenv("REDIS_URL"))
-	if err != nil {
-		// handle connection error
-	}
-	defer c.Close()
 }
 
 // TestExecError tests handling of errors in a transaction. See
@@ -1351,7 +1179,7 @@ func TestReadDeadline(t *testing.T) {
 					ctx, cancel = context.WithTimeout(t.Context(), tc.ctxTimeout)
 					defer cancel()
 				}
-				conn, err := DialCtx(ctx, "tcp", "", DialReadTimeout(tc.dialTimeout),
+				conn, err := borrowTestConn(ctx, "tcp", "", DialReadTimeout(tc.dialTimeout),
 					DialNetDial(func(string, string) (net.Conn, error) { return raw, nil }))
 				check.Require.NoError(t, err)
 				t.Cleanup(conn.Close)

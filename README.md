@@ -26,14 +26,7 @@ func main() {
 	}
 	defer pool.Close()
 
-	conn, err := pool.GetConn()
-	if err != nil {
-		log.Print(err)
-		return
-	}
-	defer conn.Close()
-
-	result := redix.Cmd.Get("user:42:name").Exec(conn)
+	result := redix.Cmd.Get("user:42:name").Exec(pool)
 	name, present, err := result.Get[string]()
 	if err != nil {
 		log.Print(err)
@@ -45,15 +38,19 @@ func main() {
 }
 ```
 
-Share the pool across goroutines. Use `pool.GetConn()` to borrow a connection or `pool.GetConnWithCtx(ctx)` to cancel the wait or dial. Use `cluster.GetConn(ctx)` for a cluster connection, which selects a node on first use. Close each connection after use. `DialCtx` and `DialURLCtx` use the context while dialing a direct connection.
+Share a `*Pool` or `*Cluster` across goroutines. Both implement `redix.Executor`. Each `Exec(pool)` or `ExecWithCtx(ctx, cluster)` borrows and returns its own connection. Decode the reply after the call returns.
 
-Connections negotiate RESP3 with `HELLO 3` by default. Pass `redix.DialProtocol(redix.RESP2)` to `Dial`, `DialURL`, `DialPool`, or `DialCluster` to use RESP2. The RESP3 handshake can also send authentication and the client name. [HELLO](https://redis.io/docs/latest/commands/hello/)
+`DialPool` and default cluster node pools keep up to `min(4 * GOMAXPROCS, 32)` idle connections per pool. Connections open on demand. For recurring bursts, set `pool.MaxIdle` to the number of connections you want to retain between bursts. Use `MaxActive` to limit total connections.
+
+For transactions, pipelines, Pub/Sub, Stream receivers, or commands that change connection state such as `SELECT`, borrow a `redix.Conn` with `pool.GetConn()`, `pool.GetConnWithCtx(ctx)`, or `cluster.GetConn(ctx)`. After checking the error, defer `conn.Close()`. A borrowed connection also implements `Executor` and stays with its caller across commands.
+
+Connections negotiate RESP3 with `HELLO 3` by default. Pass `redix.DialProtocol(redix.RESP2)` to `DialPool` or `DialCluster` to use RESP2. The RESP3 handshake can also send authentication and the client name. [HELLO](https://redis.io/docs/latest/commands/hello/)
 
 Use `result.Err()` on the result from `redix.Cmd.Raw(cmd, args...).Exec(conn)` to check for a command error.
 
 ## Command builders
 
-Build commands with `redix.Cmd`. Options return a copy of the command. `Exec(conn)` sends it and returns methods for its reply shape. Use `ExecWithCtx(ctx, conn)` to set a deadline or cancellation for execution.
+Build commands with `redix.Cmd`. Options return a copy of the command. `Exec(ex)` sends it and returns methods for its reply shape. Use `ExecWithCtx(ctx, ex)` to set a deadline or cancellation for execution.
 
 ```go
 conn, err := pool.GetConnWithCtx(ctx)
@@ -107,9 +104,21 @@ These `Cmd` APIs are experimental and may change. They require a server with the
 
 The `Cmd.TS*` APIs are experimental and may change. They require a server with Time Series enabled. `TSAdd` writes a numeric sample at a millisecond timestamp, or at the server's current time with `"*"`. Decode `TSGet` with `GetT2[int64, float64]()` and ordinary `TSRange` replies with `MGetT2[int64, float64]()`. Use `Get[redix.Value]()` to inspect multi-series replies or rows with multiple aggregators. `TSRead`, `TSNRange`, `TSNRevRange`, and `TSQueryLabels` require Redis 8.10 or later. [Time Series commands](https://redis.io/docs/latest/commands/?group=timeseries)
 
-## Reply conversion
+## Logging
 
-Cleanup and background errors use the default `log/slog` logger at error level. Use `redix.SetErrLog` to supply a custom handler, or pass `nil` to disable error logging.
+By default, redix uses `slog.Default()` for all pools and clusters. It logs cleanup and background failures at error level. If set, `Cluster.BgError` handles background errors directly.
+
+Use `redix.SetLogger` to choose a logger or pass `nil` to disable logging. The logger's level controls debug events for connection creation and eviction, cluster refreshes, redirects, retries, and Lua script fallback. These events omit keys, values, credentials, and script source.
+
+```go
+var level slog.LevelVar
+redix.SetLogger(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: &level})))
+level.Set(slog.LevelDebug)
+```
+
+Call `level.Set(slog.LevelInfo)` to turn off debug events at runtime.
+
+## Reply conversion
 
 `Get[T]` returns a value and a presence flag. `MGet[T]` decodes an array of values with per-item presence flags. `GetT2` through `GetT8` decode one tuple. `MGetT2` through `MGetT8` decode nested rows, while `MGetT2Flat` through `MGetT8Flat` group a flat array into rows. Each tuple has per-field presence flags.
 
@@ -300,14 +309,7 @@ if err != nil {
 }
 defer cluster.Close()
 
-conn, err := cluster.GetConn(ctx)
-if err != nil {
-	log.Print(err)
-	return
-}
-defer conn.Close()
-
-result := redix.Cmd.Get("user:42:name").ExecWithCtx(ctx, conn)
+result := redix.Cmd.Get("user:42:name").ExecWithCtx(ctx, cluster)
 value, present, err := result.Get[string]()
 if err != nil {
 	log.Print(err)
@@ -318,7 +320,7 @@ if present {
 }
 ```
 
-`DialCluster` discovers hash slots and creates per-node pools on demand. The first command executed on an unbound cluster connection can follow `MOVED` and `ASK` redirects and retry `TRYAGAIN`. After binding, the connection stays on that node for subsequent commands. Multi-key commands require their keys to share a hash slot. Use a common hash tag such as `{user:42}`.
+`DialCluster` discovers hash slots and creates per-node pools on demand. Each `Exec(cluster)` routes independently. Use `conn.Bind(keys...)` before a cluster transaction or pipeline. The first command executed on an unbound cluster connection can follow `MOVED` and `ASK` redirects and retry `TRYAGAIN`. After binding, the connection stays on that node for subsequent commands. Multi-key commands require their keys to share a hash slot. Use a common hash tag such as `{user:42}`.
 
 ## Tests
 

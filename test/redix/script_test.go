@@ -27,15 +27,14 @@ import (
 
 func ExampleScript() {
 	script := NewScript(1, `return redis.call('get', KEYS[1])`)
-	raw, err := dial("tcp", "127.0.0.1:6379")
+	pool, err := DialPool("tcp", "127.0.0.1:6379")
 	if err != nil {
 		fmt.Println(err)
 		return
 	}
-	conn := Conn{conn: raw}
-	defer conn.Close()
+	defer pool.Close()
 
-	evalRes := Cmd.Eval(script, "foo").Exec(conn)
+	evalRes := Cmd.Eval(script, "foo").Exec(pool)
 	value, present, err := evalRes.Get[string]()
 	if err != nil {
 		fmt.Println(err)
@@ -49,7 +48,7 @@ func ExampleScript() {
 func TestScript(t *testing.T) {
 	raw, err := DialDefaultServer()
 	check.Require.NoError(t, err)
-	conn := Conn{conn: raw}
+	conn := pooledTestConn(raw)
 	defer conn.Close()
 
 	script := Script.Lua("--"+rand.Text()+"\nreturn {KEYS[1], KEYS[2], ARGV[1], ARGV[2]}", 2)
@@ -79,7 +78,7 @@ func TestEval(t *testing.T) {
 	defer cancel()
 	raw, err := DialDefaultServerCtx(ctx)
 	check.Require.NoError(t, err)
-	conn := Conn{conn: raw}
+	conn := pooledTestConn(raw)
 	defer conn.Close()
 
 	script := Script.Lua("--"+rand.Text()+"\nreturn {KEYS[1], tonumber(ARGV[1])}", -1)

@@ -3,6 +3,7 @@ package test
 import (
 	"context"
 	"maps"
+	"math"
 	"strconv"
 	"testing"
 	"time"
@@ -12,6 +13,17 @@ import (
 	"github.com/lee-ext/redix/test/fixture"
 )
 
+func mockConn(t *testing.T, addr string) redix.Conn {
+	t.Helper()
+	pool, err := redix.DialPool("tcp", addr, redix.DialProtocol(redix.RESP2), redix.DialReadTimeout(integrationTimeout))
+	check.Require.NoError(t, err)
+	t.Cleanup(func() { check.Require.NoError(t, pool.Close()) })
+	conn, err := pool.GetConn()
+	check.Require.NoError(t, err)
+	t.Cleanup(conn.Close)
+	return conn
+}
+
 func TestCommandBuilderWire(t *testing.T) {
 	requests := make(chan []string, 8)
 	server := fixture.StartMockServer(t, func(cmd string, args ...string) any {
@@ -19,9 +31,7 @@ func TestCommandBuilderWire(t *testing.T) {
 		return "OK"
 	})
 	t.Cleanup(server.Close)
-	conn, err := redix.Dial("tcp", server.Addr, redix.DialProtocol(redix.RESP2), redix.DialReadTimeout(integrationTimeout))
-	check.Require.NoError(t, err)
-	t.Cleanup(conn.Close)
+	conn := mockConn(t, server.Addr)
 
 	checkCmd(t, conn, requests, redix.Cmd.Ping("ready").Exec, "PING", "ready")
 	checkCmd(t, conn, requests, redix.Cmd.Echo("message").Exec, "ECHO", "message")
@@ -255,9 +265,7 @@ func TestCommandBuilderTimeSeries(t *testing.T) {
 		return "OK"
 	})
 	t.Cleanup(server.Close)
-	conn, err := redix.Dial("tcp", server.Addr, redix.DialProtocol(redix.RESP2), redix.DialReadTimeout(integrationTimeout))
-	check.Require.NoError(t, err)
-	t.Cleanup(conn.Close)
+	conn := mockConn(t, server.Addr)
 
 	c := redix.Cmd
 	checkCmd(t, conn, requests, c.TSCreate("ts", "RETENTION", 9000).Exec, "TS.CREATE", "ts", "RETENTION", "9000")
@@ -296,9 +304,7 @@ func TestCommandBuilderTimeSeries(t *testing.T) {
 func TestTimeSeriesGetEmptyResult(t *testing.T) {
 	server := fixture.StartMockServer(t, func(_ string, _ ...string) any { return []any{} })
 	t.Cleanup(server.Close)
-	conn, err := redix.Dial("tcp", server.Addr, redix.DialProtocol(redix.RESP2), redix.DialReadTimeout(integrationTimeout))
-	check.Require.NoError(t, err)
-	t.Cleanup(conn.Close)
+	conn := mockConn(t, server.Addr)
 
 	result := redix.Cmd.TSGet("empty").Exec(conn)
 	_, present, err := result.GetT2[int64, float64]()
@@ -320,9 +326,7 @@ func TestJSONGetResult(t *testing.T) {
 		return replies[args[0]]
 	})
 	t.Cleanup(server.Close)
-	conn, err := redix.Dial("tcp", server.Addr, redix.DialProtocol(redix.RESP2), redix.DialReadTimeout(integrationTimeout))
-	check.Require.NoError(t, err)
-	t.Cleanup(conn.Close)
+	conn := mockConn(t, server.Addr)
 
 	type product struct {
 		Price int `json:"price"`
@@ -359,7 +363,7 @@ func TestJSONGetResult(t *testing.T) {
 	}
 }
 
-func checkCmd[R any](t *testing.T, conn redix.Conn, requests <-chan []string, exec func(redix.Conn) R, want ...string) {
+func checkCmd[R any](t *testing.T, conn redix.Conn, requests <-chan []string, exec func(redix.Executor) R, want ...string) {
 	t.Helper()
 	check.Require.Equal(t, 0, len(requests), "%s wrote before Exec", want[0])
 	exec(conn)
@@ -549,19 +553,19 @@ func TestCommandBuilderReplies(t *testing.T) {
 			})
 
 			t.Run("scan cursor and flat pairs", func(t *testing.T) {
-				hSetRes := redix.Cmd.HSet(hash, "included", int64(7), "other", int64(12)).Exec(conn)
+				hSetRes := redix.Cmd.HSet(hash, "included", uint32(math.MaxUint32), "other", int64(12)).Exec(conn)
 				added, _, err := hSetRes.Get[int64]()
 				check.Require.NoError(t, err)
 				check.Require.EqualValues(t, 2, added)
 
 				var cursor uint64
-				fields := make(map[string]int64)
+				fields := make(map[string]uint32)
 				for {
 					hScanRes := redix.Cmd.HScan(hash, cursor, "MATCH", "inc*", "COUNT", 10).Exec(conn)
 					page, present, err := hScanRes.GetT2[uint64, redix.Value]()
 					check.Require.NoError(t, err)
 					check.Require.Equal(t, [2]bool{true, true}, present)
-					items, err := page.V1.GetMapFlat[string, int64]()
+					items, err := page.V1.GetMapFlat[string, uint32]()
 					check.Require.NoError(t, err)
 					maps.Copy(fields, items)
 					cursor = page.V0
@@ -569,7 +573,7 @@ func TestCommandBuilderReplies(t *testing.T) {
 						break
 					}
 				}
-				check.Require.Equal(t, map[string]int64{"included": 7}, fields)
+				check.Require.Equal(t, map[string]uint32{"included": math.MaxUint32}, fields)
 			})
 
 			t.Run("geo with hash, distance and coordinates", func(t *testing.T) {

@@ -136,6 +136,8 @@ func convertPayload[T RedisType](payload []byte) (T, error) {
 		value, err = narrowInt32(parseInt64(payload))
 	case int64:
 		value, err = parseInt64(payload)
+	case uint32:
+		value, err = narrowUint32(parseUint64(payload))
 	case uint64:
 		value, err = parseUint64(payload)
 	case float64:
@@ -440,6 +442,21 @@ func narrowInt32(value int64, err error) (int32, error) {
 		return 0, strconv.ErrRange
 	}
 	return int32(value), nil
+}
+
+// toUint32 accepts the same inputs as toUint64 and checks for overflow.
+func (v Value) toUint32() (uint32, error) {
+	return narrowUint32(v.toUint64())
+}
+
+func narrowUint32(value uint64, err error) (uint32, error) {
+	if err != nil {
+		return 0, err
+	}
+	if value > math.MaxUint32 {
+		return 0, strconv.ErrRange
+	}
+	return uint32(value), nil
 }
 
 // toFloat64 converts numeric replies, numeric strings, and booleans.

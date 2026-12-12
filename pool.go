@@ -19,6 +19,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -27,9 +28,7 @@ import (
 
 var nowFunc = time.Now // for testing
 
-// ErrPoolExhausted is returned from a pool connection method (Do, Send,
-// Receive, Flush, Err) when the maximum number of database connections in the
-// pool has been reached.
+// ErrPoolExhausted reports that a non-waiting pool has reached MaxActive.
 var ErrPoolExhausted = errors.New("redix: connection pool exhausted")
 
 var (
@@ -37,27 +36,18 @@ var (
 	errPoolClosed = errors.New("redix: get on closed pool")
 )
 
-// Pool maintains a pool of connections. Borrow a connection with GetConn and call Close to return it to the pool.
+// Pool executes commands and lends connections for stateful operations.
+// Configure the pool before sharing it across goroutines.
+// Concurrent use is safe.
 type Pool struct {
-	// dialFn is an internal function for creating and configuring a
-	// connection.
-	//
-	// The connection returned from dialFn must not be in a special state
-	// (subscribed to pubsub channel, transaction started, ...).
-	dialFn func() (connWithCtx, error)
-
-	// dialCtxFn is an internal function for creating and configuring a
-	// connection with the given context.
-	//
-	// The connection returned from dialCtxFn must not be in a special state
-	// (subscribed to pubsub channel, transaction started, ...).
+	// dialCtxFn creates a connection in the configured initial state.
 	dialCtxFn func(ctx context.Context) (connWithCtx, error)
 
 	// TestOnBorrow is an optional application supplied function for checking
 	// the health of an idle connection before the connection is used again by
 	// the application. Argument lastUsed is the time when the connection was returned
 	// to the pool. If the function returns an error, then the connection is
-	// closed.
+	// closed. Do not retain or close c.
 	TestOnBorrow func(c Conn, lastUsed time.Time) error
 
 	// TestOnBorrowCtx is an optional application supplied function
@@ -65,7 +55,7 @@ type Pool struct {
 	// before the connection is used again by the application.
 	// Argument lastUsed is the time when the connection was returned
 	// to the pool. If the function returns an error, then the connection is
-	// closed.
+	// closed. Do not retain or close c.
 	TestOnBorrowCtx func(ctx context.Context, c Conn, lastUsed time.Time) error
 
 	// Maximum number of idle connections in the pool.
@@ -99,12 +89,13 @@ type Pool struct {
 }
 
 // DialPool opens a pool and verifies that it can connect to the server.
-// The pool keeps up to two idle connections and expires them after one minute.
+// MaxIdle defaults to four times GOMAXPROCS, capped at 32. Connections are
+// opened on demand and expire after one minute of inactivity.
 func DialPool(network, address string, options ...DialOption) (*Pool, error) {
 	pool := newDialPool(network, address, options...)
 	conn, err := pool.acquire(baseCtx())
 	if err == nil {
-		err = conn.Close()
+		err = conn.close()
 	}
 	if err != nil {
 		_ = pool.Close()
@@ -116,7 +107,7 @@ func DialPool(network, address string, options ...DialOption) (*Pool, error) {
 func newDialPool(network, address string, options ...DialOption) *Pool {
 	options = slices.Clone(options)
 	return &Pool{
-		MaxIdle:     2,
+		MaxIdle:     min(4*runtime.GOMAXPROCS(0), 32),
 		IdleTimeout: time.Minute,
 		dialCtxFn: func(ctx context.Context) (connWithCtx, error) {
 			return dialCtx(ctx, network, address, options...)
@@ -131,23 +122,43 @@ func (p *Pool) GetConn() (Conn, error) {
 
 // GetConnWithCtx borrows a connection using ctx to wait or dial. Close it after use.
 func (p *Pool) GetConnWithCtx(ctx context.Context) (Conn, error) {
-	conn, err := p.borrowConn(ctx)
-	return Conn{conn: conn}, err
-}
-
-func (p *Pool) borrowConn(ctx context.Context) (connWithCtx, error) {
 	conn, err := p.acquire(ctx)
-	if err == nil {
-		err = ctx.Err()
-		if err == nil {
-			return conn, nil
-		}
-		closeConn(conn)
+	if err != nil {
+		// Keep failed handles usable for Err and Close without storing an
+		// extra error interface on every successful borrow.
+		return &activeConn{pc: &poolConn{c: errorConn{err}}}, err
 	}
-	return errorConn{err}, err
+	// A caller may keep a closed Conn. Give it a separate handle so an old
+	// reference can never reach the next borrower of this socket.
+	handle := *conn
+	*conn = activeConn{}
+	return &handle, nil
 }
 
-func (p *Pool) acquire(ctx context.Context) (connWithCtx, error) {
+func (p *Pool) connForExec(ctx context.Context) (Conn, bool, error) {
+	if p == nil {
+		return nil, false, errNoConn
+	}
+	conn, err := p.acquire(ctx)
+	return conn, true, err
+}
+
+func (p *Pool) acquire(ctx context.Context) (*activeConn, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	conn, err := p.borrow(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		conn.Close()
+		return nil, err
+	}
+	return conn, nil
+}
+
+func (p *Pool) borrow(ctx context.Context) (*activeConn, error) {
 	// Wait until there is a vacant connection in the pool.
 	waited, err := p.waitVacantConn(ctx)
 	if err != nil {
@@ -169,6 +180,7 @@ func (p *Pool) acquire(ctx context.Context) (connWithCtx, error) {
 			p.idle.popBack()
 			p.mu.Unlock()
 			reportErr(pc.c.Close())
+			debugDiscard(ctx, "idle_timeout")
 			p.mu.Lock()
 			p.active--
 		}
@@ -179,10 +191,18 @@ func (p *Pool) acquire(ctx context.Context) (connWithCtx, error) {
 		pc := p.idle.front
 		p.idle.popFront()
 		p.mu.Unlock()
-		if (p.TestOnBorrow == nil || p.TestOnBorrow(Conn{conn: pc.c}, pc.t) == nil) &&
-			(p.TestOnBorrowCtx == nil || p.TestOnBorrowCtx(ctx, Conn{conn: pc.c}, pc.t) == nil) &&
-			(p.MaxConnLifetime == 0 || nowFunc().Sub(pc.created) < p.MaxConnLifetime) && pc.c.Err() == nil {
-			return &activeConn{p: p, pc: pc}, nil
+		ac := &pc.handle
+		*ac = activeConn{pc: pc}
+		switch {
+		case p.MaxConnLifetime != 0 && nowFunc().Sub(pc.created) >= p.MaxConnLifetime:
+			debugDiscard(ctx, "max_lifetime")
+		case p.TestOnBorrow != nil && p.TestOnBorrow(ac, pc.t) != nil,
+			p.TestOnBorrowCtx != nil && p.TestOnBorrowCtx(ctx, ac, pc.t) != nil,
+			pc.c.Err() != nil:
+			debugDiscard(ctx, "health_check")
+		default:
+			ac.p = p
+			return ac, nil
 		}
 		reportErr(pc.c.Close())
 		p.mu.Lock()
@@ -203,7 +223,12 @@ func (p *Pool) acquire(ctx context.Context) (connWithCtx, error) {
 
 	p.active++
 	p.mu.Unlock()
-	c, err := p.dial(ctx)
+	var c connWithCtx
+	if p.dialCtxFn == nil {
+		err = errors.New("redix: pool has no dial function")
+	} else {
+		c, err = p.dialCtxFn(ctx)
+	}
 	if err != nil {
 		p.mu.Lock()
 		p.active--
@@ -218,7 +243,8 @@ func (p *Pool) acquire(ctx context.Context) (connWithCtx, error) {
 		reportErr(p.put(pc, true))
 		return nil, err
 	}
-	return &activeConn{p: p, pc: pc}, nil
+	pc.handle = activeConn{p: p, pc: pc}
+	return &pc.handle, nil
 }
 
 // PoolStats contains pool statistics.
@@ -354,23 +380,15 @@ func (p *Pool) waitVacantConn(ctx context.Context) (waited time.Duration, err er
 	return 0, nil
 }
 
-func (p *Pool) dial(ctx context.Context) (connWithCtx, error) {
-	if p.dialCtxFn != nil {
-		return p.dialCtxFn(ctx)
-	}
-	if p.dialFn != nil {
-		return p.dialFn()
-	}
-	return nil, errors.New("redix: must pass Dial or DialCtx to pool")
-}
-
 func (p *Pool) put(pc *poolConn, forceClose bool) error {
 	var err error
+	var overLimit bool
 	p.mu.Lock()
 	if !p.closed && !forceClose {
 		pc.t = nowFunc()
 		p.idle.pushFront(pc)
 		if p.idle.count > p.MaxIdle {
+			overLimit = true
 			pc = p.idle.back
 			p.idle.popBack()
 		} else {
@@ -389,6 +407,9 @@ func (p *Pool) put(pc *poolConn, forceClose bool) error {
 		p.ch <- struct{}{}
 	}
 	p.mu.Unlock()
+	if overLimit {
+		debugDiscard(baseCtx(), "max_idle")
+	}
 	return err
 }
 
@@ -396,9 +417,8 @@ const (
 	connWatchState = 1 << iota
 	connMultiState
 	connSubscribeState
-	connMonitorState
 	connShardSubscribeState
-	connSelectedDBState
+	connDiscardState
 )
 
 type cmdInfo struct {
@@ -406,32 +426,48 @@ type cmdInfo struct {
 	Set, Clear int
 }
 
-var cmdInfos = map[string]cmdInfo{
-	"WATCH":      {Set: connWatchState},
-	"UNWATCH":    {Clear: connWatchState},
-	"MULTI":      {Set: connMultiState},
-	"EXEC":       {Clear: connWatchState | connMultiState},
-	"DISCARD":    {Clear: connWatchState | connMultiState},
-	"PSUBSCRIBE": {Set: connSubscribeState},
-	"SUBSCRIBE":  {Set: connSubscribeState},
-	"SSUBSCRIBE": {Set: connShardSubscribeState},
-	"MONITOR":    {Set: connMonitorState},
-	// A borrowed connection can change its database. Discard it after draining
-	// pending commands so the next borrower starts with the configured database.
-	"SELECT": {Set: connSelectedDBState},
+// lookupCmdInfo describes session state for both Executor validation and
+// pool cleanup. Discard sessions whose original settings cannot be restored.
+func lookupCmdInfo(cmd string, args ...any) cmdInfo {
+	switch strings.ToUpper(cmd) {
+	case "WATCH":
+		return cmdInfo{Set: connWatchState}
+	case "UNWATCH":
+		return cmdInfo{Clear: connWatchState}
+	case "MULTI":
+		return cmdInfo{Set: connMultiState}
+	case "EXEC", "DISCARD":
+		return cmdInfo{Clear: connWatchState | connMultiState}
+	case "PSUBSCRIBE", "SUBSCRIBE":
+		return cmdInfo{Set: connSubscribeState}
+	case "SSUBSCRIBE":
+		return cmdInfo{Set: connShardSubscribeState}
+	case "MONITOR", "SELECT", "AUTH", "HELLO", "QUIT", "RESET", "READONLY", "READWRITE", "ASKING":
+		return cmdInfo{Set: connDiscardState}
+	case "CLIENT":
+		if len(args) > 0 && changesClientState(args[0]) {
+			return cmdInfo{Set: connDiscardState}
+		}
+	}
+	return cmdInfo{}
 }
 
-func init() {
-	for n, ci := range cmdInfos {
-		cmdInfos[strings.ToLower(n)] = ci
+func changesClientState(arg any) bool {
+	var sub string
+	switch arg := arg.(type) {
+	case string:
+		sub = arg
+	case []byte:
+		sub = string(arg)
+	default:
+		// A custom Argument is only evaluated when encoding the command.
+		return true
 	}
-}
-
-func lookupCmdInfo(cmd string) cmdInfo {
-	if ci, ok := cmdInfos[cmd]; ok {
-		return ci
+	switch strings.ToUpper(sub) {
+	case "CACHING", "REPLY", "SETNAME", "SETINFO", "TRACKING", "NO-EVICT", "NO-TOUCH":
+		return true
 	}
-	return cmdInfos[strings.ToUpper(cmd)]
+	return false
 }
 
 type activeConn struct {
@@ -440,17 +476,32 @@ type activeConn struct {
 	state int
 }
 
-// discardConn closes a connection without returning it to the idle pool.
-func discardConn(conn connWithCtx) error {
-	if active, ok := conn.(*activeConn); ok {
-		pc := active.pc
-		if pc == nil {
-			return nil
+func (ac *activeConn) connForExec(context.Context) (Conn, bool, error) {
+	return ac, false, nil
+}
+
+func (*activeConn) Bind(...string) error                         { return errNotClusterConn }
+func (*activeConn) BindWithCtx(context.Context, ...string) error { return errNotClusterConn }
+func (*activeConn) ReadOnly() error                              { return errNotClusterConn }
+
+// abort prevents a partially buffered batch from being flushed on Close.
+func (ac *activeConn) abort(err error) {
+	if pc := ac.pc; pc != nil {
+		if raw, ok := pc.c.(*conn); ok {
+			_ = raw.fatal(err)
+		} else {
+			reportErr(pc.c.Close())
 		}
-		active.pc = nil
-		return active.p.put(pc, true)
 	}
-	return conn.Close()
+}
+
+func (ac *activeConn) discard() error {
+	pc := ac.pc
+	if pc == nil {
+		return nil
+	}
+	ac.pc = nil
+	return ac.p.put(pc, true)
 }
 
 var resetSentinel = sync.OnceValue(func() []byte {
@@ -459,15 +510,21 @@ var resetSentinel = sync.OnceValue(func() []byte {
 	return token
 })
 
-func (ac *activeConn) Close() error {
+func (ac *activeConn) Close() { reportErr(ac.close()) }
+
+func (ac *activeConn) close() error {
 	pc := ac.pc
-	if pc == nil {
+	if pc == nil || ac.p == nil {
 		return nil
 	}
 	ac.pc = nil
 
+	// The operation that broke the connection already reported its error.
+	if pc.c.Err() != nil {
+		return ac.p.put(pc, true)
+	}
 	err := ac.reset(pc.c)
-	closeErr := ac.p.put(pc, err != nil || ac.state != 0 || pc.c.Err() != nil)
+	closeErr := ac.p.put(pc, err != nil || ac.state != 0)
 	if err == nil {
 		return closeErr
 	}
@@ -478,9 +535,6 @@ func (ac *activeConn) Close() error {
 }
 
 func (ac *activeConn) reset(underlying connWithCtx) error {
-	if err := underlying.Err(); err != nil {
-		return err
-	}
 	var resetCmd string
 	if ac.state&connMultiState != 0 {
 		resetCmd = "DISCARD"
@@ -549,45 +603,56 @@ func (ac *activeConn) reset(underlying connWithCtx) error {
 }
 
 func (ac *activeConn) Err() error {
-	pc := ac.pc
-	if pc == nil {
+	if ac.pc == nil {
 		return errConnClosed
 	}
-	return pc.c.Err()
+	return ac.pc.c.Err()
 }
 
-func (ac *activeConn) DoCtx(ctx context.Context, cmd string, args ...any) (reply Value, err error) {
-	pc := ac.pc
-	if pc == nil {
-		return Value{}, errConnClosed
+func (ac *activeConn) exec(ctx context.Context, cmd string, args ...any) (Value, error) {
+	reply, err := ac.do(ctx, cmd, args...)
+	if err == nil || isServerError(err) {
+		ac.track(cmd, args)
 	}
-	ci := lookupCmdInfo(cmd)
-	ac.state = (ac.state | ci.Set) &^ ci.Clear
-	return pc.c.DoCtx(ctx, cmd, args...)
+	return reply, err
 }
 
-func (ac *activeConn) Do(cmd string, args ...any) (reply Value, err error) {
-	pc := ac.pc
-	if pc == nil {
-		return Value{}, errConnClosed
+// do also serves internal commands whose state is managed by the cluster.
+func (ac *activeConn) do(ctx context.Context, cmd string, args ...any) (Value, error) {
+	if ac.pc == nil {
+		return Value{}, ac.Err()
 	}
-	ci := lookupCmdInfo(cmd)
-	ac.state = (ac.state | ci.Set) &^ ci.Clear
-	return pc.c.Do(cmd, args...)
+	if ctx == nil || ctx == baseCtx() {
+		return ac.pc.c.Do(cmd, args...)
+	}
+	if err := ctx.Err(); err != nil {
+		return Value{}, err
+	}
+	return ac.pc.c.DoCtx(ctx, cmd, args...)
 }
 
 func (ac *activeConn) Send(cmd string, args ...any) error {
+	if err := checkCmd(cmd); err != nil {
+		return err
+	}
 	return ac.sendWithCtx(baseCtx(), cmd, args...)
 }
 
 func (ac *activeConn) sendWithCtx(ctx context.Context, cmd string, args ...any) error {
 	pc := ac.pc
 	if pc == nil {
-		return errConnClosed
+		return ac.Err()
 	}
-	ci := lookupCmdInfo(cmd)
+	if err := sendConn(pc.c, ctx, cmd, args...); err != nil {
+		return err
+	}
+	ac.track(cmd, args)
+	return nil
+}
+
+func (ac *activeConn) track(cmd string, args []any) {
+	ci := lookupCmdInfo(cmd, args...)
 	ac.state = (ac.state | ci.Set) &^ ci.Clear
-	return sendConn(pc.c, ctx, cmd, args...)
 }
 
 func (ac *activeConn) Flush() error {
@@ -597,25 +662,24 @@ func (ac *activeConn) Flush() error {
 func (ac *activeConn) flushWithCtx(ctx context.Context) error {
 	pc := ac.pc
 	if pc == nil {
-		return errConnClosed
+		return ac.Err()
 	}
 	return flushConn(pc.c, ctx)
 }
 
-func (ac *activeConn) Receive() (reply Value, err error) {
-	pc := ac.pc
-	if pc == nil {
-		return Value{}, errConnClosed
-	}
-	return pc.c.Receive()
+func (ac *activeConn) Receive() *BaseRes {
+	return ac.ReceiveWithCtx(baseCtx())
 }
 
-func (ac *activeConn) ReceiveCtx(ctx context.Context) (reply Value, err error) {
-	pc := ac.pc
-	if pc == nil {
-		return Value{}, errConnClosed
+func (ac *activeConn) ReceiveWithCtx(ctx context.Context) *BaseRes {
+	return receivedRes(ac.receiveWithCtx(ctx))
+}
+
+func (ac *activeConn) receiveWithCtx(ctx context.Context) (Value, error) {
+	if ac.pc == nil {
+		return Value{}, ac.Err()
 	}
-	return pc.c.ReceiveCtx(ctx)
+	return receiveConn(ac.pc.c, ctx)
 }
 
 type errorConn struct{ err error }
@@ -638,6 +702,7 @@ type idleList struct {
 
 type poolConn struct {
 	c          connWithCtx
+	handle     activeConn // Exclusive to the current internal borrower until Close.
 	t          time.Time
 	created    time.Time
 	next, prev *poolConn

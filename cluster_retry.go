@@ -2,14 +2,13 @@ package redix
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"time"
 )
 
-// doQueryWithCtx follows redirects while selecting the initial node for a query.
-func (c *clusterConn) doQueryWithCtx(ctx context.Context, cmd string, args ...any) (Value, error) {
+// exec follows redirects while selecting the initial node for a query.
+func (c *clusterConn) exec(ctx context.Context, cmd string, args ...any) (Value, error) {
 	return c.doQueryAtSlot(ctx, cmdSlot(cmd, args), c.unbound(), cmd, args...)
 }
 
@@ -54,6 +53,9 @@ func (rc *retryConn) doWithCtx(ctx context.Context, slot int, cmd string, args .
 			}
 		}
 
+		if err == nil {
+			return reply, nil
+		}
 		redirect := parseRedir(err)
 		if redirect == nil && !isTryAgain(err) {
 			return reply, err
@@ -74,6 +76,10 @@ func (rc *retryConn) doWithCtx(ctx context.Context, slot int, cmd string, args .
 			break
 		}
 		if redirect == nil {
+			if log := debugLogger(ctx); log != nil {
+				log.DebugContext(ctx, "redix: cluster retry", "reason", "TRYAGAIN",
+					"attempt", attempt+1, "delay", rc.tryAgainDelay)
+			}
 			timer := time.NewTimer(rc.tryAgainDelay)
 			select {
 			case <-ctx.Done():
@@ -84,6 +90,10 @@ func (rc *retryConn) doWithCtx(ctx context.Context, slot int, cmd string, args .
 			continue
 		}
 
+		if log := debugLogger(ctx); log != nil {
+			log.DebugContext(ctx, "redix: cluster redirect", "type", redirect.Type,
+				"slot", redirect.NewSlot, "addr", redirect.Addr)
+		}
 		if redirect.Type == "ASK" {
 			askAddr = redirect.Addr
 			continue
@@ -110,7 +120,7 @@ func (c *clusterConn) doAsk(ctx context.Context, addr, cmd string, args ...any) 
 	// Reuse the binding for a same-node ASK so a full pool cannot block us.
 	borrowed := conn == nil || addr != source
 	if borrowed {
-		conn, err = c.cluster.getConnForAddr(ctx, addr, c.forceDial)
+		conn, err = c.cluster.getConnForAddr(ctx, addr)
 		if err != nil {
 			return Value{}, nil, err
 		}
@@ -120,23 +130,22 @@ func (c *clusterConn) doAsk(ctx context.Context, addr, cmd string, args ...any) 
 		if err == nil {
 			err = cmdErr
 		}
-		var serverErr Error
 		// An incomplete exchange may leave the one-shot ASKING state set.
-		incomplete := err != nil && !errors.As(err, &serverErr)
+		incomplete := err != nil && !isServerError(err)
 		switch {
 		case borrowed && incomplete:
-			reportErr(discardConn(conn))
+			reportErr(conn.discard())
 		case incomplete:
-			abortConn(conn, err)
+			conn.abort(err)
 		case borrowed:
-			closeConn(conn)
+			conn.Close()
 		}
 	}()
 
-	if _, askErr = doConn(conn, ctx, "ASKING"); askErr != nil {
+	if _, askErr = conn.do(ctx, "ASKING"); askErr != nil {
 		return Value{}, nil, askErr
 	}
-	reply, cmdErr = doConn(conn, ctx, cmd, args...)
+	reply, cmdErr = conn.exec(ctx, cmd, args...)
 	return reply, cmdErr, nil
 }
 
@@ -150,7 +159,7 @@ func (c *clusterConn) move(ctx context.Context, redirect *redirError) error {
 	}
 	readOnly, source := c.readOnly, c.boundAddr
 	closeErr := c.closeLocked()
-	c.rc, c.boundAddr = nil, ""
+	c.boundAddr = ""
 	c.mu.Unlock()
 
 	if closeErr != nil {
@@ -163,12 +172,12 @@ func (c *clusterConn) move(ctx context.Context, redirect *redirError) error {
 	}
 
 	addr := redirect.Addr
-	var conn connWithCtx
+	var conn *activeConn
 	var err error
 	if readOnly {
-		conn, addr, err = cluster.getConnForSlot(ctx, redirect.NewSlot, c.forceDial, true)
+		conn, addr, err = cluster.getConnForSlot(ctx, redirect.NewSlot, true)
 	} else {
-		conn, err = cluster.getConnForAddr(ctx, addr, c.forceDial)
+		conn, err = cluster.getConnForAddr(ctx, addr)
 	}
 	if err != nil {
 		return err
@@ -178,7 +187,7 @@ func (c *clusterConn) move(ctx context.Context, redirect *redirError) error {
 	if c.err != nil {
 		err := c.err
 		c.mu.Unlock()
-		reportErr(conn.Close())
+		conn.Close()
 		return err
 	}
 	c.rc, c.boundAddr, c.readOnly = conn, addr, readOnly

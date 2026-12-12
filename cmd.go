@@ -45,20 +45,51 @@ func (_CmdAPI) Raw(cmd string, args ...any) CmdRaw {
 
 // Exec sends the command and returns its reply for typed queries.
 // A cluster connection can follow redirects while establishing its initial binding.
-func (c CmdRaw) Exec(conn Conn) BaseRes {
-	return c.exec(baseCtx(), conn)
+func (c CmdRaw) Exec(ex Executor) BaseRes {
+	return c.exec(baseCtx(), ex)
 }
 
 // ExecWithCtx executes the command with cancellation.
-func (c CmdRaw) ExecWithCtx(ctx context.Context, conn Conn) BaseRes {
-	return c.exec(ctx, conn)
+func (c CmdRaw) ExecWithCtx(ctx context.Context, ex Executor) BaseRes {
+	return c.exec(ctx, ex)
 }
 
-func (c CmdRaw) exec(ctx context.Context, conn Conn) BaseRes {
-	return newBaseRes(conn.exec(ctx, c.cmd, c.args...))
+func (c CmdRaw) exec(ctx context.Context, ex Executor) BaseRes {
+	return newBaseRes(execCmd(ctx, ex, c.cmd, c.args...))
+}
+
+func execCmd(ctx context.Context, ex Executor, cmd string, args ...any) (Value, error) {
+	if ex == nil {
+		return Value{}, errNoConn
+	}
+	if err := checkCmd(cmd); err != nil {
+		return Value{}, err
+	}
+	// Reject session commands before waiting for a pool slot.
+	if cmd == "" || lookupCmdInfo(cmd, args...) != (cmdInfo{}) {
+		if _, ok := ex.(Conn); !ok {
+			return Value{}, errNeedsConn
+		}
+	}
+	if ctx == nil {
+		ctx = baseCtx()
+	}
+	conn, release, err := ex.connForExec(ctx)
+	if err != nil {
+		return Value{}, err
+	}
+	if release {
+		defer conn.Close()
+	}
+	return conn.exec(ctx, cmd, args...)
 }
 
 // Send writes the command to the connection's output buffer.
-func (c CmdRaw) Send(conn Conn) error { return conn.Send(c.cmd, c.args...) }
+func (c CmdRaw) Send(conn Conn) error {
+	if conn == nil {
+		return errNoConn
+	}
+	return conn.Send(c.cmd, c.args...)
+}
 
 func (c CmdRaw) rawCmd() CmdRaw { return c }

@@ -21,124 +21,62 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 )
 
-// Conn is a connection obtained from Dial, Pool, or Cluster.
-// Close it after use. Use a dedicated connection for Pub/Sub or an active pipeline.
-type Conn struct {
-	conn connWithCtx
+// Executor runs a command on a Pool, Cluster, or borrowed Conn.
+// A Pool or Cluster borrows and returns a connection for each execution.
+// Use a Conn for transactions and commands that change session state.
+type Executor interface {
+	// release is true when the execution owns the connection.
+	connForExec(ctx context.Context) (conn Conn, release bool, err error)
 }
 
-// Close closes or returns the underlying connection. A pooled connection
-// may flush buffered commands and drain their replies before it is returned.
-// Errors are logged through the handler configured by SetErrLog.
-func (c Conn) Close() {
-	closeConn(c.conn)
+// Conn is a borrowed connection. Close it after use.
+// Keep one owner for commands, transactions and pipelines. A Pub/Sub
+// reader may run alongside one writer. Close only after both have stopped.
+type Conn interface {
+	Executor
+	// Close drains pending replies and returns the connection to its pool.
+	// Cleanup errors are reported through the logger configured by SetLogger.
+	Close()
+	// Err reports why the connection is unusable.
+	Err() error
+	// Send buffers a command. Flush sends all buffered commands.
+	Send(cmd string, args ...any) error
+	Flush() error
+	// Receive reads the next reply for typed decoding.
+	Receive() *BaseRes
+	ReceiveWithCtx(ctx context.Context) *BaseRes
+
+	// Bind selects a cluster node for a pipeline or transaction.
+	Bind(keys ...string) error
+	BindWithCtx(ctx context.Context, keys ...string) error
+	// ReadOnly enables replica routing before binding a cluster connection.
+	ReadOnly() error
+
+	exec(ctx context.Context, cmd string, args ...any) (Value, error)
+	connWriterWithCtx
+	receiveWithCtx(ctx context.Context) (Value, error)
+	abort(err error)
 }
 
-// Err reports why the underlying connection is unusable, or nil if it is healthy.
-func (c Conn) Err() error {
-	if c.conn == nil {
-		return errNoConn
-	}
-	return c.conn.Err()
-}
+var (
+	errPubSubCmd      = errors.New("redix: use PubSub for subscription commands")
+	errNotClusterConn = errors.New("redix: not a cluster connection")
+	errNeedsConn      = errors.New("redix: command requires a borrowed connection")
+)
 
-var errPubSubCmd = errors.New("redix: use PubSub for subscription commands")
-
-func (c Conn) checkCmd(cmd string) error {
-	if c.conn == nil {
-		return errNoConn
-	}
+func checkCmd(cmd string) error {
 	// One subscription command can produce multiple replies and misalign the pipeline.
 	switch strings.ToUpper(cmd) {
 	case "SUBSCRIBE", "PSUBSCRIBE", "SSUBSCRIBE", "UNSUBSCRIBE", "PUNSUBSCRIBE", "SUNSUBSCRIBE":
 		return errPubSubCmd
 	}
 	return nil
-}
-
-func (c Conn) exec(ctx context.Context, cmd string, args ...any) (Value, error) {
-	if err := c.checkCmd(cmd); err != nil {
-		return Value{}, err
-	}
-	if clustered, ok := c.conn.(*clusterConn); ok {
-		return clustered.doQueryWithCtx(ctx, cmd, args...)
-	}
-	return doConn(c.conn, ctx, cmd, args...)
-}
-
-var errNotClusterConn = errors.New("redix: not a cluster connection")
-
-// Bind selects the cluster node for keys in a pipeline or transaction.
-func (c Conn) Bind(keys ...string) error {
-	return c.BindWithCtx(baseCtx(), keys...)
-}
-
-// BindWithCtx selects the cluster node for keys using ctx while acquiring it.
-func (c Conn) BindWithCtx(ctx context.Context, keys ...string) error {
-	if clustered, ok := c.conn.(*clusterConn); ok {
-		return clustered.bindKeys(ctx, keys...)
-	}
-	return errNotClusterConn
-}
-
-// ReadOnly opts into reading from a replica before binding a cluster connection.
-func (c Conn) ReadOnly() error {
-	if clustered, ok := c.conn.(*clusterConn); ok {
-		return clustered.setReadOnly()
-	}
-	return errNotClusterConn
-}
-
-// Send writes a command to the connection's output buffer.
-func (c Conn) Send(cmd string, args ...any) error {
-	if err := c.checkCmd(cmd); err != nil {
-		return err
-	}
-	return c.sendWithCtx(baseCtx(), cmd, args...)
-}
-
-func (c Conn) sendWithCtx(ctx context.Context, cmd string, args ...any) error {
-	if c.conn == nil {
-		return errNoConn
-	}
-	return sendConn(c.conn, ctx, cmd, args...)
-}
-
-// Flush sends buffered commands to the server.
-func (c Conn) Flush() error {
-	return c.flushWithCtx(baseCtx())
-}
-
-func (c Conn) flushWithCtx(ctx context.Context) error {
-	if c.conn == nil {
-		return errNoConn
-	}
-	return flushConn(c.conn, ctx)
-}
-
-// Receive reads the next reply and returns it for typed decoding.
-func (c Conn) Receive() *BaseRes {
-	return c.ReceiveWithCtx(baseCtx())
-}
-
-// ReceiveWithCtx reads one reply with cancellation.
-func (c Conn) ReceiveWithCtx(ctx context.Context) *BaseRes {
-	return receivedRes(c.receiveWithCtx(ctx))
-}
-
-func (c Conn) receiveWithCtx(ctx context.Context) (Value, error) {
-	if c.conn == nil {
-		return Value{}, errNoConn
-	}
-	return receiveConn(c.conn, ctx)
 }
 
 // conn is the low-level implementation of connection
@@ -314,17 +252,11 @@ func DialTLSSkipVerify(skip bool) DialOption {
 }
 
 // DialUseTLS specifies whether TLS should be used when connecting to the
-// server. This option is ignore by DialURL.
+// server.
 func DialUseTLS(useTLS bool) DialOption {
 	return DialOption{func(do *dialOptions) {
 		do.useTLS = useTLS
 	}}
-}
-
-// Dial connects to the Redis server at the given network and
-// address using the specified options.
-func Dial(network, address string, options ...DialOption) (Conn, error) {
-	return DialCtx(baseCtx(), network, address, options...)
 }
 
 type tlsHandshakeTimeoutError struct{}
@@ -332,12 +264,6 @@ type tlsHandshakeTimeoutError struct{}
 func (tlsHandshakeTimeoutError) Timeout() bool   { return true }
 func (tlsHandshakeTimeoutError) Temporary() bool { return true }
 func (tlsHandshakeTimeoutError) Error() string   { return "TLS handshake timeout" }
-
-// DialCtx uses ctx while dialing.
-func DialCtx(ctx context.Context, network, address string, options ...DialOption) (Conn, error) {
-	c, err := dialCtx(ctx, network, address, options...)
-	return Conn{conn: c}, err
-}
 
 func dialCtx(ctx context.Context, network, address string, options ...DialOption) (connWithCtx, error) {
 	do := dialOptions{
@@ -427,6 +353,9 @@ func dialCtx(ctx context.Context, network, address string, options ...DialOption
 		}
 	}
 
+	if log := debugLogger(ctx); log != nil {
+		log.DebugContext(ctx, "redix: connection opened", "addr", address)
+	}
 	return c, nil
 }
 
@@ -459,84 +388,6 @@ func (c *conn) hello(ctx context.Context, username, password, clientName string)
 	return nil
 }
 
-var pathDBRegexp = regexp.MustCompile(`/(\d*)\z`)
-
-// DialURL wraps DialURLCtx using context.Background.
-func DialURL(rawurl string, options ...DialOption) (Conn, error) {
-	return DialURLCtx(baseCtx(), rawurl, options...)
-}
-
-// DialURLCtx connects to a Redis server at the given URL using the Redis
-// URI scheme. It uses ctx while dialing.
-// URLs should follow the draft IANA specification for the
-// scheme (https://www.iana.org/assignments/uri-schemes/prov/redis).
-func DialURLCtx(ctx context.Context, rawurl string, options ...DialOption) (Conn, error) {
-	c, err := dialURLCtx(ctx, rawurl, options...)
-	return Conn{conn: c}, err
-}
-
-func dialURLCtx(ctx context.Context, rawurl string, options ...DialOption) (connWithCtx, error) {
-	u, err := url.Parse(rawurl)
-	if err != nil {
-		return nil, err
-	}
-
-	switch u.Scheme {
-	case "redis", "rediss", "valkey", "valkeys":
-		// valid scheme
-	default:
-		return nil, fmt.Errorf("invalid redis URL scheme: %s", u.Scheme)
-	}
-
-	if u.Opaque != "" {
-		return nil, fmt.Errorf("invalid redis URL, url is opaque: %s", rawurl)
-	}
-
-	// As per the IANA draft spec, the host defaults to localhost and
-	// the port defaults to 6379.
-	host, port := u.Hostname(), u.Port()
-	if port == "" {
-		port = "6379"
-	}
-	if host == "" {
-		host = "localhost"
-	}
-	address := net.JoinHostPort(host, port)
-
-	if u.User != nil {
-		username := u.User.Username()
-		if password, ok := u.User.Password(); ok {
-			if username != "" {
-				options = append(options, DialUsername(username))
-			}
-			options = append(options, DialPassword(password))
-		} else if username != "" {
-			// Match redis-cli when the URL supplies only a password.
-			options = append(options, DialPassword(username))
-		}
-	}
-
-	match := pathDBRegexp.FindStringSubmatch(u.Path)
-	if len(match) == 2 {
-		db := 0
-		if len(match[1]) > 0 {
-			db, err = strconv.Atoi(match[1])
-			if err != nil {
-				return nil, fmt.Errorf("invalid database: %s", u.Path[1:])
-			}
-		}
-		if db != 0 {
-			options = append(options, DialDatabase(db))
-		}
-	} else if u.Path != "" {
-		return nil, fmt.Errorf("invalid database: %s", u.Path[1:])
-	}
-
-	options = append(options, DialUseTLS(u.Scheme == "rediss" || u.Scheme == "valkeys"))
-
-	return dialCtx(ctx, "tcp", address, options...)
-}
-
 func newConn(netConn net.Conn, protocol Protocol, readTimeout, writeTimeout time.Duration) *conn {
 	return &conn{
 		protocol:     protocol,
@@ -550,7 +401,8 @@ func newConn(netConn net.Conn, protocol Protocol, readTimeout, writeTimeout time
 
 func (c *conn) Close() error {
 	c.mu.Lock()
-	err := c.err
+	// A fatal I/O error has already been returned to the caller.
+	var err error
 	if c.err == nil {
 		c.err = errors.New("redix: closed")
 		err = c.conn.Close()
@@ -652,6 +504,8 @@ func (c *conn) writeArg(arg any, argumentTypeOK bool) (err error) {
 		return c.writeInt64(int64(arg))
 	case int64:
 		return c.writeInt64(arg)
+	case uint32:
+		return c.writeInt64(int64(arg))
 	case uint64:
 		return c.writeBytes(strconv.AppendUint(c.numScratch[:0], arg, 10))
 	case float64:

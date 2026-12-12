@@ -14,7 +14,7 @@ import (
 
 func TestPipeRejectsTypedNilCommand(t *testing.T) {
 	var cmd *CmdRaw
-	receiver, err := Pipe.Batch(Cmd.Ping(), cmd).Send(Conn{})
+	receiver, err := Pipe.Batch(Cmd.Ping(), cmd).Send(nil)
 	check.Require.Nil(t, receiver)
 	check.Require.ErrorContains(t, err, "pipe command 2: nil command")
 }
@@ -22,7 +22,7 @@ func TestPipeRejectsTypedNilCommand(t *testing.T) {
 func TestPipeSkipsRESP3Push(t *testing.T) {
 	const wire = "%1\r\n+proto\r\n:3\r\n" +
 		">2\r\n+invalidate\r\n*1\r\n+key\r\n+PONG\r\n"
-	conn, err := Dial("tcp", "", DialProtocol(RESP3), dialTestConn(wire, io.Discard))
+	conn, err := borrowTestConn(baseCtx(), "tcp", "", DialProtocol(RESP3), dialTestConn(wire, io.Discard))
 	check.Require.NoError(t, err)
 	defer conn.Close()
 
@@ -39,7 +39,7 @@ func TestPipeCancelsBlockedFlush(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		client, peer := net.Pipe()
 		defer peer.Close()
-		conn := Conn{conn: newConn(client, RESP2, 0, 0)}
+		conn := pooledTestConn(newConn(client, RESP2, 0, 0))
 		defer conn.Close()
 
 		ctx, cancel := context.WithCancel(t.Context())

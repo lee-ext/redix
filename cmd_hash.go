@@ -165,12 +165,12 @@ func (c CmdHExpire) rawCmd() CmdRaw {
 	return CmdRaw{cmd: c.cmd, args: args}
 }
 
-func (c CmdHExpire) Exec(conn Conn) MGetRes {
-	return (cmdSpec[MGetRes]{raw: c.rawCmd()}).Exec(conn)
+func (c CmdHExpire) Exec(ex Executor) MGetRes {
+	return (cmdSpec[MGetRes]{raw: c.rawCmd()}).Exec(ex)
 }
 
-func (c CmdHExpire) ExecWithCtx(ctx context.Context, conn Conn) MGetRes {
-	return (cmdSpec[MGetRes]{raw: c.rawCmd()}).ExecWithCtx(ctx, conn)
+func (c CmdHExpire) ExecWithCtx(ctx context.Context, ex Executor) MGetRes {
+	return (cmdSpec[MGetRes]{raw: c.rawCmd()}).ExecWithCtx(ctx, ex)
 }
 
 func (c CmdHExpire) Send(conn Conn) error {
@@ -254,12 +254,12 @@ func (c CmdHGetEx) rawCmd() CmdRaw {
 	return CmdRaw{cmd: "HGETEX", args: args}
 }
 
-func (c CmdHGetEx) Exec(conn Conn) MGetRes {
-	return (cmdSpec[MGetRes]{raw: c.rawCmd()}).Exec(conn)
+func (c CmdHGetEx) Exec(ex Executor) MGetRes {
+	return (cmdSpec[MGetRes]{raw: c.rawCmd()}).Exec(ex)
 }
 
-func (c CmdHGetEx) ExecWithCtx(ctx context.Context, conn Conn) MGetRes {
-	return (cmdSpec[MGetRes]{raw: c.rawCmd()}).ExecWithCtx(ctx, conn)
+func (c CmdHGetEx) ExecWithCtx(ctx context.Context, ex Executor) MGetRes {
+	return (cmdSpec[MGetRes]{raw: c.rawCmd()}).ExecWithCtx(ctx, ex)
 }
 
 func (c CmdHGetEx) Send(conn Conn) error {
@@ -326,12 +326,12 @@ func (c CmdHSetEx) rawCmd() CmdRaw {
 	return CmdRaw{cmd: "HSETEX", args: args}
 }
 
-func (c CmdHSetEx) Exec(conn Conn) OneRes {
-	return (cmdSpec[OneRes]{raw: c.rawCmd()}).Exec(conn)
+func (c CmdHSetEx) Exec(ex Executor) OneRes {
+	return (cmdSpec[OneRes]{raw: c.rawCmd()}).Exec(ex)
 }
 
-func (c CmdHSetEx) ExecWithCtx(ctx context.Context, conn Conn) OneRes {
-	return (cmdSpec[OneRes]{raw: c.rawCmd()}).ExecWithCtx(ctx, conn)
+func (c CmdHSetEx) ExecWithCtx(ctx context.Context, ex Executor) OneRes {
+	return (cmdSpec[OneRes]{raw: c.rawCmd()}).ExecWithCtx(ctx, ex)
 }
 
 func (c CmdHSetEx) Send(conn Conn) error {

@@ -31,10 +31,6 @@ type StreamReceiver struct {
 // a positive duration bounds the wait, and a negative duration waits indefinitely.
 func (s *StreamReceiver) SetBlock(block time.Duration) { s.block.Store(int64(block)) }
 
-func streamDo(ctx context.Context, conn Conn, cmd string, args ...any) (Value, error) {
-	return conn.exec(ctx, cmd, args...)
-}
-
 // StreamCursor identifies a stream and the starting ID for a read.
 type StreamCursor struct {
 	Key string
@@ -43,13 +39,13 @@ type StreamCursor struct {
 
 // Add appends alternating fields and values and returns the new entry ID.
 // Pass "*" to let the server generate the ID.
-func (s _StreamAPI) Add(conn Conn, key, id string, fields ...any) (string, error) {
-	return s.AddWithCtx(baseCtx(), conn, key, id, fields...)
+func (s _StreamAPI) Add(ex Executor, key, id string, fields ...any) (string, error) {
+	return s.AddWithCtx(baseCtx(), ex, key, id, fields...)
 }
 
 // AddWithCtx is like Add with cancellation.
-func (s _StreamAPI) AddWithCtx(ctx context.Context, conn Conn, key, id string, fields ...any) (string, error) {
-	reply, err := streamDo(ctx, conn, "XADD", append([]any{key, id}, fields...)...)
+func (s _StreamAPI) AddWithCtx(ctx context.Context, ex Executor, key, id string, fields ...any) (string, error) {
+	reply, err := execCmd(ctx, ex, "XADD", append([]any{key, id}, fields...)...)
 	if err != nil {
 		return "", err
 	}
@@ -58,17 +54,17 @@ func (s _StreamAPI) AddWithCtx(ctx context.Context, conn Conn, key, id string, f
 
 // Range returns messages in ascending ID order between start and end.
 // Use "-" and "+" for the full range and zero count for no limit.
-func (s _StreamAPI) Range(conn Conn, key, start, end string, count int) ([]StreamMsg, error) {
-	return s.RangeWithCtx(baseCtx(), conn, key, start, end, count)
+func (s _StreamAPI) Range(ex Executor, key, start, end string, count int) ([]StreamMsg, error) {
+	return s.RangeWithCtx(baseCtx(), ex, key, start, end, count)
 }
 
 // RangeWithCtx is like Range with cancellation.
-func (s _StreamAPI) RangeWithCtx(ctx context.Context, conn Conn, key, start, end string, count int) ([]StreamMsg, error) {
+func (s _StreamAPI) RangeWithCtx(ctx context.Context, ex Executor, key, start, end string, count int) ([]StreamMsg, error) {
 	args := []any{key, start, end}
 	if count > 0 {
 		args = append(args, "COUNT", count)
 	}
-	reply, err := streamDo(ctx, conn, "XRANGE", args...)
+	reply, err := execCmd(ctx, ex, "XRANGE", args...)
 	if err != nil {
 		return nil, err
 	}
@@ -81,17 +77,17 @@ func (s _StreamAPI) RangeWithCtx(ctx context.Context, conn Conn, key, start, end
 
 // CreateGroup creates a consumer group starting at id. Set mkStream to create
 // an empty stream if the key does not exist.
-func (s _StreamAPI) CreateGroup(conn Conn, key, group, id string, mkStream bool) error {
-	return s.CreateGroupWithCtx(baseCtx(), conn, key, group, id, mkStream)
+func (s _StreamAPI) CreateGroup(ex Executor, key, group, id string, mkStream bool) error {
+	return s.CreateGroupWithCtx(baseCtx(), ex, key, group, id, mkStream)
 }
 
 // CreateGroupWithCtx is like CreateGroup with cancellation.
-func (s _StreamAPI) CreateGroupWithCtx(ctx context.Context, conn Conn, key, group, id string, mkStream bool) error {
+func (s _StreamAPI) CreateGroupWithCtx(ctx context.Context, ex Executor, key, group, id string, mkStream bool) error {
 	args := []any{"CREATE", key, group, id}
 	if mkStream {
 		args = append(args, "MKSTREAM")
 	}
-	_, err := streamDo(ctx, conn, "XGROUP", args...)
+	_, err := execCmd(ctx, ex, "XGROUP", args...)
 	return err
 }
 
@@ -121,18 +117,18 @@ func (_StreamAPI) ReadGroupWithCtx(ctx context.Context, conn Conn, group, consum
 }
 
 // Ack acknowledges entries and returns the number removed from the pending list.
-func (s _StreamAPI) Ack(conn Conn, key, group string, ids ...string) (int64, error) {
-	return s.AckWithCtx(baseCtx(), conn, key, group, ids...)
+func (s _StreamAPI) Ack(ex Executor, key, group string, ids ...string) (int64, error) {
+	return s.AckWithCtx(baseCtx(), ex, key, group, ids...)
 }
 
 // AckWithCtx is like Ack with cancellation.
-func (s _StreamAPI) AckWithCtx(ctx context.Context, conn Conn, key, group string, ids ...string) (int64, error) {
+func (s _StreamAPI) AckWithCtx(ctx context.Context, ex Executor, key, group string, ids ...string) (int64, error) {
 	args := make([]any, 2, 2+len(ids))
 	args[0], args[1] = key, group
 	for _, id := range ids {
 		args = append(args, id)
 	}
-	reply, err := streamDo(ctx, conn, "XACK", args...)
+	reply, err := execCmd(ctx, ex, "XACK", args...)
 	if err != nil {
 		return 0, err
 	}
@@ -140,13 +136,13 @@ func (s _StreamAPI) AckWithCtx(ctx context.Context, conn Conn, key, group string
 }
 
 // Pending returns the group's pending count, ID range, and per-consumer counts.
-func (s _StreamAPI) Pending(conn Conn, key, group string) (StreamPending, error) {
-	return s.PendingWithCtx(baseCtx(), conn, key, group)
+func (s _StreamAPI) Pending(ex Executor, key, group string) (StreamPending, error) {
+	return s.PendingWithCtx(baseCtx(), ex, key, group)
 }
 
 // PendingWithCtx is like Pending with cancellation.
-func (s _StreamAPI) PendingWithCtx(ctx context.Context, conn Conn, key, group string) (StreamPending, error) {
-	reply := receivedRes(streamDo(ctx, conn, "XPENDING", key, group))
+func (s _StreamAPI) PendingWithCtx(ctx context.Context, ex Executor, key, group string) (StreamPending, error) {
+	reply := receivedRes(execCmd(ctx, ex, "XPENDING", key, group))
 	summary, present, err := reply.GetT4[int64, string, string, Value]()
 	if err != nil {
 		return StreamPending{}, err
@@ -177,12 +173,12 @@ func (s _StreamAPI) PendingWithCtx(ctx context.Context, conn Conn, key, group st
 
 // PendingEntries lists up to count pending entries. Use "-" and "+" for the
 // full range. An empty consumer or nonpositive minIdle omits that filter.
-func (s _StreamAPI) PendingEntries(conn Conn, key, group, start, end string, count int, minIdle time.Duration, consumer string) ([]StreamPendingEntry, error) {
-	return s.PendingEntriesWithCtx(baseCtx(), conn, key, group, start, end, count, minIdle, consumer)
+func (s _StreamAPI) PendingEntries(ex Executor, key, group, start, end string, count int, minIdle time.Duration, consumer string) ([]StreamPendingEntry, error) {
+	return s.PendingEntriesWithCtx(baseCtx(), ex, key, group, start, end, count, minIdle, consumer)
 }
 
 // PendingEntriesWithCtx is like PendingEntries with cancellation.
-func (s _StreamAPI) PendingEntriesWithCtx(ctx context.Context, conn Conn, key, group, start, end string, count int, minIdle time.Duration, consumer string) ([]StreamPendingEntry, error) {
+func (s _StreamAPI) PendingEntriesWithCtx(ctx context.Context, ex Executor, key, group, start, end string, count int, minIdle time.Duration, consumer string) ([]StreamPendingEntry, error) {
 	args := []any{key, group}
 	if minIdle > 0 {
 		args = append(args, "IDLE", streamMillis(minIdle))
@@ -191,7 +187,7 @@ func (s _StreamAPI) PendingEntriesWithCtx(ctx context.Context, conn Conn, key, g
 	if consumer != "" {
 		args = append(args, consumer)
 	}
-	reply, err := streamDo(ctx, conn, "XPENDING", args...)
+	reply, err := execCmd(ctx, ex, "XPENDING", args...)
 	if err != nil {
 		return nil, err
 	}
@@ -210,13 +206,13 @@ func (s _StreamAPI) PendingEntriesWithCtx(ctx context.Context, conn Conn, key, g
 
 // AutoClaim transfers sufficiently idle messages to consumer. Start at "0-0"
 // and pass NextId to continue. A zero count uses the server default.
-func (s _StreamAPI) AutoClaim(conn Conn, key, group, consumer string, minIdle time.Duration, start string, count int) (StreamAutoClaim, error) {
-	return s.AutoClaimWithCtx(baseCtx(), conn, key, group, consumer, minIdle, start, count)
+func (s _StreamAPI) AutoClaim(ex Executor, key, group, consumer string, minIdle time.Duration, start string, count int) (StreamAutoClaim, error) {
+	return s.AutoClaimWithCtx(baseCtx(), ex, key, group, consumer, minIdle, start, count)
 }
 
 // AutoClaimWithCtx is like AutoClaim with cancellation.
-func (s _StreamAPI) AutoClaimWithCtx(ctx context.Context, conn Conn, key, group, consumer string, minIdle time.Duration, start string, count int) (StreamAutoClaim, error) {
-	next, items, deleted, err := s.autoClaim(ctx, conn, key, group, consumer, minIdle, start, count, false)
+func (s _StreamAPI) AutoClaimWithCtx(ctx context.Context, ex Executor, key, group, consumer string, minIdle time.Duration, start string, count int) (StreamAutoClaim, error) {
+	next, items, deleted, err := s.autoClaim(ctx, ex, key, group, consumer, minIdle, start, count, false)
 	if err != nil {
 		return StreamAutoClaim{}, err
 	}
@@ -229,13 +225,13 @@ func (s _StreamAPI) AutoClaimWithCtx(ctx context.Context, conn Conn, key, group,
 
 // AutoClaimIds is like AutoClaim with JUSTID. It returns IDs and leaves each
 // claimed message's delivery count unchanged.
-func (s _StreamAPI) AutoClaimIds(conn Conn, key, group, consumer string, minIdle time.Duration, start string, count int) (StreamAutoClaimIds, error) {
-	return s.AutoClaimIdsWithCtx(baseCtx(), conn, key, group, consumer, minIdle, start, count)
+func (s _StreamAPI) AutoClaimIds(ex Executor, key, group, consumer string, minIdle time.Duration, start string, count int) (StreamAutoClaimIds, error) {
+	return s.AutoClaimIdsWithCtx(baseCtx(), ex, key, group, consumer, minIdle, start, count)
 }
 
 // AutoClaimIdsWithCtx is like AutoClaimIds with cancellation.
-func (s _StreamAPI) AutoClaimIdsWithCtx(ctx context.Context, conn Conn, key, group, consumer string, minIdle time.Duration, start string, count int) (StreamAutoClaimIds, error) {
-	next, items, deleted, err := s.autoClaim(ctx, conn, key, group, consumer, minIdle, start, count, true)
+func (s _StreamAPI) AutoClaimIdsWithCtx(ctx context.Context, ex Executor, key, group, consumer string, minIdle time.Duration, start string, count int) (StreamAutoClaimIds, error) {
+	next, items, deleted, err := s.autoClaim(ctx, ex, key, group, consumer, minIdle, start, count, true)
 	if err != nil {
 		return StreamAutoClaimIds{}, err
 	}
@@ -246,7 +242,7 @@ func (s _StreamAPI) AutoClaimIdsWithCtx(ctx context.Context, conn Conn, key, gro
 	return StreamAutoClaimIds{NextId: next, Entries: entries, DeletedIds: deleted}, nil
 }
 
-func (s _StreamAPI) autoClaim(ctx context.Context, conn Conn, key, group, consumer string, minIdle time.Duration, start string, count int, justID bool) (string, arrayView, []string, error) {
+func (s _StreamAPI) autoClaim(ctx context.Context, ex Executor, key, group, consumer string, minIdle time.Duration, start string, count int, justID bool) (string, arrayView, []string, error) {
 	args := []any{key, group, consumer, streamMillis(minIdle), start}
 	if count != 0 {
 		args = append(args, "COUNT", count)
@@ -254,7 +250,7 @@ func (s _StreamAPI) autoClaim(ctx context.Context, conn Conn, key, group, consum
 	if justID {
 		args = append(args, "JUSTID")
 	}
-	reply, err := streamDo(ctx, conn, "XAUTOCLAIM", args...)
+	reply, err := execCmd(ctx, ex, "XAUTOCLAIM", args...)
 	if err != nil {
 		return "", arrayView{}, nil, err
 	}
@@ -290,13 +286,13 @@ func streamMillis(duration time.Duration) int64 {
 }
 
 // Info returns the stream's metadata and its first and last entries.
-func (s _StreamAPI) Info(conn Conn, key string) (StreamInfo, error) {
-	return s.InfoWithCtx(baseCtx(), conn, key)
+func (s _StreamAPI) Info(ex Executor, key string) (StreamInfo, error) {
+	return s.InfoWithCtx(baseCtx(), ex, key)
 }
 
 // InfoWithCtx is like Info with cancellation.
-func (s _StreamAPI) InfoWithCtx(ctx context.Context, conn Conn, key string) (StreamInfo, error) {
-	reply, err := streamDo(ctx, conn, "XINFO", "STREAM", key)
+func (s _StreamAPI) InfoWithCtx(ctx context.Context, ex Executor, key string) (StreamInfo, error) {
+	reply, err := execCmd(ctx, ex, "XINFO", "STREAM", key)
 	if err != nil {
 		return StreamInfo{}, err
 	}
@@ -324,13 +320,13 @@ func (s _StreamAPI) InfoWithCtx(ctx context.Context, conn Conn, key string) (Str
 }
 
 // Groups returns metadata for the stream's consumer groups.
-func (s _StreamAPI) Groups(conn Conn, key string) ([]StreamGroupInfo, error) {
-	return s.GroupsWithCtx(baseCtx(), conn, key)
+func (s _StreamAPI) Groups(ex Executor, key string) ([]StreamGroupInfo, error) {
+	return s.GroupsWithCtx(baseCtx(), ex, key)
 }
 
 // GroupsWithCtx is like Groups with cancellation.
-func (s _StreamAPI) GroupsWithCtx(ctx context.Context, conn Conn, key string) ([]StreamGroupInfo, error) {
-	reply, err := streamDo(ctx, conn, "XINFO", "GROUPS", key)
+func (s _StreamAPI) GroupsWithCtx(ctx context.Context, ex Executor, key string) ([]StreamGroupInfo, error) {
+	reply, err := execCmd(ctx, ex, "XINFO", "GROUPS", key)
 	if err != nil {
 		return nil, err
 	}
@@ -357,13 +353,13 @@ func (s _StreamAPI) GroupsWithCtx(ctx context.Context, conn Conn, key string) ([
 }
 
 // Consumers returns metadata for the consumers in a group.
-func (s _StreamAPI) Consumers(conn Conn, key, group string) ([]StreamConsumerInfo, error) {
-	return s.ConsumersWithCtx(baseCtx(), conn, key, group)
+func (s _StreamAPI) Consumers(ex Executor, key, group string) ([]StreamConsumerInfo, error) {
+	return s.ConsumersWithCtx(baseCtx(), ex, key, group)
 }
 
 // ConsumersWithCtx is like Consumers with cancellation.
-func (s _StreamAPI) ConsumersWithCtx(ctx context.Context, conn Conn, key, group string) ([]StreamConsumerInfo, error) {
-	reply, err := streamDo(ctx, conn, "XINFO", "CONSUMERS", key, group)
+func (s _StreamAPI) ConsumersWithCtx(ctx context.Context, ex Executor, key, group string) ([]StreamConsumerInfo, error) {
+	reply, err := execCmd(ctx, ex, "XINFO", "CONSUMERS", key, group)
 	if err != nil {
 		return nil, err
 	}
@@ -429,14 +425,14 @@ func (s *StreamReceiver) Receive() ([]StreamBatch, error) {
 	if len(s.cursors) == 0 {
 		return nil, errors.New("redix: stream read requires at least one cursor")
 	}
-	if s.conn.conn == nil {
+	if s.conn == nil {
 		return nil, errNoConn
 	}
 	if err := s.ctx.Err(); err != nil {
 		return nil, err
 	}
 
-	cluster, clustered := s.conn.conn.(*clusterConn)
+	cluster, clustered := s.conn.(*clusterConn)
 	slot := -1
 	followRedirects := false
 	if clustered {
@@ -501,7 +497,7 @@ func (s *StreamReceiver) Receive() ([]StreamBatch, error) {
 	if clustered {
 		reply, err = cluster.doQueryAtSlot(s.ctx, slot, followRedirects, s.cmd, args...)
 	} else {
-		reply, err = doConn(s.conn.conn, s.ctx, s.cmd, args...)
+		reply, err = s.conn.exec(s.ctx, s.cmd, args...)
 	}
 	if err != nil {
 		return nil, err

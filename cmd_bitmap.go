@@ -84,12 +84,12 @@ func (c CmdBitField) rawCmd() CmdRaw {
 	return CmdRaw{cmd: "BITFIELD", args: cmdArgs([]any{c.key}, c.ops)}
 }
 
-func (c CmdBitField) Exec(conn Conn) MGetRes {
-	return (cmdSpec[MGetRes]{raw: c.rawCmd()}).Exec(conn)
+func (c CmdBitField) Exec(ex Executor) MGetRes {
+	return (cmdSpec[MGetRes]{raw: c.rawCmd()}).Exec(ex)
 }
 
-func (c CmdBitField) ExecWithCtx(ctx context.Context, conn Conn) MGetRes {
-	return (cmdSpec[MGetRes]{raw: c.rawCmd()}).ExecWithCtx(ctx, conn)
+func (c CmdBitField) ExecWithCtx(ctx context.Context, ex Executor) MGetRes {
+	return (cmdSpec[MGetRes]{raw: c.rawCmd()}).ExecWithCtx(ctx, ex)
 }
 
 func (c CmdBitField) Send(conn Conn) error {
@@ -115,12 +115,12 @@ func (c CmdBitFieldRO) rawCmd() CmdRaw {
 	return CmdRaw{cmd: "BITFIELD_RO", args: cmdArgs([]any{c.key}, c.ops)}
 }
 
-func (c CmdBitFieldRO) Exec(conn Conn) MGetRes {
-	return (cmdSpec[MGetRes]{raw: c.rawCmd()}).Exec(conn)
+func (c CmdBitFieldRO) Exec(ex Executor) MGetRes {
+	return (cmdSpec[MGetRes]{raw: c.rawCmd()}).Exec(ex)
 }
 
-func (c CmdBitFieldRO) ExecWithCtx(ctx context.Context, conn Conn) MGetRes {
-	return (cmdSpec[MGetRes]{raw: c.rawCmd()}).ExecWithCtx(ctx, conn)
+func (c CmdBitFieldRO) ExecWithCtx(ctx context.Context, ex Executor) MGetRes {
+	return (cmdSpec[MGetRes]{raw: c.rawCmd()}).ExecWithCtx(ctx, ex)
 }
 
 func (c CmdBitFieldRO) Send(conn Conn) error {

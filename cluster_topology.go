@@ -69,6 +69,9 @@ func (c *Cluster) refresh() error {
 		for _, pool := range unused {
 			_ = pool.Close()
 		}
+		if log := debugLogger(baseCtx()); log != nil {
+			log.Debug("redix: cluster refreshed", "masters", len(masters), "replicas", len(replicas))
+		}
 		if c.LayoutRefresh != nil {
 			c.LayoutRefresh(old, mapping)
 		}
@@ -145,13 +148,13 @@ type slotMapping struct {
 }
 
 func (c *Cluster) getClusterSlots(addr string) ([]slotMapping, error) {
-	conn, err := c.getConnForAddr(baseCtx(), addr, false)
+	conn, err := c.getConnForAddr(baseCtx(), addr)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { reportErr(conn.Close()) }()
+	defer conn.Close()
 
-	reply, err := conn.Do("CLUSTER", "SLOTS")
+	reply, err := conn.exec(baseCtx(), "CLUSTER", "SLOTS")
 	if err != nil {
 		return nil, err
 	}

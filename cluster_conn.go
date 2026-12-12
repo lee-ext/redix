@@ -10,19 +10,18 @@ import (
 	"sync"
 )
 
-var _ connWithCtx = (*clusterConn)(nil)
+var _ Conn = (*clusterConn)(nil)
 
 // clusterConn pins commands to one cluster node.
 type clusterConn struct {
-	cluster   *Cluster
-	forceDial bool
+	cluster *Cluster
 
 	// mu protects the connection state shared by the reader and writer.
 	mu        sync.Mutex
 	readOnly  bool
 	boundAddr string
 	err       error
-	rc        connWithCtx
+	rc        *activeConn
 }
 
 type redirError struct {
@@ -77,13 +76,13 @@ func parseRedir(err error) *redirError {
 
 // bind selects a node for an unbound connection. A slot of -1 picks any node.
 // The bool reports whether this call established the binding.
-func (c *clusterConn) bind(ctx context.Context, slot int) (connWithCtx, bool, error) {
+func (c *clusterConn) bind(ctx context.Context, slot int) (*activeConn, bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.err != nil || c.rc != nil {
 		return c.rc, false, c.err
 	}
-	conn, addr, err := c.cluster.getConn(ctx, slot, c.forceDial, c.readOnly)
+	conn, addr, err := c.cluster.getConn(ctx, slot, c.readOnly)
 	if err != nil {
 		return nil, false, err
 	}
@@ -161,8 +160,12 @@ func hasKeyCount(count any) bool {
 	return err == nil && n > 0
 }
 
-// bindKeys requires an unbound connection and keys from a single slot.
-func (c *clusterConn) bindKeys(ctx context.Context, keys ...string) error {
+func (c *clusterConn) Bind(keys ...string) error {
+	return c.BindWithCtx(baseCtx(), keys...)
+}
+
+// BindWithCtx requires an unbound connection and keys from a single slot.
+func (c *clusterConn) BindWithCtx(ctx context.Context, keys ...string) error {
 	slot := -1
 	for _, k := range keys {
 		ks := Slot(k)
@@ -182,8 +185,8 @@ func (c *clusterConn) bindKeys(ctx context.Context, keys ...string) error {
 	return nil
 }
 
-// setReadOnly enables replica routing before the connection binds.
-func (c *clusterConn) setReadOnly() error {
+// ReadOnly enables replica routing before the connection binds.
+func (c *clusterConn) ReadOnly() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -197,15 +200,8 @@ func (c *clusterConn) setReadOnly() error {
 	return nil
 }
 
-func (c *clusterConn) Do(cmd string, args ...any) (Value, error) {
-	return c.doCtx(baseCtx(), cmdSlot(cmd, args), cmd, args...)
-}
-
-func (c *clusterConn) DoCtx(ctx context.Context, cmd string, args ...any) (Value, error) {
-	if err := ctx.Err(); err != nil {
-		return Value{}, err
-	}
-	return c.doCtx(ctx, cmdSlot(cmd, args), cmd, args...)
+func (c *clusterConn) connForExec(context.Context) (Conn, bool, error) {
+	return c, false, nil
 }
 
 func (c *clusterConn) doCtx(ctx context.Context, slot int, cmd string, args ...any) (Value, error) {
@@ -213,12 +209,12 @@ func (c *clusterConn) doCtx(ctx context.Context, slot int, cmd string, args ...a
 	if rc == nil || err != nil {
 		return nullData, err
 	}
-	reply, err := doConn(rc, ctx, cmd, args...)
+	reply, err := rc.exec(ctx, cmd, args...)
 	c.observeMove(err)
 	return reply, err
 }
 
-func (c *clusterConn) bindCmd(ctx context.Context, slot int, cmd string, args []any) (connWithCtx, error) {
+func (c *clusterConn) bindCmd(ctx context.Context, slot int, cmd string, args []any) (*activeConn, error) {
 	// An empty command drains pending replies on an existing binding.
 	if cmd == "" && len(args) == 0 {
 		c.mu.Lock()
@@ -232,6 +228,9 @@ func (c *clusterConn) bindCmd(ctx context.Context, slot int, cmd string, args []
 }
 
 func (c *clusterConn) Send(cmd string, args ...any) error {
+	if err := checkCmd(cmd); err != nil {
+		return err
+	}
 	return c.sendWithCtx(baseCtx(), cmd, args...)
 }
 
@@ -240,20 +239,18 @@ func (c *clusterConn) sendWithCtx(ctx context.Context, cmd string, args ...any) 
 	if err != nil {
 		return err
 	}
-	return sendConn(rc, ctx, cmd, args...)
+	return rc.sendWithCtx(ctx, cmd, args...)
 }
 
-func (c *clusterConn) Receive() (Value, error) {
-	rc, _, err := c.bind(baseCtx(), -1)
-	if err != nil {
-		return Value{}, err
-	}
-	reply, err := rc.Receive()
-	c.observeMove(err)
-	return reply, err
+func (c *clusterConn) Receive() *BaseRes {
+	return c.ReceiveWithCtx(baseCtx())
 }
 
-func (c *clusterConn) ReceiveCtx(ctx context.Context) (Value, error) {
+func (c *clusterConn) ReceiveWithCtx(ctx context.Context) *BaseRes {
+	return receivedRes(c.receiveWithCtx(ctx))
+}
+
+func (c *clusterConn) receiveWithCtx(ctx context.Context) (Value, error) {
 	if err := ctx.Err(); err != nil {
 		return Value{}, err
 	}
@@ -261,12 +258,15 @@ func (c *clusterConn) ReceiveCtx(ctx context.Context) (Value, error) {
 	if err != nil {
 		return Value{}, err
 	}
-	reply, err := rc.ReceiveCtx(ctx)
+	reply, err := rc.receiveWithCtx(ctx)
 	c.observeMove(err)
 	return reply, err
 }
 
 func (c *clusterConn) observeMove(err error) {
+	if err == nil {
+		return
+	}
 	if redirect := parseRedir(err); redirect != nil && redirect.Type == "MOVED" {
 		c.mu.Lock()
 		redirect.Addr = redirectAddress(redirect.Addr, c.boundAddr)
@@ -293,7 +293,7 @@ func (c *clusterConn) flushWithCtx(ctx context.Context) error {
 	c.mu.Lock()
 	err := c.err
 	if err == nil && c.rc != nil {
-		err = flushConn(c.rc, ctx)
+		err = c.rc.flushWithCtx(ctx)
 	}
 	c.mu.Unlock()
 	return err
@@ -309,11 +309,22 @@ func (c *clusterConn) Err() error {
 	return err
 }
 
-func (c *clusterConn) Close() error {
+func (c *clusterConn) abort(err error) {
 	c.mu.Lock()
-	err := c.err
-	if err == nil {
-		c.err = errors.New("redix: cluster closed")
+	rc := c.rc
+	c.mu.Unlock()
+	if rc != nil {
+		rc.abort(err)
+	}
+}
+
+func (c *clusterConn) Close() { reportErr(c.close()) }
+
+func (c *clusterConn) close() error {
+	c.mu.Lock()
+	var err error
+	if c.err == nil {
+		c.err = errClusterClosed
 		err = c.closeLocked()
 	}
 	c.mu.Unlock()
@@ -321,13 +332,15 @@ func (c *clusterConn) Close() error {
 }
 
 func (c *clusterConn) closeLocked() error {
-	if c.rc == nil {
+	rc := c.rc
+	c.rc = nil
+	if rc == nil {
 		return nil
 	}
-	if c.readOnly {
-		if _, err := c.rc.Do("READWRITE"); err != nil {
-			return errors.Join(err, discardConn(c.rc))
+	if c.readOnly && rc.Err() == nil {
+		if _, err := rc.do(baseCtx(), "READWRITE"); err != nil {
+			return errors.Join(err, rc.discard())
 		}
 	}
-	return c.rc.Close()
+	return rc.close()
 }

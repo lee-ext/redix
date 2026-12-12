@@ -119,7 +119,7 @@ func TestRESP3DataFromServer(t *testing.T) {
 func TestDialRESP3Handshake(t *testing.T) {
 	const hello = "%1\r\n+proto\r\n:3\r\n"
 	var written bytes.Buffer
-	query, err := Dial("tcp", "", dialTestConn(hello+"+OK\r\n", &written),
+	query, err := borrowTestConn(baseCtx(), "tcp", "", dialTestConn(hello+"+OK\r\n", &written),
 		DialPassword("test"), DialClientName("redix"), DialDatabase(2))
 	check.Require.NoError(t, err)
 	t.Cleanup(query.Close)
@@ -128,11 +128,11 @@ func TestDialRESP3Handshake(t *testing.T) {
 			"*2\r\n$6\r\nSELECT\r\n$1\r\n2\r\n",
 		written.String())
 
-	_, err = Dial("tcp", "", dialTestConn("-WRONGPASS invalid credentials\r\n", io.Discard), DialProtocol(RESP3))
+	_, err = borrowTestConn(baseCtx(), "tcp", "", dialTestConn("-WRONGPASS invalid credentials\r\n", io.Discard), DialProtocol(RESP3))
 	check.Require.ErrorIs(t, err, Error("WRONGPASS invalid credentials"))
-	_, err = Dial("tcp", "", dialTestConn("+OK\r\n", io.Discard))
+	_, err = borrowTestConn(baseCtx(), "tcp", "", dialTestConn("+OK\r\n", io.Discard))
 	check.Require.ErrorContains(t, err, "HELLO 3 did not return a map")
-	_, err = Dial("tcp", "", dialTestConn("%1\r\n+proto\r\n:2\r\n", io.Discard), DialProtocol(RESP3))
+	_, err = borrowTestConn(baseCtx(), "tcp", "", dialTestConn("%1\r\n+proto\r\n:2\r\n", io.Discard), DialProtocol(RESP3))
 	check.Require.ErrorContains(t, err, "HELLO did not negotiate RESP3")
 }
 
@@ -140,7 +140,7 @@ func TestRESP3CommandRepliesAndPushes(t *testing.T) {
 	const hello = "%1\r\n+proto\r\n:3\r\n"
 	const push = ">2\r\n+invalidate\r\n*1\r\n+key\r\n"
 	const attributed = "|1\r\n+source\r\n+server\r\n:42\r\n"
-	query, err := DialCtx(t.Context(), "tcp", "", dialTestConn(hello+push+attributed+push+":7\r\n"+push+":8\r\n", io.Discard), DialProtocol(RESP3))
+	query, err := borrowTestConn(t.Context(), "tcp", "", dialTestConn(hello+push+attributed+push+":7\r\n"+push+":8\r\n", io.Discard), DialProtocol(RESP3))
 	check.Require.NoError(t, err)
 	t.Cleanup(query.Close)
 	incrRes := Cmd.Raw("INCR", "key").Exec(query)
@@ -156,7 +156,7 @@ func TestRESP3CommandRepliesAndPushes(t *testing.T) {
 	check.Require.NoError(t, err)
 	check.Require.True(t, present)
 	check.Require.Equal(t, KindPush, event.Kind())
-	values, flags, err := receivedRes(query.conn.Do("")).MGet[int64]()
+	values, flags, err := receivedRes(query.exec(baseCtx(), "")).MGet[int64]()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, []int64{7, 8}, values)
 	check.Require.Equal(t, []bool{true, true}, flags)

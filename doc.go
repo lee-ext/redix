@@ -13,9 +13,9 @@
 // under the License.
 
 // Package redix provides typed Redis and Valkey queries, pooling, and cluster
-// support. Use Dial for a direct query connection, DialPool for standalone
-// pooling, or DialCluster to discover cluster nodes. Close borrowed connections
-// after use. Use one connection per goroutine for concurrent queries.
+// support. Create a shared client with DialPool or DialCluster. Pass it to
+// Exec or ExecWithCtx for independent commands. Borrow a Conn with GetConn
+// for a transaction, pipeline or subscription and close it after use.
 //
 // # Commands and pipelines
 //
@@ -23,7 +23,7 @@
 // Get, MGet, GetMap, GetMapFlat, or a tuple method. Use BaseRes.Err to check a
 // write command's error.
 //
-//	result := Cmd.Get("user:42:name").Exec(conn)
+//	result := Cmd.Get("user:42:name").Exec(pool)
 //	value, present, err := result.Get[string]()
 //
 // Each result can be decoded once. Get[string] and Get[[]byte] copy the data.
@@ -37,7 +37,7 @@
 // Acquire a Conn with GetConn and pass it to PubSub.Subscribe or Stream.Read.
 // The returned receiver borrows the connection. Publish from a separate Conn.
 //
-// // # Errors and metrics
+// # Errors and metrics
 //
 // Redis errors are returned as Error. Conn.Err reports connection failures,
 // and Pool.Stats and Cluster.Stats report pool usage.

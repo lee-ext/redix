@@ -68,13 +68,13 @@ func (c CmdJSONSet) rawCmd() CmdRaw {
 }
 
 // Exec executes JSON.SET and returns its status or a null reply.
-func (c CmdJSONSet) Exec(conn Conn) OneRes {
-	return (cmdSpec[OneRes]{raw: c.rawCmd()}).Exec(conn)
+func (c CmdJSONSet) Exec(ex Executor) OneRes {
+	return (cmdSpec[OneRes]{raw: c.rawCmd()}).Exec(ex)
 }
 
 // ExecWithCtx executes JSON.SET with cancellation.
-func (c CmdJSONSet) ExecWithCtx(ctx context.Context, conn Conn) OneRes {
-	return (cmdSpec[OneRes]{raw: c.rawCmd()}).ExecWithCtx(ctx, conn)
+func (c CmdJSONSet) ExecWithCtx(ctx context.Context, ex Executor) OneRes {
+	return (cmdSpec[OneRes]{raw: c.rawCmd()}).ExecWithCtx(ctx, ex)
 }
 
 // Send buffers JSON.SET on conn.

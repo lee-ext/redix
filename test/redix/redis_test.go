@@ -67,6 +67,23 @@ func TestConnContext(t *testing.T) {
 }
 
 func TestPoolConnContext(t *testing.T) {
-	p := Pool{dialFn: func() (connWithCtx, error) { return contextDeadTestConn(0), nil }}
-	testcontext(t, getPoolConn(&p).conn)
+	p := Pool{dialCtxFn: func(context.Context) (connWithCtx, error) { return contextDeadTestConn(0), nil }}
+	c := getPoolConn(&p)
+	defer c.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	for _, tc := range []struct {
+		ctx  context.Context
+		want int64
+	}{{baseCtx(), -1}, {ctx, 1}} {
+		res := Cmd.Ping().ExecWithCtx(tc.ctx, c)
+		got, _, err := res.Get[int64]()
+		if got != tc.want || err != nil {
+			t.Errorf("ExecWithCtx() = %v, %v, want %v, nil", got, err, tc.want)
+		}
+		got, _, err = c.ReceiveWithCtx(tc.ctx).Get[int64]()
+		if got != tc.want || err != nil {
+			t.Errorf("ReceiveWithCtx() = %v, %v, want %v, nil", got, err, tc.want)
+		}
+	}
 }

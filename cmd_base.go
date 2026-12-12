@@ -29,13 +29,13 @@ func newCmd[R cmdResult](cmd string, args ...any) cmdSpec[R] {
 func (c cmdSpec[R]) rawCmd() CmdRaw { return c.raw }
 
 // Exec sends the command and returns its typed result.
-func (c cmdSpec[R]) Exec(conn Conn) R {
-	return R{cmdReply{base: c.raw.exec(baseCtx(), conn)}}
+func (c cmdSpec[R]) Exec(ex Executor) R {
+	return R{cmdReply{base: c.raw.exec(baseCtx(), ex)}}
 }
 
 // ExecWithCtx executes the command with cancellation.
-func (c cmdSpec[R]) ExecWithCtx(ctx context.Context, conn Conn) R {
-	return R{cmdReply{base: c.raw.exec(ctx, conn)}}
+func (c cmdSpec[R]) ExecWithCtx(ctx context.Context, ex Executor) R {
+	return R{cmdReply{base: c.raw.exec(ctx, ex)}}
 }
 
 // Send writes the command to the connection's output buffer.
@@ -68,13 +68,13 @@ func (c cmdKeyOptions) rawCmd() CmdRaw {
 }
 
 // Exec sends the command and returns its reply.
-func (c cmdKeyOptions) Exec(conn Conn) OneRes {
-	return c.ExecWithCtx(baseCtx(), conn)
+func (c cmdKeyOptions) Exec(ex Executor) OneRes {
+	return c.ExecWithCtx(baseCtx(), ex)
 }
 
 // ExecWithCtx executes the command with cancellation.
-func (c cmdKeyOptions) ExecWithCtx(ctx context.Context, conn Conn) OneRes {
-	return OneRes{cmdReply{base: c.rawCmd().exec(ctx, conn)}}
+func (c cmdKeyOptions) ExecWithCtx(ctx context.Context, ex Executor) OneRes {
+	return OneRes{cmdReply{base: c.rawCmd().exec(ctx, ex)}}
 }
 
 // Send writes the command to the connection's output buffer.

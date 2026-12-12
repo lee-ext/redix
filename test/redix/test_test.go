@@ -252,16 +252,19 @@ func dial(network, address string, options ...DialOption) (connWithCtx, error) {
 	return dialCtx(baseCtx(), network, address, options...)
 }
 
-func dialURL(address string, options ...DialOption) (connWithCtx, error) {
-	return dialURLCtx(baseCtx(), address, options...)
+func borrowTestConn(ctx context.Context, network, address string, options ...DialOption) (Conn, error) {
+	p := newDialPool(network, address, options...)
+	p.MaxIdle = 0
+	return p.GetConnWithCtx(ctx)
+}
+
+func pooledTestConn(raw connWithCtx) *activeConn {
+	p := &Pool{dialCtxFn: func(context.Context) (connWithCtx, error) { return raw, nil }}
+	return getPoolConn(p).(*activeConn)
 }
 
 func dialTimeout(network, address string, connectTimeout, readTimeout, writeTimeout time.Duration) (connWithCtx, error) {
 	return dial(network, address, DialConnectTimeout(connectTimeout), DialReadTimeout(readTimeout), DialWriteTimeout(writeTimeout))
-}
-
-func newPool(dial func() (connWithCtx, error), maxIdle int) *Pool {
-	return &Pool{dialFn: dial, MaxIdle: maxIdle}
 }
 
 func getConn(cluster *Cluster) Conn {
@@ -280,6 +283,11 @@ func cmdOnBorrowed(conn Conn, cmd string, args ...any) (any, error) {
 	return decodedTestReply(rawRes.consume())
 }
 
+// doOnce exercises MOVED and ASK replies before the retry policy handles them.
+func (c *clusterConn) doOnce(cmd string, args ...any) (Value, error) {
+	return c.doCtx(baseCtx(), cmdSlot(cmd, args), cmd, args...)
+}
+
 // retryTestConn lets older low-level tests select a custom retry budget.
 type retryTestConn struct {
 	*clusterConn
@@ -290,10 +298,6 @@ func (c retryTestConn) Do(cmd string, args ...any) (Value, error) {
 	return c.retry.doWithCtx(baseCtx(), cmdSlot(cmd, args), cmd, args...)
 }
 
-func newRetryConn(c connWithCtx, attempts int, delay time.Duration) (connWithCtx, error) {
-	cluster, ok := c.(*clusterConn)
-	if !ok {
-		return nil, errNotClusterConn
-	}
-	return retryTestConn{cluster, retryConn{c: cluster, maxAttempts: attempts, tryAgainDelay: delay}}, nil
+func newRetryConn(cluster *clusterConn, attempts int, delay time.Duration) retryTestConn {
+	return retryTestConn{cluster, retryConn{c: cluster, maxAttempts: attempts, tryAgainDelay: delay}}
 }

@@ -156,7 +156,7 @@ func ExampleBaseRes_MGet() {
 		fmt.Println(err)
 		return
 	}
-	smembersRes := Cmd.Raw("SMEMBERS", "set_with_integers").Exec((Conn{conn: c}))
+	smembersRes := Cmd.Raw("SMEMBERS", "set_with_integers").Exec((pooledTestConn(c)))
 	ints, _, err := smembersRes.MGet[int64]()
 	if err != nil {
 		fmt.Println(err)

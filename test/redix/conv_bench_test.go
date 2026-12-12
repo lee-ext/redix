@@ -23,6 +23,8 @@ func getUnsafeConvFunc[T RedisType]() _ConvFunc[T] {
 		return unsafeConvCast[_ConvFunc[T]](Value.toInt32)
 	case int64:
 		return unsafeConvCast[_ConvFunc[T]](Value.toInt64)
+	case uint32:
+		return unsafeConvCast[_ConvFunc[T]](Value.toUint32)
 	case uint64:
 		return unsafeConvCast[_ConvFunc[T]](Value.toUint64)
 	case float64:

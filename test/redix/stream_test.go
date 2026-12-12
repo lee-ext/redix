@@ -71,7 +71,7 @@ func TestRESP3StreamReply(t *testing.T) {
 		_, err := connection.Do("DEL", key)
 		check.Require.NoError(t, err)
 	})
-	stream := Conn{conn: connection}
+	stream := pooledTestConn(connection)
 	_, err = Stream.AddWithCtx(t.Context(), stream, key, "1-0", "field", "value")
 	check.Require.NoError(t, err)
 	batches, err := Stream.ReadWithCtx(t.Context(), stream, 0, 0, StreamCursor{Key: key, ID: "0"}).Receive()
@@ -94,7 +94,7 @@ func TestStreamManagement(t *testing.T) {
 			raw, err := DialDefaultServer(DialProtocol(protocol.version), DialReadTimeout(3*time.Second))
 			check.Require.NoError(t, err)
 			t.Cleanup(func() { check.Require.NoError(t, raw.Close()) })
-			stream := Conn{conn: raw}
+			stream := pooledTestConn(raw)
 			const key, group = "test:stream:management", "workers"
 			t.Cleanup(func() {
 				_, err := raw.Do("DEL", key)
@@ -194,7 +194,7 @@ func TestStreamManagement(t *testing.T) {
 func TestStreamReceiver(t *testing.T) {
 	admin, err := DialDefaultServer()
 	check.Require.NoError(t, err)
-	t.Cleanup((Conn{conn: admin}).Close)
+	t.Cleanup((pooledTestConn(admin)).Close)
 
 	addr, err := DefaultServerAddr()
 	check.Require.NoError(t, err)
@@ -202,7 +202,7 @@ func TestStreamReceiver(t *testing.T) {
 	check.Require.NoError(t, err)
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
-	stream := Conn{conn: raw}
+	stream := pooledTestConn(raw)
 	defer stream.Close()
 	const key = "stream-api-test"
 	t.Cleanup(func() {
