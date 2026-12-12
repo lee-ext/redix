@@ -3,6 +3,7 @@ package redix
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math/rand/v2"
 	"slices"
 	"sync"
@@ -93,15 +94,15 @@ func (c *Cluster) reportBackgroundError(source BgErrorSrc, err error) {
 		c.BgError(source, err)
 		return
 	}
-	msg := "redix: cluster retry cleanup failed"
 	if source == ClusterRefresh {
 		// Closing the cluster can interrupt an in-flight refresh.
 		if errors.Is(err, _ErrClusterClosed) {
 			return
 		}
-		msg = "redix: cluster refresh failed"
+		reportErr(fmt.Errorf("redix: cluster refresh failed: %w", err))
+	} else {
+		reportErr(fmt.Errorf("redix: cluster retry cleanup failed: %w", err))
 	}
-	dispatchErr(err, msg)
 }
 
 func (c *Cluster) getConnForAddr(ctx context.Context, addr string) (*_ActiveConn, error) {

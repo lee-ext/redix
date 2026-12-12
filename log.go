@@ -16,7 +16,6 @@ package redix
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"sync/atomic"
 )
@@ -52,26 +51,12 @@ func debugDiscard(ctx context.Context, reason string) {
 }
 
 func reportErr(err error) {
-	if err != nil {
-		dispatchErr(err, "")
-	}
-}
-
-// Only cluster background errors need extra context in the callback.
-func dispatchErr(err error, source string) {
-	handler := _ErrHandler.Load()
-	if handler == nil {
-		if source == "" {
-			source = "redix: connection cleanup failed"
-		}
-		slog.Error(source, "err", err)
+	if err == nil {
 		return
 	}
-	if *handler == nil {
-		return
+	if handlerPtr := _ErrHandler.Load(); handlerPtr == nil {
+		slog.Error("redix", "err", err)
+	} else if handler := *handlerPtr; handler != nil {
+		handler(err)
 	}
-	if source != "" {
-		err = fmt.Errorf("%s: %w", source, err)
-	}
-	(*handler)(err)
 }

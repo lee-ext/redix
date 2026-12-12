@@ -103,7 +103,7 @@ func TestConnReportsCloseErrors(t *testing.T) {
 	conn.Close()
 	logs := output.take()
 	check.Require.Equal(t, 1, strings.Count(logs, `"level":"ERROR"`))
-	check.Require.Contains(t, logs, `"msg":"redix: connection cleanup failed"`)
+	check.Require.Contains(t, logs, `"msg":"redix"`)
 	check.Require.Contains(t, logs, `"err":"close failed"`)
 }
 
@@ -221,8 +221,8 @@ func TestClusterBackgroundLogger(t *testing.T) {
 		cluster.reportBackgroundError(source, io.EOF)
 		logs := output.take()
 		check.Require.Equal(t, 1, strings.Count(logs, `"level":"ERROR"`))
-		check.Require.Contains(t, logs, `"msg":"`+msg+`"`)
-		check.Require.Contains(t, logs, `"err":"EOF"`)
+		check.Require.Contains(t, logs, `"msg":"redix"`)
+		check.Require.Contains(t, logs, `"err":"`+msg+`: EOF"`)
 	}
 }
 
