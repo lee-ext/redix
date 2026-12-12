@@ -155,7 +155,7 @@ func (c *Cluster) getClusterSlots(addr string) ([]slotMapping, error) {
 	if err != nil {
 		return nil, err
 	}
-	vals, err := reply.AsArray()
+	vals, err := reply.asArray()
 	if err != nil {
 		return nil, err
 	}
@@ -165,18 +165,18 @@ func (c *Cluster) getClusterSlots(addr string) ([]slotMapping, error) {
 	host, _, hostErr := net.SplitHostPort(addr)
 	m := make([]slotMapping, 0, vals.Len())
 	for i := range vals.Len() {
-		slotRange, err := vals.at(i).AsArray()
+		slotRange, err := vals.at(i).asArray()
 		if err != nil {
 			return nil, err
 		}
 		if slotRange.Len() < 3 {
 			return nil, errors.New("redix: incomplete cluster slot range")
 		}
-		start, err := slotRange.at(0).ToInt64()
+		start, err := slotRange.at(0).toInt64()
 		if err != nil {
 			return nil, err
 		}
-		end, err := slotRange.at(1).ToInt64()
+		end, err := slotRange.at(1).toInt64()
 		if err != nil {
 			return nil, err
 		}
@@ -186,18 +186,18 @@ func (c *Cluster) getClusterSlots(addr string) ([]slotMapping, error) {
 
 		sm := slotMapping{start: int(start), end: int(end)}
 		for j := 2; j < slotRange.Len(); j++ {
-			node, err := slotRange.at(j).AsArray()
+			node, err := slotRange.at(j).asArray()
 			if err != nil {
 				return nil, err
 			}
 			if node.Len() < 2 {
 				return nil, errors.New("redix: incomplete cluster node")
 			}
-			nodeHost, err := node.at(0).ToString()
+			nodeHost, err := node.at(0).toString()
 			if err != nil && !errors.Is(err, ErrNil) {
 				return nil, err
 			}
-			port, err := node.at(1).ToInt64()
+			port, err := node.at(1).toInt64()
 			if err != nil {
 				return nil, err
 			}

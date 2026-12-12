@@ -10,7 +10,7 @@
 - [ ] **集群全量扫描。** 增加遍历主节点的 `SCAN` 入口，分别保存每个节点的游标，并明确扫描期间拓扑变化的处理方式。当前 `Cmd.Scan(...).Exec(conn)` 只扫描所连接的节点。[集群](cluster.go)
 - [ ] **Sentinel 连接入口。** 支持发现当前主节点，并在主节点切换后重新获取连接。验证故障切换后的连接池恢复。[连接池](pool.go)
 - [ ] **Pub/Sub 恢复与事件分发。** 优先考虑可选的断线重订阅。通用异步 push 交付，以及同一条 RESP3 连接上的查询与事件分发，按实际需求补充。[Pub/Sub](pubsub.go)
-- [ ] **补齐 `Value` 对复杂 RESP3 回复的访问。** 当前 `Value.AsArray()` 可遍历数组与 Map，任意嵌套位置的 Set 和 Push 缺少同等的公开遍历入口。顶层 Attributes 会在读取时去除，嵌套 Attributes 也缺少公开的解包接口。补齐这些能力后，调用方可以遍历 Lua、模块和动态命令返回的混合结构。[Value](value.go) · [RESP3](resp3.go)
+- [ ] **补齐 `Value` 对复杂 RESP3 回复的访问。** `Value.MGet[Value]()` 可遍历数组、Map 和 Set。还需要支持遍历 Push 和解包嵌套的 Attributes，方便调用方处理 Lua、模块和动态命令返回的混合结构。[Value](value.go) · [RESP3](resp3.go)
 
 ## 暂缓
 

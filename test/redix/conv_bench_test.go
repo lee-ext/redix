@@ -20,19 +20,21 @@ func unsafeConvCast[R, T any](value T) (result R) {
 func getUnsafeConvFunc[T RedisType]() _ConvFunc[T] {
 	switch any(*new(T)).(type) {
 	case int32:
-		return unsafeConvCast[_ConvFunc[T]](Value.ToInt32)
+		return unsafeConvCast[_ConvFunc[T]](Value.toInt32)
 	case int64:
-		return unsafeConvCast[_ConvFunc[T]](Value.ToInt64)
+		return unsafeConvCast[_ConvFunc[T]](Value.toInt64)
+	case uint64:
+		return unsafeConvCast[_ConvFunc[T]](Value.toUint64)
 	case float64:
-		return unsafeConvCast[_ConvFunc[T]](Value.ToFloat64)
+		return unsafeConvCast[_ConvFunc[T]](Value.toFloat64)
 	case bool:
-		return unsafeConvCast[_ConvFunc[T]](Value.ToBool)
+		return unsafeConvCast[_ConvFunc[T]](Value.toBool)
 	case string:
-		return unsafeConvCast[_ConvFunc[T]](Value.ToString)
+		return unsafeConvCast[_ConvFunc[T]](Value.toString)
 	case []byte:
-		return unsafeConvCast[_ConvFunc[T]](Value.ToBytes)
+		return unsafeConvCast[_ConvFunc[T]](Value.toBytes)
 	case GeoPos:
-		return unsafeConvCast[_ConvFunc[T]](Value.ToGeoPos)
+		return unsafeConvCast[_ConvFunc[T]](Value.toGeoPos)
 	case Value:
 		return unsafeConvCast[_ConvFunc[T]](Value.toValue)
 	default:

@@ -537,7 +537,7 @@ func (ac *activeConn) reset(underlying connWithCtx) error {
 		return err
 	}
 	if resetCmd != "" {
-		replies, err := reply.AsArray()
+		replies, err := reply.asArray()
 		if err != nil {
 			return err
 		}

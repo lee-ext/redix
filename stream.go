@@ -53,7 +53,7 @@ func (s _StreamAPI) AddWithCtx(ctx context.Context, conn Conn, key, id string, f
 	if err != nil {
 		return "", err
 	}
-	return reply.ToString()
+	return reply.toString()
 }
 
 // Range returns messages in ascending ID order between start and end.
@@ -72,7 +72,7 @@ func (s _StreamAPI) RangeWithCtx(ctx context.Context, conn Conn, key, start, end
 	if err != nil {
 		return nil, err
 	}
-	items, err := reply.AsArray()
+	items, err := reply.asArray()
 	if err != nil {
 		return nil, fmt.Errorf("redix: stream message list: %w", err)
 	}
@@ -136,7 +136,7 @@ func (s _StreamAPI) AckWithCtx(ctx context.Context, conn Conn, key, group string
 	if err != nil {
 		return 0, err
 	}
-	return reply.ToInt64()
+	return reply.toInt64()
 }
 
 // Pending returns the group's pending count, ID range, and per-consumer counts.
@@ -158,7 +158,7 @@ func (s _StreamAPI) PendingWithCtx(ctx context.Context, conn Conn, key, group st
 	if !present[3] {
 		return result, nil
 	}
-	items, err := summary.V3.AsArray()
+	items, err := summary.V3.asArray()
 	if err != nil {
 		return StreamPending{}, err
 	}
@@ -195,7 +195,7 @@ func (s _StreamAPI) PendingEntriesWithCtx(ctx context.Context, conn Conn, key, g
 	if err != nil {
 		return nil, err
 	}
-	items, err := reply.AsArray()
+	items, err := reply.asArray()
 	if err != nil {
 		return nil, err
 	}
@@ -239,14 +239,14 @@ func (s _StreamAPI) AutoClaimIdsWithCtx(ctx context.Context, conn Conn, key, gro
 	if err != nil {
 		return StreamAutoClaimIds{}, err
 	}
-	entries, err := decodeStreamItems(items, "claimed ID", Value.ToString)
+	entries, err := decodeStreamItems(items, "claimed ID", Value.toString)
 	if err != nil {
 		return StreamAutoClaimIds{}, err
 	}
 	return StreamAutoClaimIds{NextId: next, Entries: entries, DeletedIds: deleted}, nil
 }
 
-func (s _StreamAPI) autoClaim(ctx context.Context, conn Conn, key, group, consumer string, minIdle time.Duration, start string, count int, justID bool) (string, ArrayView, []string, error) {
+func (s _StreamAPI) autoClaim(ctx context.Context, conn Conn, key, group, consumer string, minIdle time.Duration, start string, count int, justID bool) (string, arrayView, []string, error) {
 	args := []any{key, group, consumer, streamMillis(minIdle), start}
 	if count != 0 {
 		args = append(args, "COUNT", count)
@@ -256,28 +256,28 @@ func (s _StreamAPI) autoClaim(ctx context.Context, conn Conn, key, group, consum
 	}
 	reply, err := streamDo(ctx, conn, "XAUTOCLAIM", args...)
 	if err != nil {
-		return "", ArrayView{}, nil, err
+		return "", arrayView{}, nil, err
 	}
-	fields, err := reply.AsArray()
+	fields, err := reply.asArray()
 	if err != nil {
-		return "", ArrayView{}, nil, err
+		return "", arrayView{}, nil, err
 	}
 	if fields.Len() != 2 && fields.Len() != 3 {
-		return "", ArrayView{}, nil, protocolError("invalid XAUTOCLAIM reply length")
+		return "", arrayView{}, nil, protocolError("invalid XAUTOCLAIM reply length")
 	}
-	next, err := fields.at(0).ToString()
+	next, err := fields.at(0).toString()
 	if err != nil {
-		return "", ArrayView{}, nil, err
+		return "", arrayView{}, nil, err
 	}
-	items, err := fields.at(1).AsArray()
+	items, err := fields.at(1).asArray()
 	if err != nil || fields.Len() == 2 {
 		return next, items, nil, err
 	}
-	deleted, err := fields.at(2).AsArray()
+	deleted, err := fields.at(2).asArray()
 	if err != nil {
-		return "", ArrayView{}, nil, err
+		return "", arrayView{}, nil, err
 	}
-	ids, err := decodeStreamItems(deleted, "deleted ID", Value.ToString)
+	ids, err := decodeStreamItems(deleted, "deleted ID", Value.toString)
 	return next, items, ids, err
 }
 
@@ -306,14 +306,14 @@ func (s _StreamAPI) InfoWithCtx(ctx context.Context, conn Conn, key string) (Str
 	}
 	var info StreamInfo
 	err = errors.Join(
-		streamInfoField(fields, "length", &info.Length, Value.ToInt64),
-		streamInfoField(fields, "radix-tree-keys", &info.RadixTreeKeys, Value.ToInt64),
-		streamInfoField(fields, "radix-tree-nodes", &info.RadixTreeNodes, Value.ToInt64),
-		streamInfoField(fields, "last-generated-id", &info.LastGeneratedId, Value.ToString),
-		streamInfoField(fields, "max-deleted-entry-id", &info.MaxDeletedId, Value.ToString),
-		streamInfoField(fields, "entries-added", &info.EntriesAdded, Value.ToInt64),
-		streamInfoField(fields, "recorded-first-entry-id", &info.RecordedFirstId, Value.ToString),
-		streamInfoField(fields, "groups", &info.Groups, Value.ToInt64),
+		streamInfoField(fields, "length", &info.Length, Value.toInt64),
+		streamInfoField(fields, "radix-tree-keys", &info.RadixTreeKeys, Value.toInt64),
+		streamInfoField(fields, "radix-tree-nodes", &info.RadixTreeNodes, Value.toInt64),
+		streamInfoField(fields, "last-generated-id", &info.LastGeneratedId, Value.toString),
+		streamInfoField(fields, "max-deleted-entry-id", &info.MaxDeletedId, Value.toString),
+		streamInfoField(fields, "entries-added", &info.EntriesAdded, Value.toInt64),
+		streamInfoField(fields, "recorded-first-entry-id", &info.RecordedFirstId, Value.toString),
+		streamInfoField(fields, "groups", &info.Groups, Value.toInt64),
 		streamInfoField(fields, "first-entry", &info.FirstEntry, optionalStreamMsg),
 		streamInfoField(fields, "last-entry", &info.LastEntry, optionalStreamMsg),
 	)
@@ -334,7 +334,7 @@ func (s _StreamAPI) GroupsWithCtx(ctx context.Context, conn Conn, key string) ([
 	if err != nil {
 		return nil, err
 	}
-	items, err := reply.AsArray()
+	items, err := reply.asArray()
 	if err != nil {
 		return nil, err
 	}
@@ -345,10 +345,10 @@ func (s _StreamAPI) GroupsWithCtx(ctx context.Context, conn Conn, key string) ([
 		}
 		var info StreamGroupInfo
 		err = errors.Join(
-			streamInfoField(fields, "name", &info.Name, Value.ToString),
-			streamInfoField(fields, "consumers", &info.Consumers, Value.ToInt64),
-			streamInfoField(fields, "pending", &info.Pending, Value.ToInt64),
-			streamInfoField(fields, "last-delivered-id", &info.LastDeliveredId, Value.ToString),
+			streamInfoField(fields, "name", &info.Name, Value.toString),
+			streamInfoField(fields, "consumers", &info.Consumers, Value.toInt64),
+			streamInfoField(fields, "pending", &info.Pending, Value.toInt64),
+			streamInfoField(fields, "last-delivered-id", &info.LastDeliveredId, Value.toString),
 			streamInfoField(fields, "entries-read", &info.EntriesRead, optionalStreamInt),
 			streamInfoField(fields, "lag", &info.Lag, optionalStreamInt),
 		)
@@ -367,7 +367,7 @@ func (s _StreamAPI) ConsumersWithCtx(ctx context.Context, conn Conn, key, group 
 	if err != nil {
 		return nil, err
 	}
-	items, err := reply.AsArray()
+	items, err := reply.asArray()
 	if err != nil {
 		return nil, err
 	}
@@ -378,9 +378,9 @@ func (s _StreamAPI) ConsumersWithCtx(ctx context.Context, conn Conn, key, group 
 		}
 		var info StreamConsumerInfo
 		err = errors.Join(
-			streamInfoField(fields, "name", &info.Name, Value.ToString),
-			streamInfoField(fields, "pending", &info.Pending, Value.ToInt64),
-			streamInfoField(fields, "idle", &info.Idle, Value.ToInt64),
+			streamInfoField(fields, "name", &info.Name, Value.toString),
+			streamInfoField(fields, "pending", &info.Pending, Value.toInt64),
+			streamInfoField(fields, "idle", &info.Idle, Value.toInt64),
 			streamInfoField(fields, "inactive", &info.Inactive, optionalStreamInt),
 		)
 		return info, err
@@ -408,7 +408,7 @@ func streamInfoField[T any](fields map[string]Value, name string, dst *T, decode
 }
 
 func optionalStreamInt(value Value) (*int64, error) {
-	number, err := value.ToInt64()
+	number, err := value.toInt64()
 	if err != nil {
 		return nil, err
 	}
@@ -464,7 +464,10 @@ func (s *StreamReceiver) Receive() ([]StreamBatch, error) {
 			} else {
 				data, err = s.conn.exec(s.ctx, "XREVRANGE", args...)
 			}
-			rows, err := (replyData{data: data, err: err}).mgetT2[string, Value]()
+			if err != nil {
+				return nil, err
+			}
+			rows, err := data.MGetT2[string, Value]()
 			if err != nil {
 				return nil, err
 			}
@@ -503,7 +506,7 @@ func (s *StreamReceiver) Receive() ([]StreamBatch, error) {
 	if err != nil {
 		return nil, err
 	}
-	items, err := reply.AsArray()
+	items, err := reply.asArray()
 	if err == ErrNil {
 		return nil, nil
 	}
@@ -626,18 +629,18 @@ type StreamConsumerInfo struct {
 
 // streamReply decodes one [stream name, messages] entry from an XREAD reply.
 func streamReply(reply Value) (StreamBatch, error) {
-	values, err := reply.AsArray()
+	values, err := reply.asArray()
 	if err != nil {
 		return StreamBatch{}, err
 	}
 	if values.Len() != 2 {
 		return StreamBatch{}, fmt.Errorf("redix: expected 2 stream fields, got %d", values.Len())
 	}
-	name, err := values.at(0).ToString()
+	name, err := values.at(0).toString()
 	if err != nil {
 		return StreamBatch{}, fmt.Errorf("redix: stream name: %w", err)
 	}
-	items, err := values.at(1).AsArray()
+	items, err := values.at(1).asArray()
 	if err != nil {
 		return StreamBatch{}, fmt.Errorf("redix: stream message list: %w", err)
 	}
@@ -648,7 +651,7 @@ func streamReply(reply Value) (StreamBatch, error) {
 	return StreamBatch{Name: name, Msgs: msgs}, nil
 }
 
-func decodeStreamItems[T any](values ArrayView, item string, decode _ConvFunc[T]) ([]T, error) {
+func decodeStreamItems[T any](values arrayView, item string, decode _ConvFunc[T]) ([]T, error) {
 	result := make([]T, values.Len())
 	for i := range result {
 		value, err := decode(values.at(i))
@@ -661,18 +664,18 @@ func decodeStreamItems[T any](values ArrayView, item string, decode _ConvFunc[T]
 }
 
 func decodeStreamMsg(reply Value) (StreamMsg, error) {
-	values, err := reply.AsArray()
+	values, err := reply.asArray()
 	if err != nil {
 		return StreamMsg{}, err
 	}
 	if values.Len() != 2 {
 		return StreamMsg{}, fmt.Errorf("redix: expected 2 message fields, got %d", values.Len())
 	}
-	id, err := values.at(0).ToString()
+	id, err := values.at(0).toString()
 	if err != nil {
 		return StreamMsg{}, fmt.Errorf("redix: stream message ID: %w", err)
 	}
-	fields, err := values.at(1).AsArray()
+	fields, err := values.at(1).asArray()
 	switch err {
 	case nil:
 	case ErrNil:
@@ -686,11 +689,11 @@ func decodeStreamMsg(reply Value) (StreamMsg, error) {
 	type Field = T2[string, []byte]
 	pairs := make([]Field, fields.Len()/2)
 	for i := range pairs {
-		name, err := fields.at(2 * i).ToString()
+		name, err := fields.at(2 * i).toString()
 		if err != nil {
 			return StreamMsg{}, fmt.Errorf("redix: stream message field %d name: %w", i, err)
 		}
-		value, err := fields.at(2*i + 1).ToBytes()
+		value, err := fields.at(2*i + 1).toBytes()
 		if err != nil && err != ErrNil {
 			return StreamMsg{}, fmt.Errorf("redix: stream message field %d value: %w", i, err)
 		}

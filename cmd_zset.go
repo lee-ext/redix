@@ -6,18 +6,15 @@ import (
 )
 
 // ScoredRes decodes sorted-set members or member-score pairs.
-type ScoredRes cmdReply
-
-func (r *ScoredRes) Get[T RedisType]() (T, bool, error) { return r.base.Get[T]() }
+type ScoredRes struct{ cmdReply }
 
 func (r *ScoredRes) MGet[T RedisType]() ([]T, []bool, error) { return r.base.MGet[T]() }
 
 func (r *ScoredRes) MGetT2[R0, R1 RedisType]() ([]T2[T2[R0, R1], [2]bool], error) {
-	reply := r.base.take()
-	if reply.nestedPairs() {
-		return reply.mgetT2[R0, R1]()
+	if r.base.data.nestedPairs() {
+		return r.base.MGetT2[R0, R1]()
 	}
-	return reply.mgetT2Flat[R0, R1]()
+	return r.base.MGetT2Flat[R0, R1]()
 }
 
 func (r *ScoredRes) MGetT2Flat[R0, R1 RedisType]() ([]T2[T2[R0, R1], [2]bool], error) {
@@ -29,15 +26,14 @@ func (r *ScoredRes) GetMap[K interface {
 	comparable
 	RedisType
 }, V RedisType]() (map[K]V, error) {
-	reply := r.base.take()
-	if reply.nestedPairs() {
-		return reply.getMap[K, V]()
+	if r.base.data.nestedPairs() {
+		return r.base.GetMap[K, V]()
 	}
-	return reply.getMapFlat[K, V]()
+	return r.base.GetMapFlat[K, V]()
 }
 
-func (r replyData) nestedPairs() bool {
-	items, _, ok := r.data.aggregate(r.data.Kind())
+func (v Value) nestedPairs() bool {
+	items, _, ok := v.aggregate(v.Kind())
 	return ok && len(items) > 0 && items[0] == byte(KindArray)
 }
 

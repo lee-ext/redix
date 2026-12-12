@@ -49,6 +49,14 @@ func TestCmdExamples(t *testing.T) {
 				check.Require.NoError(t, err)
 				check.Require.False(t, written)
 
+				getRes := redix.Cmd.Get(key).Exec(conn)
+				data, found, err := getRes.Take[[]byte]()
+				check.Require.NoError(t, err)
+				check.Require.True(t, found)
+				check.Require.Equal(t, []byte("Ada"), data)
+				_, _, err = getRes.Get[string]()
+				check.Require.ErrorIs(t, err, redix.ErrResultRead)
+
 				mGetRes := redix.Cmd.MGet(key, keyFor("missing")).Exec(conn)
 				names, present, err := mGetRes.MGet[string]()
 				check.Require.NoError(t, err)
@@ -180,6 +188,22 @@ func TestCmdExamples(t *testing.T) {
 				byMember, err := cmdRes2.GetMap[string, float64]()
 				check.Require.NoError(t, err)
 				check.Require.Equal(t, map[string]float64{"Grace": 12.25, "Ada": 11}, byMember)
+
+				scan := redix.Cmd.ZScan(key, 0).Exec(conn)
+				page, flags, err := scan.GetT2[uint64, redix.Value]()
+				check.Require.NoError(t, err)
+				check.Require.Equal(t, [2]bool{true, true}, flags)
+				check.Require.Zero(t, page.V0)
+				members, err := page.V1.MGetT2Flat[string, float64]()
+				check.Require.NoError(t, err)
+				check.Require.Equal(t, len(byMember), len(members))
+				for _, member := range members {
+					check.Require.Equal(t, [2]bool{true, true}, member.V1)
+					check.Require.Equal(t, byMember[member.V0.V0], member.V0.V1)
+				}
+				scores, err := page.V1.GetMapFlat[string, float64]()
+				check.Require.NoError(t, err)
+				check.Require.Equal(t, byMember, scores)
 			})
 		})
 	}

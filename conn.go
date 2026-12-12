@@ -452,7 +452,7 @@ func (c *conn) hello(ctx context.Context, username, password, clientName string)
 	if err != nil {
 		return fmt.Errorf("redix: invalid HELLO 3 reply: %w", err)
 	}
-	version, err := fields["proto"].ToInt64()
+	version, err := fields["proto"].toInt64()
 	if err != nil || version != int64(RESP3) {
 		return protocolError("HELLO did not negotiate RESP3")
 	}
@@ -652,6 +652,8 @@ func (c *conn) writeArg(arg any, argumentTypeOK bool) (err error) {
 		return c.writeInt64(int64(arg))
 	case int64:
 		return c.writeInt64(arg)
+	case uint64:
+		return c.writeBytes(strconv.AppendUint(c.numScratch[:0], arg, 10))
 	case float64:
 		return c.writeFloat64(arg)
 	case bool:

@@ -67,7 +67,7 @@ func TestRESP2Bounds(t *testing.T) {
 	for _, want := range []int64{math.MinInt64, math.MaxInt64} {
 		value, err := readRESP2(reader)
 		check.Require.NoError(t, err)
-		number, err := value.ToInt64()
+		number, err := value.toInt64()
 		check.Require.NoError(t, err)
 		check.Require.Equal(t, want, number)
 	}
@@ -99,9 +99,9 @@ func TestRESP2ResultPreservesWireBytes(t *testing.T) {
 	check.Require.NoError(t, err)
 	check.Require.True(t, present)
 	check.Require.Equal(t, first, string(value.raw))
-	array, err := value.AsArray()
+	array, err := value.asArray()
 	check.Require.NoError(t, err)
-	text, err := array.at(1).ToString()
+	text, err := array.at(1).toString()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, "a\r\nbc", text)
 	pingRes := Cmd.Raw("PING").Exec(c)
@@ -117,7 +117,7 @@ func TestRESPDirectBulkReply(t *testing.T) {
 	reader := bufio.NewReaderSize(strings.NewReader(first+empty+"+PONG\r\n"), 16)
 	value, err := readRESP2(reader)
 	check.Require.NoError(t, err)
-	body, err := value.ToBytes()
+	body, err := value.toBytes()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, []byte("A\r\nB"), body)
 	body[0] = 'X'

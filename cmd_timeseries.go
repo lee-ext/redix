@@ -1,13 +1,15 @@
 package redix
 
 // TimeSeriesSampleRes decodes the latest sample returned by TS.GET. This API is experimental.
-type TimeSeriesSampleRes cmdReply
-
-func (r *TimeSeriesSampleRes) Get[T RedisType]() (T, bool, error) { return r.base.Get[T]() }
+type TimeSeriesSampleRes struct{ cmdReply }
 
 // GetT2 decodes the timestamp and value. An empty series has no present fields.
 func (r *TimeSeriesSampleRes) GetT2[R0, R1 RedisType]() (T2[R0, R1], [2]bool, error) {
-	row, err := r.base.arrayReply()
+	reply, err := r.base.consume()
+	if err != nil {
+		return T2[R0, R1]{}, [2]bool{}, err
+	}
+	row, err := reply.arrayReply()
 	if err != nil || row.Len() == 0 {
 		return T2[R0, R1]{}, [2]bool{}, err
 	}
@@ -17,9 +19,7 @@ func (r *TimeSeriesSampleRes) GetT2[R0, R1 RedisType]() (T2[R0, R1], [2]bool, er
 // TimeSeriesRowsRes decodes range or read replies. Use Get[Value] for rows
 // with multiple aggregators or MGetT2[int64, Value] for TS.NRANGE values.
 // This API is experimental.
-type TimeSeriesRowsRes cmdReply
-
-func (r *TimeSeriesRowsRes) Get[T RedisType]() (T, bool, error) { return r.base.Get[T]() }
+type TimeSeriesRowsRes struct{ cmdReply }
 
 // MGetT2 decodes two-field rows in reply order.
 func (r *TimeSeriesRowsRes) MGetT2[R0, R1 RedisType]() ([]T2[T2[R0, R1], [2]bool], error) {

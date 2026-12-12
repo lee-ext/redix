@@ -86,11 +86,11 @@ func valuesReply(reply any) ([]any, error) {
 	}
 }
 
-func int64Reply(reply any) (int64, error)     { return testData(reply).ToInt64() }
-func float64Reply(reply any) (float64, error) { return testData(reply).ToFloat64() }
-func stringReply(reply any) (string, error)   { return testData(reply).ToString() }
-func bytesReply(reply any) ([]byte, error)    { return testData(reply).ToBytes() }
-func boolReply(reply any) (bool, error)       { return testData(reply).ToBool() }
+func int64Reply(reply any) (int64, error)     { return testData(reply).toInt64() }
+func float64Reply(reply any) (float64, error) { return testData(reply).toFloat64() }
+func stringReply(reply any) (string, error)   { return testData(reply).toString() }
+func bytesReply(reply any) ([]byte, error)    { return testData(reply).toBytes() }
+func boolReply(reply any) (bool, error)       { return testData(reply).toBool() }
 
 // decodeTestValue decodes replies for tests that compare Redis wire types.
 func decodeTestValue(value Value) (any, error) {

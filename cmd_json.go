@@ -7,17 +7,14 @@ import (
 )
 
 // JSONGetRes holds the JSON text returned by JSON.GET. This API is experimental.
-type JSONGetRes cmdReply
-
-// Get decodes the reply as a Redis value. Use []byte or string for JSON text.
-func (r *JSONGetRes) Get[T RedisType]() (T, bool, error) { return r.base.Get[T]() }
+type JSONGetRes struct{ cmdReply }
 
 // GetJSON decodes the JSON text into T using encoding/json/v2. The presence
 // flag is false for a null Redis reply. JSON null is decoded as a present value.
 // A decode attempt consumes the reply.
 func (r *JSONGetRes) GetJSON[T any]() (T, bool, error) {
 	var result T
-	payload, present, err := r.base.Get[[]byte]()
+	payload, present, err := r.Take[[]byte]()
 	if err != nil || !present {
 		return result, false, err
 	}

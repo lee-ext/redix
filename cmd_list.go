@@ -9,9 +9,7 @@ import (
 // Lists.
 
 // ListPopRes decodes a list key and the element popped by BLPOP or BRPOP.
-type ListPopRes cmdReply
-
-func (r *ListPopRes) Get[T RedisType]() (T, bool, error) { return r.base.Get[T]() }
+type ListPopRes struct{ cmdReply }
 
 // GetT2 returns the key, the element, and their presence flags.
 // A server timeout leaves both flags false.
@@ -20,9 +18,7 @@ func (r *ListPopRes) GetT2[R0, R1 RedisType]() (T2[R0, R1], [2]bool, error) {
 }
 
 // ListMPopRes decodes the list key and the elements popped by LMPOP.
-type ListMPopRes cmdReply
-
-func (r *ListMPopRes) Get[T RedisType]() (T, bool, error) { return r.base.Get[T]() }
+type ListMPopRes struct{ cmdReply }
 
 // GetT2 returns the key and the nested reply. Use Value for the elements.
 func (r *ListMPopRes) GetT2[R0, R1 RedisType]() (T2[R0, R1], [2]bool, error) {
@@ -37,7 +33,7 @@ func (r *ListMPopRes) MGet[T RedisType]() (T2[string, []T], []bool, error) {
 	if err != nil || !present[0] || !present[1] {
 		return R{}, nil, err
 	}
-	values, found, err := (replyData{data: row.V1}).mget[T]()
+	values, found, err := row.V1.MGet[T]()
 	if err != nil {
 		return R{}, nil, err
 	}

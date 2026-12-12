@@ -113,13 +113,37 @@ Cleanup and background errors use the default `log/slog` logger at error level. 
 
 `Get[T]` returns a value and a presence flag. `MGet[T]` decodes an array of values with per-item presence flags. `GetT2` through `GetT8` decode one tuple. `MGetT2` through `MGetT8` decode nested rows, while `MGetT2Flat` through `MGetT8Flat` group a flat array into rows. Each tuple has per-field presence flags.
 
-`Exec` and `ExecWithCtx` return result values. Assign each result to a variable before decoding it. Keep one variable per result and pass its address if needed. Use each result from one goroutine at a time. Decoding releases the result's reference to the raw reply, even if conversion fails. A subsequent decode returns `redix.ErrResultRead`. `BaseRes.Err()` checks the command error without consuming the result. Use `Get[redix.Value]()` to retain the read-only reply for inspection.
+`Exec` and `ExecWithCtx` return single-use results. Keep one variable per result, pass its address to helpers and use it from one goroutine at a time. Decoding consumes the result even on error. A second decode returns `redix.ErrResultRead`. `BaseRes.Err()` checks the command error without consuming the result.
 
-Use `Get[[]byte]()` or `Get[string]()` to take ownership of a top-level bulk string reply without an extra payload copy. This also applies to replies read from a pipeline. The returned value can be retained after the connection closes. The byte slice is caller-owned and can be modified.
-
-Use `Get[redix.Value]()` to inspect a reply before converting it. `Value` retains the reply's RESP bytes. `Value.Kind()` describes the value, `Value.AsArray()` returns an `ArrayView` of array elements or map entries, and `Value.ToFloat64()` and related methods convert individual values.
+- `Get[string]()` and `Get[[]byte]()` return independent data. You can modify the bytes and keep either result after the connection closes.
+- `Get[redix.Value]()` returns a read-only view that keeps the reply alive. Use the same decoders on a `Value` as often as needed. `MGet[redix.Value]()` exposes individual elements, including embedded errors. Check the presence flags for nulls.
+- `Take[string]()` and `Take[[]byte]()` consume a result or `Value` and transfer a contiguous bulk string without copying. Use `Take` only with exclusive access to the payload. Retire all copies and parent views that can reach it. A nested payload may keep the entire reply alive.
 
 Use `GetMap[K, V]` for RESP3 maps or nested key-value pairs. `MGetT2[A, B]` also accepts a RESP3 map and returns its pairs in reply order. Use `GetMapFlat[K, V]` for flat arrays of alternating keys and values, such as RESP2 `HGETALL`. `MGetT2Flat` retains the order of flat replies such as RESP2 `ZRANGE ... WITHSCORES`.
+
+`ZSCAN` returns a cursor and a flat list of member-score pairs in both RESP versions. Decode the list through the second field of the tuple.
+
+```go
+var cursor uint64
+for {
+	result := redix.Cmd.ZScan("rank", cursor).Exec(conn)
+	page, _, err := result.GetT2[uint64, redix.Value]()
+	if err != nil {
+		return err
+	}
+	members, err := page.V1.MGetT2Flat[string, float64]()
+	if err != nil {
+		return err
+	}
+	for _, member := range members {
+		log.Print(member.V0.V0, " ", member.V0.V1)
+	}
+	cursor = page.V0
+	if cursor == 0 {
+		break
+	}
+}
+```
 
 ## Pipelines
 

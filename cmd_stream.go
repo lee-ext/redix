@@ -1,9 +1,7 @@
 package redix
 
 // StreamRowsRes decodes stream entries or per-stream batches.
-type StreamRowsRes cmdReply
-
-func (r *StreamRowsRes) Get[T RedisType]() (T, bool, error) { return r.base.Get[T]() }
+type StreamRowsRes struct{ cmdReply }
 
 func (r *StreamRowsRes) MGet[T RedisType]() ([]T, []bool, error) { return r.base.MGet[T]() }
 
@@ -20,9 +18,7 @@ func (r *StreamRowsRes) GetMap[K interface {
 }
 
 // PendingRes decodes the XPENDING summary or its per-message rows.
-type PendingRes cmdReply
-
-func (r *PendingRes) Get[T RedisType]() (T, bool, error) { return r.base.Get[T]() }
+type PendingRes struct{ cmdReply }
 
 func (r *PendingRes) GetT4[R0, R1, R2, R3 RedisType]() (T4[R0, R1, R2, R3], [4]bool, error) {
 	return r.base.GetT4[R0, R1, R2, R3]()
@@ -33,9 +29,7 @@ func (r *PendingRes) MGetT4[R0, R1, R2, R3 RedisType]() ([]T2[T4[R0, R1, R2, R3]
 }
 
 // AutoClaimRes decodes the XAUTOCLAIM cursor, entries, and optional deleted IDs.
-type AutoClaimRes cmdReply
-
-func (r *AutoClaimRes) Get[T RedisType]() (T, bool, error) { return r.base.Get[T]() }
+type AutoClaimRes struct{ cmdReply }
 
 func (r *AutoClaimRes) GetT2[R0, R1 RedisType]() (T2[R0, R1], [2]bool, error) {
 	return r.base.GetT2[R0, R1]()
@@ -46,9 +40,7 @@ func (r *AutoClaimRes) GetT3[R0, R1, R2 RedisType]() (T3[R0, R1, R2], [3]bool, e
 }
 
 // StreamInfoRes decodes stream metadata or a collection of metadata replies.
-type StreamInfoRes cmdReply
-
-func (r *StreamInfoRes) Get[T RedisType]() (T, bool, error) { return r.base.Get[T]() }
+type StreamInfoRes struct{ cmdReply }
 
 func (r *StreamInfoRes) MGet[T RedisType]() ([]T, []bool, error) { return r.base.MGet[T]() }
 

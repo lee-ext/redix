@@ -19,45 +19,47 @@ var (
 	respChunkedBlobHeader = []byte{'$', '?', '\r', '\n'}
 )
 
-// Value is a read-only view of a RESP value or a map entry exposed as an array.
+// Value is a read-only view of a reply or one nested element. It keeps the
+// reply bytes alive after the connection closes. Copies may be read concurrently.
+// Use Get, MGet, tuple or map methods repeatedly. Take requires exclusive access.
 type Value struct {
 	raw          []byte
 	arrayOffsets *[3]uint32 // A map entry's key and value boundaries in raw.
 }
 
-// ArrayView is an indexed view of reply elements.
-type ArrayView struct {
+// arrayView is an indexed view of reply elements.
+type arrayView struct {
 	raw     []byte
 	offsets []uint32 // Element boundaries, including the end of the last element.
 	mapRows bool
 }
 
-// AsArray indexes a RESP array or a map. Each map entry becomes a two-element
+// asArray indexes a RESP array or a map. Each map entry becomes a two-element
 // array [key, value]. The view shares the reply bytes. A null reply returns ErrNil.
-func (v Value) AsArray() (ArrayView, error) {
+func (v Value) asArray() (arrayView, error) {
 	kind := v.Kind()
 	if kind != KindArray && kind != KindMap {
-		return ArrayView{}, v.convErr(kind, "ArrayView")
+		return arrayView{}, v.convErr(kind, "array")
 	}
 	array, err := v.indexItems(kind)
 	array.mapRows = kind == KindMap
 	return array, err
 }
 
-func (v Value) indexItems(kind DataKind) (ArrayView, error) {
+func (v Value) indexItems(kind DataKind) (arrayView, error) {
 	if v.arrayOffsets != nil {
-		return ArrayView{raw: v.raw, offsets: v.arrayOffsets[:]}, nil
+		return arrayView{raw: v.raw, offsets: v.arrayOffsets[:]}, nil
 	}
 	if uint64(len(v.raw)) > math.MaxUint32 {
-		return ArrayView{}, protocolError("RESP array exceeds index range")
+		return arrayView{}, protocolError("RESP array exceeds index range")
 	}
 	remaining, count, ok := v.aggregate(kind)
 	if !ok {
-		return ArrayView{}, protocolError("invalid RESP array header")
+		return arrayView{}, protocolError("invalid RESP array header")
 	}
 	// Even the shortest element needs a prefix followed by CRLF.
 	if count > len(remaining)/3 {
-		return ArrayView{}, protocolError("truncated RESP array")
+		return arrayView{}, protocolError("truncated RESP array")
 	}
 
 	offsets := make([]uint32, 1, max(count, 0)+1)
@@ -65,26 +67,26 @@ func (v Value) indexItems(kind DataKind) (ArrayView, error) {
 	for i := 0; i < count || count == resp3Streamed; i++ {
 		if count == resp3Streamed && bytes.HasPrefix(remaining, respStreamEnd) {
 			if kind == KindMap && i%2 != 0 {
-				return ArrayView{}, protocolError("streamed RESP map has an unmatched key")
+				return arrayView{}, protocolError("streamed RESP map has an unmatched key")
 			}
 			remaining = remaining[len(respStreamEnd):]
 			break
 		}
 		next, err := skipDataValue(remaining, 1)
 		if err != nil {
-			return ArrayView{}, fmt.Errorf("redix: array element %d: %w", i, err)
+			return arrayView{}, fmt.Errorf("redix: array element %d: %w", i, err)
 		}
 		offsets = append(offsets, uint32(len(v.raw)-len(next)))
 		remaining = next
 	}
 	if len(remaining) != 0 {
-		return ArrayView{}, protocolError("unexpected bytes after RESP array")
+		return arrayView{}, protocolError("unexpected bytes after RESP array")
 	}
-	return ArrayView{raw: v.raw, offsets: offsets}, nil
+	return arrayView{raw: v.raw, offsets: offsets}, nil
 }
 
 // Len returns the number of elements in the array.
-func (a ArrayView) Len() int {
+func (a arrayView) Len() int {
 	count := max(len(a.offsets)-1, 0)
 	if a.mapRows {
 		return count / 2
@@ -94,14 +96,14 @@ func (a ArrayView) Len() int {
 
 // Get returns the element at index as a view of the original bytes.
 // An out-of-range index returns the zero Value and false.
-func (a ArrayView) Get(index int) (Value, bool) {
+func (a arrayView) Get(index int) (Value, bool) {
 	if index < 0 || index >= a.Len() {
 		return Value{}, false
 	}
 	return a.at(index), true
 }
 
-func (a ArrayView) at(index int) Value {
+func (a arrayView) at(index int) Value {
 	if a.mapRows {
 		start := index * 2
 		return Value{raw: a.raw, arrayOffsets: (*[3]uint32)(a.offsets[start : start+3])}
@@ -110,8 +112,8 @@ func (a ArrayView) at(index int) Value {
 	return Value{raw: a.raw[start:end:end]}
 }
 
-func (a ArrayView) slice(start, end int) ArrayView {
-	return ArrayView{raw: a.raw, offsets: a.offsets[start : end+1]}
+func (a arrayView) slice(start, end int) arrayView {
+	return arrayView{raw: a.raw, offsets: a.offsets[start : end+1]}
 }
 
 // bulkData copies a payload into a complete, caller-independent RESP frame.
@@ -134,6 +136,8 @@ func convertPayload[T RedisType](payload []byte) (T, error) {
 		value, err = narrowInt32(parseInt64(payload))
 	case int64:
 		value, err = parseInt64(payload)
+	case uint64:
+		value, err = parseUint64(payload)
 	case float64:
 		value, err = parseFloat64(payload)
 	case bool:
@@ -143,7 +147,7 @@ func convertPayload[T RedisType](payload []byte) (T, error) {
 	case []byte:
 		value = append([]byte{}, payload...)
 	case GeoPos:
-		value, err = GeoPos{}, (Value{}).convErr(KindBulkStr, "ArrayView")
+		value, err = GeoPos{}, (Value{}).convErr(KindBulkStr, "array")
 	case Value:
 		value = bulkData(payload)
 	default:
@@ -368,8 +372,8 @@ func skipDataValue(raw []byte, depth int) ([]byte, error) {
 	}
 }
 
-// ToInt64 converts integer replies, integer strings, booleans, and exact doubles.
-func (v Value) ToInt64() (int64, error) {
+// toInt64 converts integer replies, integer strings, booleans, and exact doubles.
+func (v Value) toInt64() (int64, error) {
 	kind := v.Kind()
 	switch kind {
 	case KindInt64, KindBigNum, KindSimpleStr, KindBulkStr, KindVerbatimStr:
@@ -393,9 +397,39 @@ func (v Value) ToInt64() (int64, error) {
 	}
 }
 
-// ToInt32 follows ToInt64 and checks that the result fits in int32.
-func (v Value) ToInt32() (int32, error) {
-	return narrowInt32(v.ToInt64())
+// toUint64 accepts the full range of unsigned SCAN cursors.
+func (v Value) toUint64() (uint64, error) {
+	kind := v.Kind()
+	switch kind {
+	case KindInt64, KindBigNum, KindSimpleStr, KindBulkStr, KindVerbatimStr:
+		payload, err := v.payload(kind)
+		if err != nil {
+			return 0, err
+		}
+		return parseUint64(payload)
+	case KindBool:
+		number, err := v.boolNumber()
+		return uint64(number), err
+	case KindFloat64:
+		number, err := v.parseFloat64(kind)
+		if err != nil {
+			return 0, err
+		}
+		if math.IsNaN(number) || number < 0 || number >= 0x1p64 {
+			return 0, strconv.ErrRange
+		}
+		if math.Trunc(number) != number {
+			return 0, fmt.Errorf("redix: cannot convert fractional double %g to uint64", number)
+		}
+		return uint64(number), nil
+	default:
+		return 0, v.convErr(kind, "uint64")
+	}
+}
+
+// toInt32 follows toInt64 and checks that the result fits in int32.
+func (v Value) toInt32() (int32, error) {
+	return narrowInt32(v.toInt64())
 }
 
 func narrowInt32(value int64, err error) (int32, error) {
@@ -408,8 +442,8 @@ func narrowInt32(value int64, err error) (int32, error) {
 	return int32(value), nil
 }
 
-// ToFloat64 converts numeric replies, numeric strings, and booleans.
-func (v Value) ToFloat64() (float64, error) {
+// toFloat64 converts numeric replies, numeric strings, and booleans.
+func (v Value) toFloat64() (float64, error) {
 	kind := v.Kind()
 	switch kind {
 	case KindInt64:
@@ -437,6 +471,10 @@ func parseInt64(payload []byte) (int64, error) {
 	return strconv.ParseInt(strings.TrimSpace(stringView(payload)), 10, 64)
 }
 
+func parseUint64(payload []byte) (uint64, error) {
+	return strconv.ParseUint(strings.TrimSpace(stringView(payload)), 10, 64)
+}
+
 func (v Value) parseFloat64(kind DataKind) (float64, error) {
 	payload, err := v.payload(kind)
 	if err != nil {
@@ -455,9 +493,9 @@ func stringView(payload []byte) string {
 	return unsafe.String(unsafe.SliceData(payload), len(payload))
 }
 
-// ToBool converts boolean and numeric replies or strings. Nonzero numbers
+// toBool converts boolean and numeric replies or strings. Nonzero numbers
 // are true. NaN cannot be converted to bool.
-func (v Value) ToBool() (bool, error) {
+func (v Value) toBool() (bool, error) {
 	kind := v.Kind()
 	switch kind {
 	case KindBool:
@@ -508,9 +546,9 @@ func (v Value) boolNumber() (int64, error) {
 	}
 }
 
-// ToString returns a string copy of the contents or of a number or boolean's
+// toString returns a string copy of the contents or of a number or boolean's
 // text representation. The returned string does not share the reply buffer.
-func (v Value) ToString() (string, error) {
+func (v Value) toString() (string, error) {
 	payload, err := v.toBytesView()
 	if err != nil {
 		return "", err
@@ -529,9 +567,9 @@ func payloadString(payload []byte) string {
 	}
 }
 
-// ToBytes returns a caller-owned byte copy of the same contents as ToString.
+// toBytes returns a caller-owned byte copy of the same contents as toString.
 // The caller can modify the returned slice without affecting the reply.
-func (v Value) ToBytes() ([]byte, error) {
+func (v Value) toBytes() ([]byte, error) {
 	payload, err := v.toBytesView()
 	if err != nil {
 		return nil, err
@@ -556,20 +594,20 @@ func (v Value) ownedPayload(payload []byte) []byte {
 	return bytes.Clone(payload)
 }
 
-// ToGeoPos decodes an array of [longitude, latitude].
-func (v Value) ToGeoPos() (GeoPos, error) {
-	array, err := v.AsArray()
+// toGeoPos decodes an array of [longitude, latitude].
+func (v Value) toGeoPos() (GeoPos, error) {
+	array, err := v.asArray()
 	if err != nil {
 		return GeoPos{}, err
 	}
 	if array.Len() != 2 {
 		return GeoPos{}, fmt.Errorf("redix: expected 2 position fields, got %d", array.Len())
 	}
-	lng, err := array.at(0).ToFloat64()
+	lng, err := array.at(0).toFloat64()
 	if err != nil {
 		return GeoPos{}, fmt.Errorf("redix: longitude: %w", err)
 	}
-	lat, err := array.at(1).ToFloat64()
+	lat, err := array.at(1).toFloat64()
 	if err != nil {
 		return GeoPos{}, fmt.Errorf("redix: latitude: %w", err)
 	}
@@ -629,6 +667,9 @@ func (v Value) toBytesView() ([]byte, error) {
 }
 
 func (v Value) convErr(kind DataKind, target string) error {
+	if kind == KindInvalid && v.raw == nil {
+		return ErrResultRead
+	}
 	switch kind {
 	case KindNull:
 		return ErrNil

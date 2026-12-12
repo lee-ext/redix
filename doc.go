@@ -26,6 +26,10 @@
 //	result := Cmd.Get("user:42:name").Exec(conn)
 //	value, present, err := result.Get[string]()
 //
+// Each result can be decoded once. Get[string] and Get[[]byte] copy the data.
+// Take[string] and Take[[]byte] transfer a bulk string when possible.
+// Use Get[Value] for a read-only view that supports repeated, nested decoding.
+//
 // Use Pipe.Batch to send and flush a batch, then receive each reply in order.
 //
 // # Pub/Sub and Streams
