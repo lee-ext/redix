@@ -385,4 +385,4 @@ See [CONTRIBUTING.md](.github/CONTRIBUTING.md).
 
 ## License
 
-[Apache-2.0](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES)
+[Apache-2.0](LICENSE)
