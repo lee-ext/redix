@@ -10,11 +10,106 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/lee-ext/redix/test/check"
 	"github.com/lee-ext/redix/test/fixture"
 )
+
+func testSlotMigration(t *testing.T, ports []string) {
+	const key = "{moving-slot}:order"
+	slot := Slot(key)
+	cluster, err := DialCluster(ports, DialReadTimeout(2*time.Second), DialWriteTimeout(2*time.Second), DialPoolLimit(4, false))
+	check.Require.NoError(t, err)
+	defer cluster.Close()
+	source := cluster.mapping[slot][0]
+	nodes := make(map[string]_ConnWithCtx)
+	var target string
+	for _, addr := range cluster.getNodeAddrs(false) {
+		node, err := dial("tcp", addr, DialReadTimeout(2*time.Second))
+		check.Require.NoError(t, err)
+		defer func() { _ = node.Close() }()
+		nodes[addr] = node
+		if addr != source && target == "" {
+			target = addr
+		}
+	}
+	src, dest := nodes[source], nodes[target]
+	srcID, _, err := receivedRes(src.Do("CLUSTER", "MYID")).Get[string]()
+	check.Require.NoError(t, err)
+	destID, _, err := receivedRes(dest.Do("CLUSTER", "MYID")).Get[string]()
+	check.Require.NoError(t, err)
+	_, err = dest.Do("CLUSTER", "SETSLOT", slot, "IMPORTING", srcID)
+	check.Require.NoError(t, err)
+	_, err = src.Do("CLUSTER", "SETSLOT", slot, "MIGRATING", destID)
+	check.Require.NoError(t, err)
+
+	// The missing key is created on the ASK target. Its script cache is cold.
+	check.Require.NoError(t, Cmd.Set(key, "42").Exec(cluster).Err())
+	script := Script.Lua("return redis.call('GET', KEYS[1]) -- migrating slot", 1)
+	res := Cmd.Eval(script, key).Exec(cluster)
+	value, _, err := res.Get[string]()
+	check.Require.NoError(t, err)
+	check.Require.Equal(t, "42", value)
+	check.Require.Equal(t, source, cluster.mapping[slot][0])
+
+	conn, err := cluster.GetConn()
+	check.Require.NoError(t, err)
+	defer conn.Close()
+	check.Require.NoError(t, conn.Bind(key))
+	batch, err := Pipe.Batch(Cmd.Get(key), Cmd.Ping()).Send(conn)
+	check.Require.NoError(t, err)
+	check.Require.True(t, isRedisErr(batch.Receive().Err(), "ASK"))
+	check.Require.NoError(t, batch.Receive().Err())
+	check.Require.NoError(t, Cmd.Multi().Exec(conn).Err())
+	queued := Cmd.Get(key).Exec(conn)
+	exec := Cmd.ExecTransaction().Exec(conn)
+	check.Require.True(t, isRedisErr(queued.Err(), "ASK") || isRedisErr(exec.Err(), "ASK"),
+		"bound transaction: GET %v, EXEC %v", queued.Err(), exec.Err())
+	check.Require.Equal(t, source, conn.(*_ClusterConn).boundAddr)
+
+	// Announce the change on the importing node before the exporting node.
+	_, err = dest.Do("CLUSTER", "SETSLOT", slot, "NODE", destID)
+	check.Require.NoError(t, err)
+	delete(nodes, target)
+	for _, node := range nodes {
+		_, err = node.Do("CLUSTER", "SETSLOT", slot, "NODE", destID)
+		check.Require.NoError(t, err)
+	}
+	_, err = src.Do("GET", key)
+	check.Require.True(t, isRedisErr(err, "MOVED"), "%v", err)
+	get := Cmd.Get(key).Exec(cluster)
+	value, _, err = get.Get[string]()
+	check.Require.NoError(t, err)
+	check.Require.Equal(t, "42", value)
+	waitForClusterRefresh(cluster, nil)
+	check.Require.Equal(t, target, cluster.mapping[slot][0])
+}
+
+func TestCancelClusterRetryDelay(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		attempts := 0
+		raw := &_AskTestConn{do: func(string) (Value, error) {
+			attempts++
+			return Value{}, Error("TRYAGAIN")
+		}}
+		conn := &_ClusterConn{cluster: &Cluster{}, rc: pooledTestConn(raw)}
+		defer conn.Close()
+		done := make(chan error, 1)
+		go func() {
+			q := Cmd.Get("key").rawCmd()
+			_, err := conn.doQueryAtSlot(ctx, q.slot(), true, &q)
+			done <- err
+		}()
+		synctest.Wait()
+		cancel()
+		check.Require.ErrorIs(t, <-done, context.Canceled)
+		check.Require.Equal(t, 1, attempts)
+	})
+}
 
 func createAskTestPool(addr string, opts ...DialOption) (*Pool, error) {
 	return &Pool{MaxActive: 1, MaxIdle: 1, Wait: true, dialFunc: func(ctx context.Context) (_ConnWithCtx, error) {
@@ -165,12 +260,14 @@ func TestRetryConnAskDistinctServers(t *testing.T) {
 			nPort, _ := strconv.Atoi(port)
 			// reply that all slots are served by this server
 			return []any{[]any{int64(0), int64(HashSlots - 1), []any{addr, int64(nPort)}}}
-		case "GET":
+		case "GET", "WATCH":
 			if args[0] == "next" {
 				return "source"
 			}
 			// reply with ASK redirection
 			return fixture.Error("ASK 1234 " + s2.Addr)
+		case "UNWATCH":
+			return "OK"
 		}
 		return fixture.Error("unexpected command " + cmd)
 	})
@@ -199,6 +296,14 @@ func TestRetryConnAskDistinctServers(t *testing.T) {
 	}
 	defer func() { _ = c.Close() }()
 	check.Require.NoError(t, c.Refresh(), "Refresh")
+
+	// WATCH cannot carry its state back from a temporary ASK connection.
+	watch, err := c.GetConn()
+	check.Require.NoError(t, err)
+	watchErr := Cmd.Watch("x").Exec(watch).Err()
+	watch.Close()
+	check.Require.True(t, isRedisErr(watchErr, "ASK"), "%v", watchErr)
+	check.Require.Equal(t, 1, len(c.Stats()))
 
 	// Only the redirected GET payload should reach the writer.
 	var buf strings.Builder

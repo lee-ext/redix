@@ -75,11 +75,12 @@ type _Conn struct {
 
 	// Shared
 	mu      sync.Mutex
-	pending int
+	pending _PendingReplies
 	err     error
 	conn    net.Conn
 
 	// Read
+	failedClear bool // A buffered transaction cleanup failed. Never reuse this socket.
 	readTimeout time.Duration
 	br          *bufio.Reader
 
@@ -109,6 +110,8 @@ const (
 )
 
 type _DialOptions struct {
+	maxActive           int
+	wait                bool
 	protocol            Protocol
 	readTimeout         time.Duration
 	writeTimeout        time.Duration
@@ -122,6 +125,16 @@ type _DialOptions struct {
 	useTLS              bool
 	skipVerify          bool
 	tlsConfig           *tls.Config
+}
+
+// DialPoolLimit sets MaxActive and Wait on each pool, including cluster node
+// pools. Zero leaves the size unlimited. Negative limits are invalid.
+// When the pool is full, wait=false returns ErrPoolExhausted. With wait=true,
+// use a context deadline to bound the time spent waiting for a connection.
+func DialPoolLimit(maxActive int, wait bool) DialOption {
+	return DialOption{func(do *_DialOptions) {
+		do.maxActive, do.wait = maxActive, wait
+	}}
 }
 
 // DialProtocol selects the protocol version. The default is RESP3.
@@ -250,7 +263,7 @@ func (_TLSHandshakeTimeoutError) Timeout() bool   { return true }
 func (_TLSHandshakeTimeoutError) Temporary() bool { return true }
 func (_TLSHandshakeTimeoutError) Error() string   { return "TLS handshake timeout" }
 
-func dialWithCtx(ctx context.Context, network, address string, options ...DialOption) (_ConnWithCtx, error) {
+func dialOptions(options []DialOption) _DialOptions {
 	do := _DialOptions{
 		protocol: RESP3,
 		dialer: &net.Dialer{
@@ -261,6 +274,13 @@ func dialWithCtx(ctx context.Context, network, address string, options ...DialOp
 	}
 	for _, option := range options {
 		option.f(&do)
+	}
+	return do
+}
+
+func (do _DialOptions) dial(ctx context.Context, network, address string) (_ConnWithCtx, error) {
+	if do.maxActive < 0 {
+		return nil, errors.New("redix: negative pool limit")
 	}
 	if do.protocol != RESP2 && do.protocol != RESP3 {
 		return nil, fmt.Errorf("redix: invalid RESP version %d", do.protocol)
@@ -554,9 +574,34 @@ func (c *_Conn) Send(cmd string, args ...any) error {
 	return c.send(_Command{cmd: cmd, args: args})
 }
 
+// Only buffered EXEC, DISCARD and UNWATCH need individual confirmation.
+// Positions count command replies, excluding unsolicited pushes.
+type _PendingReplies struct {
+	count  int
+	read   int
+	clears []int
+}
+
+func (c *_Conn) confirm(p *_PendingReplies, reply Value) {
+	if len(p.clears) == 0 {
+		return
+	}
+	p.read++
+	if p.clears[0] != p.read {
+		return
+	}
+	p.clears = p.clears[1:]
+	if kind := reply.Kind(); kind == KindSimpleErr || kind == KindBulkErr {
+		c.failedClear = true
+	}
+}
+
 func (c *_Conn) send(q _Command) error {
 	c.mu.Lock()
-	c.pending += 1
+	c.pending.count++
+	if q.info.Clear != 0 {
+		c.pending.clears = append(c.pending.clears, c.pending.read+c.pending.count)
+	}
 	c.mu.Unlock()
 	if c.writeTimeout != 0 {
 		if err := c.conn.SetWriteDeadline(time.Now().Add(c.writeTimeout)); err != nil {
@@ -598,16 +643,21 @@ func (c *_Conn) withCancel(ctx context.Context, run func() error) (err error) {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	stopped := make(chan struct{})
+	// Wait for a racing cancellation to finish closing the socket before it
+	// can return to the pool. Avoid a channel allocation for each reply.
+	var stopped sync.WaitGroup
+	stopped.Add(1)
 	stop := context.AfterFunc(ctx, func() {
-		defer close(stopped)
+		defer stopped.Done()
 		_ = c.fatal(ctx.Err())
 	})
 	defer func() {
-		if !stop() {
-			<-stopped
-			err = ctx.Err()
+		if stop() {
+			stopped.Done()
+			return
 		}
+		stopped.Wait()
+		err = ctx.Err()
 	}()
 	return run()
 }
@@ -636,24 +686,19 @@ func (c *_Conn) ReceiveWithCtx(ctx context.Context) (Value, error) {
 	if err != nil {
 		return Value{}, c.fatal(err)
 	}
-	done := ctx.Done()
-	if done == nil {
+	if ctx.Done() == nil {
 		return c.receiveWithReadTimeout(timeout)
 	}
-	endch := make(chan struct{})
-	var r Value
-	var e error
-	go func() {
-		defer close(endch)
-
-		r, e = c.receiveWithReadTimeout(timeout)
-	}()
-	select {
-	case <-done:
-		return Value{}, c.fatal(ctx.Err())
-	case <-endch:
-		return r, e
+	var reply Value
+	err = c.withCancel(ctx, func() error {
+		var err error
+		reply, err = c.receiveWithReadTimeout(timeout)
+		return err
+	})
+	if err != nil {
+		return Value{}, err
 	}
+	return reply, nil
 }
 
 func (c *_Conn) setReadTimeout(timeout time.Duration) error {
@@ -682,8 +727,12 @@ func (c *_Conn) receiveWithReadTimeout(timeout time.Duration) (reply Value, err 
 	// The pending field is decremented after the reply is read to handle the
 	// case where Receive is called before Send.
 	c.mu.Lock()
-	if c.pending > 0 && (c.protocol != RESP3 || reply.isCmdReply()) {
-		c.pending -= 1
+	if c.pending.count > 0 && (c.protocol != RESP3 || reply.isCmdReply()) {
+		c.confirm(&c.pending, reply)
+		c.pending.count--
+		if c.pending.count == 0 {
+			c.pending = _PendingReplies{}
+		}
 	}
 	c.mu.Unlock()
 	if err := reply.serverError(); err != nil {
@@ -723,17 +772,17 @@ func (c *_Conn) doCommand(ctx context.Context, q _Command) (Value, error) {
 	return reply, err
 }
 
-func (c *_Conn) takePending() int {
+func (c *_Conn) takePending() _PendingReplies {
 	c.mu.Lock()
 	pending := c.pending
-	c.pending = 0
+	c.pending = _PendingReplies{}
 	c.mu.Unlock()
 	return pending
 }
 
 func (c *_Conn) do(readTimeout time.Duration, q _Command) (Value, error) {
 	pending := c.takePending()
-	if q.cmd == "" && pending == 0 {
+	if q.cmd == "" && pending.count == 0 {
 		return _NullData, nil
 	}
 
@@ -762,14 +811,15 @@ func (c *_Conn) do(readTimeout time.Duration, q _Command) (Value, error) {
 		defer frame.release()
 		var scratch [24]byte
 		scratch[0] = '*'
-		header := strconv.AppendInt(scratch[:1], int64(pending), 10)
+		header := strconv.AppendInt(scratch[:1], int64(pending.count), 10)
 		frame.append(append(header, _RESPCRLF...))
-		for range pending {
-			if c.protocol == RESP3 {
+		for range pending.count {
+			if c.protocol == RESP3 || len(pending.clears) != 0 {
 				reply, err := c.readCmdReply()
 				if err != nil {
 					return Value{}, c.fatal(err)
 				}
+				c.confirm(&pending, reply)
 				reply.appendTo(&frame)
 			} else if err := readRESPFrame(c.br, &frame, false, 0); err != nil {
 				return Value{}, c.fatal(err)
@@ -780,15 +830,18 @@ func (c *_Conn) do(readTimeout time.Duration, q _Command) (Value, error) {
 
 	var err error
 	var reply Value
-	for i := 0; i <= pending; i++ {
+	for i := 0; i <= pending.count; i++ {
 		var e error
-		if q.stream != nil && i == pending {
+		if q.stream != nil && i == pending.count {
 			reply, e = c.streamReply(q.stream, err != nil)
 		} else {
 			reply, e = c.readCmdReply()
 		}
 		if e != nil {
 			return Value{}, c.fatal(e)
+		}
+		if i < pending.count {
+			c.confirm(&pending, reply)
 		}
 		if e := reply.serverError(); e != nil && err == nil {
 			err = e
@@ -802,7 +855,7 @@ func (c *_Conn) do(readTimeout time.Duration, q _Command) (Value, error) {
 // command and its server error must be reported to the pool.
 func (c *_Conn) drainReplies(checkLast bool) error {
 	pending := c.takePending()
-	if pending == 0 {
+	if pending.count == 0 {
 		return nil
 	}
 	if err := c.Flush(); err != nil {
@@ -812,12 +865,20 @@ func (c *_Conn) drainReplies(checkLast bool) error {
 		return err
 	}
 	if checkLast {
-		pending--
+		pending.count--
 	}
 
 	var frame _RESPFrame
 	defer frame.release()
-	for range pending {
+	for range pending.count {
+		if len(pending.clears) != 0 {
+			reply, err := c.readCmdReply()
+			if err != nil {
+				return c.fatal(err)
+			}
+			c.confirm(&pending, reply)
+			continue
+		}
 		if err := c.discardCmdReply(&frame); err != nil {
 			return c.fatal(err)
 		}

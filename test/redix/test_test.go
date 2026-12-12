@@ -252,6 +252,10 @@ func dial(network, address string, options ...DialOption) (_ConnWithCtx, error) 
 	return dialWithCtx(baseCtx(), network, address, options...)
 }
 
+func dialWithCtx(ctx context.Context, network, address string, options ...DialOption) (_ConnWithCtx, error) {
+	return dialOptions(options).dial(ctx, network, address)
+}
+
 func borrowTestConn(ctx context.Context, network, address string, options ...DialOption) (Conn, error) {
 	p := newDialPool(network, address, options...)
 	p.MaxIdle = 0
@@ -280,7 +284,7 @@ func getPoolConn(pool *Pool) Conn {
 func cmdOnBorrowed(conn Conn, cmd string, args ...any) (any, error) {
 	defer conn.Close()
 	rawRes := Cmd.Raw(cmd, args...).Exec(conn)
-	return decodedTestReply(rawRes.consume())
+	return decodedTestReply(rawRes.reply())
 }
 
 // doOnce exercises MOVED and ASK replies before the retry policy handles them.

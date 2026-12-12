@@ -22,6 +22,7 @@ const (
 	_RouteBitOp
 	_RouteXGroup
 	_RouteXInfo
+	_RouteXRead
 )
 
 type _CmdInfo struct {
@@ -40,7 +41,8 @@ func lookupCmdInfo(cmd string) _CmdInfo {
 		return _CmdInfo{route: _RouteNoKey}
 	case "EVAL", "EVALSHA", "EVAL_RO", "EVALSHA_RO", "FCALL", "FCALL_RO":
 		return _CmdInfo{route: _RouteScript}
-	case "LMPOP", "MSETEX", "TS.NRANGE", "TS.NREVRANGE":
+	case "LMPOP", "ZMPOP", "MSETEX", "SINTERCARD", "ZINTERCARD", "ZINTER", "ZUNION", "ZDIFF",
+		"TS.NRANGE", "TS.NREVRANGE":
 		return _CmdInfo{route: _RouteCounted}
 	case "BITOP":
 		return _CmdInfo{route: _RouteBitOp}
@@ -48,6 +50,8 @@ func lookupCmdInfo(cmd string) _CmdInfo {
 		return _CmdInfo{route: _RouteXGroup}
 	case "XINFO":
 		return _CmdInfo{route: _RouteXInfo}
+	case "XREAD", "XREADGROUP":
+		return _CmdInfo{route: _RouteXRead}
 	case "WATCH":
 		return _CmdInfo{Set: _ConnWatchState}
 	case "UNWATCH":

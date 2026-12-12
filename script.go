@@ -20,7 +20,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"slices"
-	"strings"
 )
 
 type _ScriptAPI struct{}
@@ -94,13 +93,21 @@ func (c CmdEval) ExecWithCtx(ctx context.Context, ex Executor) BaseRes {
 		defer conn.Close()
 	}
 	args := script.args(script.hash, c.args)
+	cluster, clustered := conn.(*_ClusterConn)
+	followRedirects := clustered && cluster.unbound()
 	reply, err := conn.exec(ctx, rawCommand("EVALSHA", args...))
-	if err != nil && strings.HasPrefix(err.Error(), "NOSCRIPT ") {
+	if err != nil && isRedisErr(err, "NOSCRIPT") {
 		if log := debugLogger(ctx); log != nil {
 			log.DebugContext(ctx, "redix: script fallback", "reason", "NOSCRIPT")
 		}
 		args[0] = script.src
-		return newBaseRes(conn.exec(ctx, rawCommand("EVAL", args...)))
+		q := rawCommand("EVAL", args...)
+		if followRedirects {
+			// An ASK target can lack the script. The binding still points at
+			// the source, so the fallback must be able to follow ASK again.
+			return newBaseRes(cluster.doQueryAtSlot(ctx, q.slot(), true, &q))
+		}
+		return newBaseRes(conn.exec(ctx, q))
 	}
 	return newBaseRes(reply, err)
 }

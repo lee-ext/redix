@@ -226,6 +226,11 @@ func (c *Cluster) getConn(ctx context.Context, preferredSlot int, readOnly bool)
 	}
 	if preferredSlot >= 0 {
 		conn, addr, err = c.getConnForSlot(ctx, preferredSlot, readOnly)
+		if err == ErrPoolExhausted || err == context.DeadlineExceeded {
+			// A different node cannot relieve backpressure on the slot owner.
+			// Keep the fallback for wrapped network timeouts from the dialer.
+			return nil, "", err
+		}
 		if err == _ErrNoNodeForSlot {
 			c.requestRefresh(nil)
 		}

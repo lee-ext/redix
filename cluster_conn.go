@@ -123,10 +123,12 @@ func (q *_Command) slot() int {
 		}
 		args = args[2:]
 	case _RouteCounted:
-		if len(args) < 3 || !hasKeyCount(args[0]) {
+		if len(args) < 2 || !hasKeyCount(args[0]) {
 			return -1
 		}
 		args = args[1:]
+	case _RouteXRead:
+		args = streamKeys(args)
 	case _RouteBitOp:
 		if len(args) < 3 {
 			return -1
@@ -160,6 +162,41 @@ func (q *_Command) slot() int {
 	default:
 		return -1
 	}
+}
+
+// Skip options by arity. A group or consumer can itself be named STREAMS.
+func streamKeys(args []any) []any {
+	for len(args) > 0 {
+		var option string
+		switch arg := args[0].(type) {
+		case string:
+			option = arg
+		case []byte:
+			option = string(arg)
+		}
+		switch strings.ToUpper(option) {
+		case "STREAMS":
+			if len(args) < 3 || len(args)%2 == 0 {
+				return nil
+			}
+			return args[1 : 1+len(args)/2]
+		case "GROUP":
+			if len(args) < 3 {
+				return nil
+			}
+			args = args[3:]
+		case "BLOCK", "COUNT", "CLAIM":
+			if len(args) < 2 {
+				return nil
+			}
+			args = args[2:]
+		case "NOACK":
+			args = args[1:]
+		default:
+			return nil
+		}
+	}
+	return nil
 }
 
 func hasKeyCount(count any) bool {

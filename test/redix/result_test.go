@@ -5,13 +5,14 @@ package redix
 import (
 	"fmt"
 	"math"
+	"sync"
 	"testing"
 	"unsafe"
 
 	"github.com/lee-ext/redix/test/check"
 )
 
-func TestResultReadOnce(t *testing.T) {
+func TestResultReadUntilTake(t *testing.T) {
 	result := receivedRes(Value{raw: []byte("$5\r\nhello\r\n")}, nil)
 	alias := result
 	check.Require.Equal(t, _ResPending, result.state)
@@ -20,6 +21,21 @@ func TestResultReadOnce(t *testing.T) {
 	value, present, err := result.Get[Value]()
 	check.Require.NoError(t, err)
 	check.Require.True(t, present)
+	check.Require.Equal(t, _ResPending, alias.state)
+	data, _, err := alias.Get[[]byte]()
+	check.Require.NoError(t, err)
+	data[0] = 'H'
+
+	text, present, err := value.Get[string]()
+	check.Require.NoError(t, err)
+	check.Require.True(t, present)
+	check.Require.Equal(t, "hello", text)
+	text, _, err = result.Get[string]()
+	check.Require.NoError(t, err)
+	check.Require.Equal(t, "hello", text)
+	text, _, err = result.Take[string]()
+	check.Require.NoError(t, err)
+	check.Require.Equal(t, "hello", text)
 	check.Require.Nil(t, alias.data.raw)
 	check.Require.Equal(t, _ResRead, alias.state)
 	_, _, err = alias.Get[string]()
@@ -27,11 +43,6 @@ func TestResultReadOnce(t *testing.T) {
 	_, err = alias.GetMap[string, string]()
 	check.Require.ErrorIs(t, err, ErrResultRead)
 	check.Require.NoError(t, result.Err())
-
-	text, present, err := value.Get[string]()
-	check.Require.NoError(t, err)
-	check.Require.True(t, present)
-	check.Require.Equal(t, "hello", text)
 }
 
 func TestResultGetCopiesBulkStrings(t *testing.T) {
@@ -48,6 +59,26 @@ func TestResultGetCopiesBulkStrings(t *testing.T) {
 	data[0] = 'H'
 	check.Require.Equal(t, "hello", text)
 	check.Require.Equal(t, byte('h'), *start)
+}
+
+func TestConcurrentResultReads(t *testing.T) {
+	result := receivedRes(testData([]any{"42", "7"}), nil)
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			row, present, err := result.GetT2[int64, string]()
+			if err != nil || present != [2]bool{true, true} || row.V0 != 42 || row.V1 != "7" {
+				t.Errorf("tuple = %v, %v, %v", row, present, err)
+			}
+			values, _, err := result.MGet[[]byte]()
+			if err != nil || len(values) != 2 || string(values[0]) != "42" {
+				t.Errorf("array = %q, %v", values, err)
+				return
+			}
+			values[0][0] = '0'
+		})
+	}
+	wg.Wait()
 }
 
 func TestValueGetAndTake(t *testing.T) {
@@ -127,22 +158,23 @@ func TestValueUnsignedCursor(t *testing.T) {
 	}
 }
 
-func TestResultReadOnceOnError(t *testing.T) {
+func TestResultReadAfterError(t *testing.T) {
 	const serverErr = Error("ERR failed")
 	result := receivedRes(Value{}, serverErr)
 	check.Require.ErrorIs(t, result.Err(), serverErr)
 	_, _, err := result.Get[int64]()
 	check.Require.ErrorIs(t, err, serverErr)
 	_, _, err = result.GetT2[int64, int64]()
-	check.Require.ErrorIs(t, err, ErrResultRead)
+	check.Require.ErrorIs(t, err, serverErr)
 	check.Require.ErrorIs(t, result.Err(), serverErr)
 
 	result = receivedRes(Value{raw: []byte("+bad number\r\n")}, nil)
 	_, _, err = result.Get[int64]()
 	check.Require.Error(t, err)
-	_, _, err = result.Get[string]()
-	check.Require.ErrorIs(t, err, ErrResultRead)
-	check.Require.Nil(t, result.data.raw)
+	text, _, err := result.Get[string]()
+	check.Require.NoError(t, err)
+	check.Require.Equal(t, "bad number", text)
+	check.Require.NoError(t, result.Err())
 }
 
 func TestResultNullAndEmptyArrays(t *testing.T) {

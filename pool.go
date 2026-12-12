@@ -20,7 +20,6 @@ import (
 	"crypto/rand"
 	"errors"
 	"runtime"
-	"slices"
 	"sync"
 	"time"
 )
@@ -88,7 +87,12 @@ type Pool struct {
 // opened on demand and expire after one minute of inactivity.
 func DialPool(network, address string, options ...DialOption) (*Pool, error) {
 	pool := newDialPool(network, address, options...)
+	// Leave the wait semaphore uninitialized until the caller has finished
+	// configuring MaxActive and Wait.
+	wait := pool.Wait
+	pool.Wait = false
 	conn, err := pool.acquire(baseCtx())
+	pool.Wait = wait
 	if err == nil {
 		err = conn.close()
 	}
@@ -100,12 +104,14 @@ func DialPool(network, address string, options ...DialOption) (*Pool, error) {
 }
 
 func newDialPool(network, address string, options ...DialOption) *Pool {
-	options = slices.Clone(options)
+	do := dialOptions(options)
 	return &Pool{
+		MaxActive:   do.maxActive,
+		Wait:        do.wait,
 		MaxIdle:     min(4*runtime.GOMAXPROCS(0), 32),
 		IdleTimeout: time.Minute,
 		dialFunc: func(ctx context.Context) (_ConnWithCtx, error) {
-			return dialWithCtx(ctx, network, address, options...)
+			return do.dial(ctx, network, address)
 		},
 	}
 }
@@ -462,6 +468,9 @@ func (ac *_ActiveConn) close() error {
 		return ac.p.put(pc, true)
 	}
 	err := ac.reset(pc.c)
+	if raw, ok := pc.c.(*_Conn); ok && raw.failedClear {
+		ac.state |= _ConnDiscardState
+	}
 	closeErr := ac.p.put(pc, err != nil || ac.state != 0)
 	if err == nil {
 		return closeErr
@@ -558,6 +567,10 @@ func (ac *_ActiveConn) exec(ctx context.Context, q _Command) (Value, error) {
 	}
 	reply, err := ac.pc.c.doCommand(ctx, q)
 	if q.info.Set|q.info.Clear != 0 && (err == nil || isServerError(err)) {
+		if err != nil && q.info.Clear != 0 {
+			// A rejected cleanup may leave WATCH or MULTI active on the server.
+			ac.state |= _ConnDiscardState
+		}
 		ac.track(q.info)
 	}
 	return reply, err

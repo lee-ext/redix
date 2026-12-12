@@ -1,6 +1,7 @@
 package test
 
 import (
+	"context"
 	"crypto/rand"
 	"os"
 	"testing"
@@ -16,7 +17,7 @@ func integrationKey(scope string) string {
 	return "redix:test:" + scope + ":" + rand.Text()
 }
 
-func integrationPool(t *testing.T, protocol redix.Protocol) *redix.Pool {
+func integrationPool(t testing.TB, protocol redix.Protocol) *redix.Pool {
 	t.Helper()
 	prefix := "REDIX_TEST_"
 	username := os.Getenv(prefix + "USERNAME")
@@ -52,4 +53,32 @@ func integrationPool(t *testing.T, protocol redix.Protocol) *redix.Pool {
 func getConn(pool *redix.Pool) redix.Conn {
 	conn, _ := pool.GetConn()
 	return conn
+}
+
+// A single flush amortizes network latency across 64 cancelable reads.
+func BenchmarkReceiveWithCtx64(b *testing.B) {
+	pool := integrationPool(b, redix.RESP3)
+	conn, err := pool.GetConn()
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer conn.Close()
+	ctx, cancel := context.WithCancel(b.Context())
+	defer cancel()
+	b.ReportAllocs()
+	for b.Loop() {
+		for range 64 {
+			if err := conn.Send("PING"); err != nil {
+				b.Fatal(err)
+			}
+		}
+		if err := conn.Flush(); err != nil {
+			b.Fatal(err)
+		}
+		for range 64 {
+			if err := conn.ReceiveWithCtx(ctx).Err(); err != nil {
+				b.Fatal(err)
+			}
+		}
+	}
 }

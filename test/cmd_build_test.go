@@ -319,8 +319,9 @@ func TestTimeSeriesGetEmptyResult(t *testing.T) {
 	_, present, err := result.GetT2[int64, float64]()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, [2]bool{}, present)
-	_, _, err = result.GetT2[int64, float64]()
-	check.Require.ErrorIs(t, err, redix.ErrResultRead)
+	_, present, err = result.GetT2[int64, float64]()
+	check.Require.NoError(t, err)
+	check.Require.Equal(t, [2]bool{}, present)
 }
 
 func TestJSONGetResult(t *testing.T) {
@@ -345,8 +346,9 @@ func TestJSONGetResult(t *testing.T) {
 	check.Require.NoError(t, err)
 	check.Require.True(t, present)
 	check.Require.Equal(t, []product{{Price: 18}}, products)
-	_, _, err = result.Get[[]byte]()
-	check.Require.ErrorIs(t, err, redix.ErrResultRead)
+	data, _, err := result.Get[[]byte]()
+	check.Require.NoError(t, err)
+	check.Require.Equal(t, []byte(replies["document"].(string)), data)
 
 	for _, tc := range []struct {
 		key     string
@@ -366,8 +368,9 @@ func TestJSONGetResult(t *testing.T) {
 			check.Require.Equal(t, tc.wantErr, err != nil)
 			check.Require.Equal(t, tc.present, present)
 			check.Require.Equal(t, tc.want, products)
-			_, _, err = result.GetJSON[[]product]()
-			check.Require.ErrorIs(t, err, redix.ErrResultRead)
+			_, present, err = result.GetJSON[[]product]()
+			check.Require.Equal(t, tc.wantErr, err != nil)
+			check.Require.Equal(t, tc.present, present)
 		})
 	}
 }
@@ -679,6 +682,14 @@ func TestHashExpiryBitmapAndHyperLogLogBuilders(t *testing.T) {
 			})
 
 			t.Run("hash field expiry", func(t *testing.T) {
+				info := redix.Cmd.Raw("COMMAND", "INFO", "HSETEX").Exec(conn)
+				_, supported, err := info.MGet[redix.Value]()
+				check.Require.NoError(t, err)
+				check.Require.Equal(t, 1, len(supported))
+				if !supported[0] {
+					t.Skip("server does not support HSETEX")
+				}
+
 				hSetExRes := redix.Cmd.HSetEx(hash, "value", "old", "stable", "same").FNX().Exec(conn)
 				wrote, present, err := hSetExRes.Get[bool]()
 				check.Require.NoError(t, err)

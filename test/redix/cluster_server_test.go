@@ -21,6 +21,7 @@ import (
 // redis-cluster mode. The value must contain a single reference to
 // a string placeholder (%s), the port number.
 var ClusterConfig = `
+bind 127.0.0.1
 port %s
 cluster-enabled yes
 cluster-config-file nodes.%[1]s.conf
@@ -29,6 +30,23 @@ appendonly no
 repl-diskless-sync-delay 0
 repl-ping-replica-period 1
 `
+
+// Probe the local test server so older Redis and Valkey builds never receive
+// unknown options. The test nodes only communicate over loopback.
+func clusterConfig(t testing.TB) string {
+	t.Helper()
+	addr, err := DefaultServerAddr()
+	check.Require.NoError(t, err)
+	conn, err := dial("tcp", addr)
+	check.Require.NoError(t, err)
+	defer func() { _ = conn.Close() }()
+	reply, err := conn.Do("CONFIG", "GET", "cluster-bus-port-protected-mode")
+	check.Require.NoError(t, err)
+	if reply.Len() > 0 {
+		return ClusterConfig + "cluster-bus-port-protected-mode no\n"
+	}
+	return ClusterConfig
+}
 
 // NumClusterNodes is the number of nodes started in a test cluster.
 // When a cluster is started with replicas, there is 1 replica per
@@ -63,9 +81,10 @@ func StartClusterWithReplicas(t testing.TB, w io.Writer) (func(), []string) {
 	replicaPorts := make([]string, 0, len(ports))
 	replicaCmds := make([]*exec.Cmd, 0, len(ports))
 	replicaMaster := make(map[string]string)
+	config := clusterConfig(t)
 	for _, master := range ports {
 		port := getClusterFreePort(t)
-		cmd := startServerWithConfig(t, port, w, fmt.Sprintf(ClusterConfig, port))
+		cmd := startServerWithConfig(t, port, w, fmt.Sprintf(config, port))
 		joinCluster(t, port, master)
 
 		replicaPorts = append(replicaPorts, port)
@@ -106,10 +125,11 @@ func StartCluster(t testing.TB, w io.Writer) (func(), []string) {
 	cmds := make([]*exec.Cmd, NumClusterNodes)
 	ports := make([]string, NumClusterNodes)
 	slotsPerNode := hashSlots / NumClusterNodes
+	config := clusterConfig(t)
 
 	for i := range NumClusterNodes {
 		port := getClusterFreePort(t)
-		cmd := startServerWithConfig(t, port, w, fmt.Sprintf(ClusterConfig, port))
+		cmd := startServerWithConfig(t, port, w, fmt.Sprintf(config, port))
 		cmds[i], ports[i] = cmd, port
 
 		// configure the cluster - add the slots and join

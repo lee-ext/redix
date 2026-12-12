@@ -100,3 +100,47 @@ func TestExecutorRequiresConn(t *testing.T) {
 		check.Require.ErrorContains(t, sub.Err(), "use PubSub")
 	}
 }
+
+func TestTypedResults(t *testing.T) {
+	server := fixture.StartMockServer(t, func(cmd string, args ...string) any {
+		switch cmd {
+		case "GET":
+			return "42"
+		case "SET":
+			return nil
+		case "HGETALL":
+			return []any{"a", "1", "b", "2"}
+		default:
+			return fixture.Error("ERR command failed")
+		}
+	})
+	defer server.Close()
+	pool, err := redix.DialPool("tcp", server.Addr, redix.DialProtocol(redix.RESP2))
+	check.Require.NoError(t, err)
+	defer func() { check.Require.NoError(t, pool.Close()) }()
+
+	check.Require.NoError(t, redix.Cmd.Set("k", "v").NX().Exec(pool).Err())
+	check.Require.ErrorIs(t, redix.Cmd.Del("k").Exec(pool).Err(), redix.Error("ERR command failed"))
+	res := redix.Cmd.Get("k").Exec(pool)
+	check.Require.NoError(t, res.Err())
+	number, _, err := res.Get[int64]()
+	check.Require.NoError(t, err)
+	check.Require.Equal(t, int64(42), number)
+	text, _, err := res.Get[string]()
+	check.Require.NoError(t, err)
+	check.Require.Equal(t, "42", text)
+	_, _, err = res.Take[[]byte]()
+	check.Require.NoError(t, err)
+	_, _, err = res.Get[string]()
+	check.Require.ErrorIs(t, err, redix.ErrResultRead)
+	check.Require.NoError(t, res.Err())
+
+	hash := redix.Cmd.HGetAll("h").Exec(pool)
+	check.Require.NoError(t, hash.Err())
+	fields, err := hash.GetMap[string, int64]()
+	check.Require.NoError(t, err)
+	fields["a"] = 9
+	rows, err := hash.MGetT2[string, int64]()
+	check.Require.NoError(t, err)
+	check.Require.Equal(t, int64(1), rows[0].V0.V1)
+}

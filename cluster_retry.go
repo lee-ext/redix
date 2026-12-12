@@ -96,6 +96,10 @@ func (rc *_RetryConn) doWithCtx(ctx context.Context, slot int, q *_Command) (Val
 				"slot", redirect.NewSlot, "addr", redirect.Addr)
 		}
 		if redirect.Type == "ASK" {
+			if q.info.Set|q.info.Clear != 0 {
+				// WATCH and other session changes cannot outlive a temporary socket.
+				return Value{}, err
+			}
 			askAddr = redirect.Addr
 			continue
 		}

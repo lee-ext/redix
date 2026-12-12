@@ -11,11 +11,15 @@ type JSONGetRes struct{ _CmdReply }
 
 // GetJSON decodes the JSON text into T using encoding/json/v2. The presence
 // flag is false for a null Redis reply. JSON null is decoded as a present value.
-// A decode attempt consumes the reply.
+// The reply remains available after decoding, including on error.
 func (r *JSONGetRes) GetJSON[T any]() (T, bool, error) {
 	var result T
-	payload, present, err := r.Take[[]byte]()
-	if err != nil || !present {
+	reply, err := r.base.reply()
+	if err != nil || reply.Kind() == KindNull {
+		return result, false, err
+	}
+	payload, err := reply.toBytesView()
+	if err != nil {
 		return result, false, err
 	}
 	if err := json.Unmarshal(payload, &result); err != nil {

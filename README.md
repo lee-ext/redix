@@ -40,13 +40,26 @@ func main() {
 
 Share a `*Pool` or `*Cluster` across goroutines. Both implement `redix.Executor`. Each `Exec(pool)` or `ExecWithCtx(ctx, cluster)` borrows and returns its own connection. Decode the reply after the call returns.
 
-`DialPool` and default cluster node pools keep up to `min(4 * GOMAXPROCS, 32)` idle connections per pool. Connections open on demand. For recurring bursts, set `pool.MaxIdle` to the number of connections you want to retain between bursts. Use `MaxActive` to limit total connections.
+`DialPool` and default cluster node pools keep up to `min(4 * GOMAXPROCS, 32)` idle connections per pool. Connections open on demand. For recurring bursts, set `pool.MaxIdle` to the number of connections you want to retain between bursts.
 
 For transactions, pipelines, Pub/Sub, Stream receivers, or commands that change connection state such as `SELECT`, borrow a `redix.Conn`. Both `Pool` and `Cluster` provide `GetConn()` and `GetConnWithCtx(ctx)`. After checking the error, defer `conn.Close()`. A borrowed connection also implements `Executor` and stays with its caller across commands.
 
 Connections negotiate RESP3 with `HELLO 3` by default. Pass `redix.DialProtocol(redix.RESP2)` to `DialPool` or `DialCluster` to use RESP2. The RESP3 handshake can also send authentication and the client name. [HELLO](https://redis.io/docs/latest/commands/hello/)
 
-Use `result.Err()` on the result from `redix.Cmd.Raw(cmd, args...).Exec(conn)` to check for a command error.
+## Connection limits and timeouts
+
+By default, pools have no active connection limit and reads and writes have no timeout. For short requests, choose limits based on your Redis connection budget and latency requirements. For example, pass these options to `DialPool` or `DialCluster` with `opts...`.
+
+```go
+opts := []redix.DialOption{
+	redix.DialPoolLimit(64, false),
+	redix.DialConnectTimeout(2 * time.Second),
+	redix.DialReadTimeout(time.Second),
+	redix.DialWriteTimeout(time.Second),
+}
+```
+
+The limit counts idle and borrowed connections **per node**. With `wait=false`, a full pool returns `redix.ErrPoolExhausted`. With `wait=true`, use a context deadline when borrowing or executing commands. Set `Cluster.PoolWaitTime` to bound each node acquisition, including background refreshes. For blocking reads and subscriptions, use a separate pool with a read timeout that accommodates the expected wait.
 
 ## Command builders
 
@@ -126,11 +139,29 @@ The handler runs synchronously and can be called concurrently. Keep it short and
 
 `Get[T]` returns a value and a presence flag. `MGet[T]` decodes an array of values with per-item presence flags. `GetT2` through `GetT8` decode one tuple. `MGetT2` through `MGetT8` decode nested rows, while `MGetT2Flat` through `MGetT8Flat` group a flat array into rows. Each tuple has per-field presence flags. For `LMPOP`, use `result.GetKeyValues[T]()` to read the list key and the popped elements together.
 
-`Exec` and `ExecWithCtx` return single-use results. Keep one variable per result, pass its address to helpers and use it from one goroutine at a time. Decoding consumes the result even on error. A second decode returns `redix.ErrResultRead`. `BaseRes.Err()` checks the command error without consuming the result.
+You can decode the same result repeatedly, even after a conversion error. Each call reads the saved reply without contacting Redis again. Read-only decoders can run concurrently.
+
+`result.Err()` reports command execution errors without decoding the reply. Conversion errors are returned by the decoder. For a conditional write such as `SET NX`, check the presence flag to determine whether Redis applied it.
+
+```go
+if err := redix.Cmd.Set("count", "42").ExecWithCtx(ctx, pool).Err(); err != nil {
+	return err
+}
+result := redix.Cmd.Get("count").ExecWithCtx(ctx, pool)
+number, present, err := result.Get[int64]()
+if err != nil || !present {
+	return err
+}
+text, _, err := result.Get[string]()
+if err != nil {
+	return err
+}
+fmt.Println(number, text)
+```
 
 - `Get[string]()` and `Get[[]byte]()` return independent data. You can modify the bytes and keep either result after the connection closes.
 - `Get[redix.Value]()` returns a read-only view that keeps the reply alive. Use the same decoders on a `Value` as often as needed. `MGet[redix.Value]()` exposes individual elements, including embedded errors. Check the presence flags for nulls.
-- `Take[string]()` and `Take[[]byte]()` consume a result or `Value` and transfer a contiguous bulk string without copying. Use `Take` only with exclusive access to the payload. Retire all copies and parent views that can reach it. A nested payload may keep the entire reply alive.
+- `Take[string]()` and `Take[[]byte]()` consume a result or `Value` even on error and transfer a contiguous bulk string without copying. Further decoding on that receiver returns `redix.ErrResultRead`. `result.Err()` still reports the original command error. Before calling `Take`, stop using all other copies and views of the payload. A nested payload may keep the entire reply alive.
 
 Use `GetMap[K, V]` for RESP3 maps or nested key-value pairs. `MGetT2[A, B]` also accepts a RESP3 map and returns its pairs in reply order. Use `GetMapFlat[K, V]` for flat arrays of alternating keys and values, such as RESP2 `HGETALL`. `MGetT2Flat` retains the order of flat replies such as RESP2 `ZRANGE ... WITHSCORES`.
 
@@ -340,7 +371,7 @@ if present {
 }
 ```
 
-`DialCluster` discovers hash slots and creates per-node pools on demand. Each `Exec(cluster)` routes independently. Use `conn.Bind(keys...)` before a cluster transaction or pipeline. The first command executed on an unbound cluster connection can follow `MOVED` and `ASK` redirects and retry `TRYAGAIN`. After binding, the connection stays on that node for subsequent commands. Multi-key commands require their keys to share a hash slot. Use a common hash tag such as `{user:42}`.
+`DialCluster` discovers hash slots and creates per-node pools on demand. Each `Exec(cluster)` routes independently. Use `conn.Bind(keys...)` before a cluster transaction or pipeline. The first command executed on an unbound cluster connection can follow `MOVED` and `ASK` redirects and retry `TRYAGAIN`. Session commands such as `WATCH` return `ASK` to the caller because the temporary connection cannot retain the session. After binding, the connection stays on that node for subsequent commands. Multi-key commands require their keys to share a hash slot. Use a common hash tag such as `{user:42}`.
 
 ## Tests
 

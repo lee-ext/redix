@@ -60,3 +60,24 @@ func TestPipeCancelsBlockedFlush(t *testing.T) {
 		check.Require.ErrorIs(t, conn.Err(), context.Canceled)
 	})
 }
+
+func TestPipeCancelsBlockedReceive(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client, peer := net.Pipe()
+		defer peer.Close()
+		conn := pooledTestConn(newConn(client, RESP2, 0, 0))
+		defer conn.Close()
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		go func() { _, _ = io.Copy(io.Discard, peer) }()
+		recv, err := Pipe.Batch(Cmd.Ping(), Cmd.Ping()).SendWithCtx(ctx, conn)
+		check.Require.NoError(t, err)
+		done := make(chan error, 1)
+		go func() { done <- recv.Receive().Err() }()
+		synctest.Wait()
+		cancel()
+		check.Require.ErrorIs(t, <-done, context.Canceled)
+		check.Require.Zero(t, recv.Remaining())
+		check.Require.ErrorIs(t, conn.Err(), context.Canceled)
+	})
+}

@@ -63,7 +63,7 @@ func TestPoolExecAllocs(t *testing.T) {
 	cmd := Cmd.Get("key")
 	allocs := testing.AllocsPerRun(1000, func() {
 		res := cmd.Exec(pool)
-		if err := res.base.Err(); err != nil {
+		if err := res.Err(); err != nil {
 			t.Fatal(err)
 		}
 	})

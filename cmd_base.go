@@ -6,15 +6,18 @@ import (
 	"slices"
 )
 
-// Typed results share Get and Take and add decoders for their reply shape.
+// Typed results share Err, Get and Take and add decoders for their reply shape.
 type _CmdReply struct{ base BaseRes }
 
-// Get consumes the result. Strings and bytes are copied. Get[Value] returns
+// Err returns the command error without decoding or consuming the reply.
+func (r _CmdReply) Err() error { return r.base.Err() }
+
+// Get preserves the result. Strings and bytes are copied. Get[Value] returns
 // a read-only view for repeated or nested decoding. Null returns present=false.
 func (r *_CmdReply) Get[T RedisType]() (T, bool, error) { return r.base.Get[T]() }
 
-// Take consumes the result and transfers a bulk string as a string or writable
-// byte slice without an extra copy when possible. Keep one owner per result.
+// Take consumes the result even on error and transfers a bulk string as a string
+// or writable byte slice when possible. Retire all copies and views first.
 func (r *_CmdReply) Take[T OwnedType]() (T, bool, error) { return r.base.Take[T]() }
 
 // _CmdArgs expands a builder's arguments into the command sent to Redis.

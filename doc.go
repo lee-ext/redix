@@ -20,15 +20,16 @@
 // # Commands and pipelines
 //
 // Cmd.Raw prepares a command whose Exec method returns a BaseRes. Convert its reply with
-// Get, MGet, GetMap, GetMapFlat, or a tuple method. Use BaseRes.Err to check a
-// write command's error.
+// Get, MGet, GetMap, GetMapFlat, or a tuple method. All command results offer Err
+// to check execution errors without decoding the reply.
 //
 //	result := Cmd.Get("user:42:name").Exec(pool)
 //	value, present, err := result.Get[string]()
 //
-// Each result can be decoded once. Get[string] and Get[[]byte] copy the data.
-// Take[string] and Take[[]byte] transfer a bulk string when possible.
-// Use Get[Value] for a read-only view that supports repeated, nested decoding.
+// Read-only decoders can run repeatedly and concurrently, even after a conversion
+// error. Get[string] and Get[[]byte] copy the data. Get[Value] returns a read-only
+// view for nested decoding. Take[string] and Take[[]byte] require exclusive
+// ownership and consume the result even on error.
 //
 // Use Pipe.Batch to send and flush a batch, then receive each reply in order.
 //

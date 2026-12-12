@@ -46,12 +46,36 @@ func TestStreamInfoCommandSlot(t *testing.T) {
 	check.Require.Equal(t, -1, cmdSlot("XINFO", []any{"HELP"}))
 }
 
+func TestStreamReadCommandSlot(t *testing.T) {
+	const key = "{orders}:events"
+	for _, cmd := range []PipeCmd{
+		Cmd.XRead("COUNT", 2, "BLOCK", 1, "STREAMS", key, "{orders}:more", "0", "0"),
+		Cmd.XReadGroup("streams", "STREAMS", "noack", "streams", key, ">"),
+		Cmd.Raw("xreadgroup", "group", "g", "c", "CLAIM", 100, []byte("streams"), []byte(key), ">"),
+	} {
+		q := cmd.rawCmd()
+		check.Require.Equal(t, Slot(key), q.slot())
+	}
+	for _, args := range [][]any{{"COUNT"}, {"GROUP", "streams"}, {"STREAMS"}, {"STREAMS", key}} {
+		check.Require.Equal(t, -1, cmdSlot("XREAD", args))
+	}
+}
+
 func TestListCommandSlot(t *testing.T) {
 	const key = "{orders}:ready"
 	check.Require.Equal(t, Slot(key), cmdSlot("LMPOP", []any{2, key, "{orders}:retry", "LEFT", "COUNT", 2}))
 	check.Require.Equal(t, Slot(key), cmdSlot("lmpop", []any{"1", []byte(key), "RIGHT"}))
 	check.Require.Equal(t, -1, cmdSlot("LMPOP", []any{0, "LEFT"}))
 	check.Require.Equal(t, -1, cmdSlot("LMPOP", []any{1}))
+}
+
+func TestCountedSetCommandSlot(t *testing.T) {
+	const key = "{orders}:ready"
+	for _, cmd := range []string{"ZINTER", "ZUNION", "ZDIFF", "SINTERCARD", "ZINTERCARD"} {
+		check.Require.Equal(t, Slot(key), cmdSlot(cmd, []any{1, key}), cmd)
+		check.Require.Equal(t, -1, cmdSlot(cmd, []any{0, key}), cmd)
+	}
+	check.Require.Equal(t, Slot(key), cmdSlot("zmpop", []any{1, key, "MIN"}))
 }
 
 func TestBitmapCommandSlot(t *testing.T) {

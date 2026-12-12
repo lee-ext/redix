@@ -7,7 +7,7 @@ type TimeSeriesSampleRes struct{ _CmdReply }
 
 // GetT2 decodes the timestamp and value. An empty series has no present fields.
 func (r *TimeSeriesSampleRes) GetT2[R0, R1 RedisType]() (T2[R0, R1], [2]bool, error) {
-	reply, err := r.base.consume()
+	reply, err := r.base.reply()
 	if err != nil {
 		return T2[R0, R1]{}, [2]bool{}, err
 	}

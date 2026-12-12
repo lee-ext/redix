@@ -95,6 +95,8 @@ func TestClusterRedis(t *testing.T) {
 	t.Run("retry conn too many attempts", func(t *testing.T) { testRetryConnTooManyAttempts(t, ports) })
 	t.Run("retry conn moved", func(t *testing.T) { testRetryConnMoved(t, ports) })
 	t.Run("retry conn trigger refresh", func(t *testing.T) { testRetryConnTriggerRefreshes(t, ports) })
+	// Run last because this changes the original three-way split.
+	t.Run("slot migration", func(t *testing.T) { testSlotMigration(t, ports) })
 }
 
 func testClusterShardPubSub(t *testing.T, ports []string) {

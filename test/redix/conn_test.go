@@ -108,8 +108,9 @@ func TestRawCommandExec(t *testing.T) {
 	check.Require.NoError(t, err)
 	check.Require.True(t, present)
 	check.Require.Equal(t, "first", text)
-	_, _, err = reply.Get[string]()
-	check.Require.ErrorIs(t, err, ErrResultRead)
+	text, _, err = reply.Get[string]()
+	check.Require.NoError(t, err)
+	check.Require.Equal(t, "first", text)
 	check.Require.Equal(t, request, wire.String())
 
 	cmdRes := cmd.Exec(conn)

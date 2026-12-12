@@ -9,10 +9,9 @@ import (
 // ErrResultRead means a result has been consumed or a Value has no reply left.
 var ErrResultRead = errors.New("redix: result already read")
 
-// BaseRes holds a command result that can be decoded once.
-// Keep one variable per result and pass its address to helpers to preserve
-// exclusive ownership of the reply.
-// Use each result from one goroutine at a time.
+// BaseRes holds a command reply. Read-only decoders can be called repeatedly
+// and concurrently, including after a conversion error. Take requires exclusive
+// ownership of the result and all views of its data.
 type BaseRes struct {
 	state _ResState
 	data  Value
@@ -47,21 +46,18 @@ func receivedRes(reply Value, err error) *BaseRes {
 	return &result
 }
 
-// consume releases the reply even on error. All decoders see ErrNil as RESP null.
-func (r *BaseRes) consume() (Value, error) {
+// reply normalizes ErrNil to RESP null without transferring ownership.
+func (r *BaseRes) reply() (Value, error) {
 	if r == nil || r.state == _ResUnset {
 		return Value{}, _ErrNoConn
 	}
 	if r.state == _ResRead {
 		return Value{}, ErrResultRead
 	}
-	reply := r.data
-	r.data = Value{}
-	r.state = _ResRead
 	if errors.Is(r.err, ErrNil) {
 		return _NullData, nil
 	}
-	return reply, r.err
+	return r.data, r.err
 }
 
 // RedisType is a target for converting one Redis reply or one element of a
@@ -107,7 +103,7 @@ func getConvFunc[T RedisType]() _ConvFunc[T] {
 }
 
 func decodeResult[T any](result *BaseRes, decode func(Value) (T, error)) (T, error) {
-	reply, err := result.consume()
+	reply, err := result.reply()
 	if err != nil {
 		return *new(T), err
 	}
@@ -116,23 +112,28 @@ func decodeResult[T any](result *BaseRes, decode func(Value) (T, error)) (T, err
 
 // Presence is a bool for Get, a slice for MGet and a fixed array for tuples.
 func decodeWithPresence[T, Presence any](result *BaseRes, decode func(Value) (T, Presence, error)) (T, Presence, error) {
-	reply, err := result.consume()
+	reply, err := result.reply()
 	if err != nil {
 		return *new(T), *new(Presence), err
 	}
 	return decode(reply)
 }
 
-// Get consumes the result. Strings and byte slices are independent copies.
-// Use Get[Value] to decode the reply more than once. Null returns present=false.
+// Get decodes without consuming the result. Strings and byte slices are
+// independent copies. Get[Value] shares the reply. Null returns present=false.
 func (r *BaseRes) Get[T RedisType]() (T, bool, error) {
 	return decodeWithPresence(r, Value.Get[T])
 }
 
-// Take consumes the result and transfers a bulk string payload when possible.
+// Take consumes the result even on error and transfers a bulk string payload
+// when possible. Retire all copies and views before calling Take.
 // The returned string or writable byte slice remains valid after connection close.
 func (r *BaseRes) Take[T OwnedType]() (T, bool, error) {
-	reply, err := r.consume()
+	reply, err := r.reply()
+	if r != nil && r.state == _ResPending {
+		r.data = Value{}
+		r.state = _ResRead
+	}
 	if err != nil {
 		return *new(T), false, err
 	}

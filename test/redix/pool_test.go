@@ -136,8 +136,9 @@ func TestPoolPipeline(t *testing.T) {
 	check.Require.NoError(t, err)
 	check.Require.False(t, present)
 	check.Require.Equal(t, 0, len(empty))
-	_, err = missing.GetMapFlat[string, string]()
-	check.Require.ErrorIs(t, err, ErrResultRead)
+	fields, err := missing.GetMapFlat[string, string]()
+	check.Require.NoError(t, err)
+	check.Require.Zero(t, len(fields))
 
 	check.Require.NoError(t, conn.Send("ECHO", "unread"))
 	check.Require.NoError(t, conn.Flush())
@@ -934,6 +935,123 @@ func TestPoolTransactionCleanup(t *testing.T) {
 		t.Errorf("got commands %v, want %v", d.commands, want)
 	}
 	d.commands = nil
+}
+
+func TestRejectedTransactionCleanup(t *testing.T) {
+	addr, err := DefaultServerAddr()
+	check.Require.NoError(t, err)
+	for _, tc := range []struct {
+		start CmdRaw
+		end   string
+	}{
+		{Cmd.Raw("WATCH", "key"), "UNWATCH"},
+		{Cmd.Raw("MULTI"), "DISCARD"},
+		{Cmd.Raw("MULTI"), "EXEC"},
+	} {
+		for _, mode := range []string{"direct", "pipeline", "unread", "drain", "next command"} {
+			t.Run(tc.end+"/"+mode, func(t *testing.T) {
+				p, err := DialPool("tcp", addr, DialPoolLimit(1, false), DialReadTimeout(time.Second))
+				check.Require.NoError(t, err)
+				defer p.Close()
+				conn, err := p.GetConn()
+				check.Require.NoError(t, err)
+				defer conn.Close()
+				// Invalid arity makes Redis reject the command before it can clear state.
+				end := Cmd.Raw(tc.end, "unexpected")
+				switch mode {
+				case "direct":
+					begin := tc.start.Exec(conn)
+					check.Require.NoError(t, begin.Err())
+					res := end.Exec(conn)
+					check.Require.Error(t, res.Err())
+				case "pipeline", "unread":
+					recv, err := Pipe.Batch(tc.start, end).Send(conn)
+					check.Require.NoError(t, err)
+					if mode == "pipeline" {
+						check.Require.NoError(t, recv.Receive().Err())
+						check.Require.Error(t, recv.Receive().Err())
+					}
+				case "drain", "next command":
+					check.Require.NoError(t, tc.start.Send(conn))
+					check.Require.NoError(t, end.Send(conn))
+					if mode == "drain" {
+						res := Cmd.Raw("").Exec(conn)
+						check.Require.NoError(t, res.Err())
+					} else {
+						check.Require.Error(t, Cmd.Ping().Exec(conn).Err())
+					}
+				}
+				conn.Close()
+				check.Require.Zero(t, p.ActiveCount())
+				pong := Cmd.Ping().Exec(p)
+				text, _, err := pong.Get[string]()
+				check.Require.NoError(t, err)
+				check.Require.Equal(t, "PONG", text)
+			})
+		}
+	}
+}
+
+func TestBufferedCleanupTracksOnlyCommandReplies(t *testing.T) {
+	const wire = "%1\r\n+proto\r\n:3\r\n" +
+		"+OK\r\n>2\r\n+invalidate\r\n*0\r\n-ERR unrelated\r\n+OK\r\n+OK\r\n+OK\r\n+PONG\r\n"
+	p, err := DialPool("tcp", "", dialTestConn(wire, io.Discard))
+	check.Require.NoError(t, err)
+	defer p.Close()
+	conn, err := p.GetConn()
+	check.Require.NoError(t, err)
+	recv, err := Pipe.Batch(Cmd.Watch("k"), Cmd.Raw("INVALID"), Cmd.Unwatch(), Cmd.Multi(), Cmd.Discard()).Send(conn)
+	check.Require.NoError(t, err)
+	check.Require.NoError(t, recv.Receive().Err())
+	check.Require.ErrorIs(t, recv.Receive().Err(), Error("ERR unrelated"))
+	check.Require.NoError(t, recv.Receive().Err())
+	conn.Close() // The second cleanup is still pending.
+	check.Require.Equal(t, 1, p.IdleCount())
+	check.Require.NoError(t, Cmd.Ping().Exec(p).Err())
+}
+
+func TestDialPoolLimit(t *testing.T) {
+	_, err := DialPool("tcp", "", DialPoolLimit(-1, true))
+	check.Require.ErrorContains(t, err, "negative pool limit")
+	opts := []DialOption{DialPoolLimit(1, false), DialProtocol(RESP2), dialTestConn("", io.Discard)}
+	p, err := DialPool("tcp", "", opts...)
+	check.Require.NoError(t, err)
+	defer p.Close()
+	conn, err := p.GetConn()
+	check.Require.NoError(t, err)
+	defer conn.Close()
+	check.Require.ErrorIs(t, Cmd.Ping().Exec(p).Err(), ErrPoolExhausted)
+
+	cluster := &Cluster{DialOptions: opts}
+	defer cluster.Close()
+	cluster.mapping[Slot("key")] = []string{"a"}
+	cluster.masters = map[string]bool{"a": true, "b": true}
+	bound := getConn(cluster)
+	defer bound.Close()
+	check.Require.NoError(t, bound.Bind("key"))
+	check.Require.ErrorIs(t, Cmd.Get("key").Exec(cluster).Err(), ErrPoolExhausted)
+	check.Require.Equal(t, 1, len(cluster.Stats()))
+}
+
+func TestDialPoolLimitWait(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p, err := DialPool("tcp", "", DialPoolLimit(2, true), DialProtocol(RESP2), dialTestConn("", io.Discard))
+		check.Require.NoError(t, err)
+		defer p.Close()
+		// Startup verification must leave the pool configurable until first use.
+		p.MaxActive = 1
+		conn, err := p.GetConn()
+		check.Require.NoError(t, err)
+		defer conn.Close()
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		_, err = p.GetConnWithCtx(ctx)
+		check.Require.ErrorIs(t, err, context.DeadlineExceeded)
+		conn.Close()
+		next, err := p.GetConn()
+		check.Require.NoError(t, err)
+		next.Close()
+	})
 }
 
 func startGoroutines(p *Pool, cmd string, args ...any) chan error {
