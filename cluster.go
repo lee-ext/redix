@@ -35,11 +35,11 @@ type Cluster struct {
 	// values are expected as "address:port" (e.g.: "127.0.0.1:6379").
 	StartupNodes []string
 
-	// DialOptions is the list of options to set on each new connection.
-	DialOptions []DialOption
+	// DialOpt is the list of options to set on each new connection.
+	DialOpt []DialOption
 
 	// CreatePool is the function to call to create a Pool for the
-	// specified TCP address, using the provided options as set in DialOptions.
+	// specified TCP address, using the provided options as set in DialOpt.
 	// When nil, nodes use the default DialPool settings.
 	CreatePool func(address string, options ...DialOption) (*Pool, error)
 
@@ -77,7 +77,7 @@ type Cluster struct {
 func DialCluster(startupNodes []string, options ...DialOption) (*Cluster, error) {
 	cluster := &Cluster{
 		StartupNodes: slices.Clone(startupNodes),
-		DialOptions:  slices.Clone(options),
+		DialOpt:      slices.Clone(options),
 	}
 	if err := cluster.Refresh(); err != nil {
 		_ = cluster.Close()
@@ -118,9 +118,9 @@ func (c *Cluster) getConnForAddr(ctx context.Context, addr string) (*_ActiveConn
 
 	var pool *Pool
 	if c.CreatePool == nil {
-		pool = newDialPool("tcp", addr, c.DialOptions...)
+		pool = newDialPool("tcp", addr, c.DialOpt...)
 	} else {
-		pool, err = c.CreatePool(addr, c.DialOptions...)
+		pool, err = c.CreatePool(addr, c.DialOpt...)
 		if err != nil {
 			return nil, err
 		}

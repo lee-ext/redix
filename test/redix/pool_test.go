@@ -1022,7 +1022,7 @@ func TestDialPoolLimit(t *testing.T) {
 	defer conn.Close()
 	check.Require.ErrorIs(t, Cmd.Ping().Exec(p).Err(), ErrPoolExhausted)
 
-	cluster := &Cluster{DialOptions: opts}
+	cluster := &Cluster{DialOpt: opts}
 	defer cluster.Close()
 	cluster.mapping[Slot("key")] = []string{"a"}
 	cluster.masters = map[string]bool{"a": true, "b": true}

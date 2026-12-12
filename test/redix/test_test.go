@@ -253,7 +253,7 @@ func dial(network, address string, options ...DialOption) (_ConnWithCtx, error) 
 }
 
 func dialWithCtx(ctx context.Context, network, address string, options ...DialOption) (_ConnWithCtx, error) {
-	return dialOptions(options).dial(ctx, network, address)
+	return dialOpt(options).dial(ctx, network, address)
 }
 
 func borrowTestConn(ctx context.Context, network, address string, options ...DialOption) (Conn, error) {

@@ -104,7 +104,7 @@ func DialPool(network, address string, options ...DialOption) (*Pool, error) {
 }
 
 func newDialPool(network, address string, options ...DialOption) *Pool {
-	do := dialOptions(options)
+	do := dialOpt(options)
 	return &Pool{
 		MaxActive:   do.maxActive,
 		Wait:        do.wait,
