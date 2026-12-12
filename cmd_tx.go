@@ -21,11 +21,11 @@ func (_CmdAPI) Multi() CmdMulti {
 	return CmdMulti{newAnyCmd[OneRes]("MULTI")}
 }
 
-// CmdExecTransaction prepares EXEC.
-type CmdExecTransaction struct{ _AnyCmd[MGetRes] }
+// CmdExecTx prepares EXEC.
+type CmdExecTx struct{ _AnyCmd[MGetRes] }
 
-func (_CmdAPI) ExecTransaction() CmdExecTransaction {
-	return CmdExecTransaction{newAnyCmd[MGetRes]("EXEC")}
+func (_CmdAPI) ExecTx() CmdExecTx {
+	return CmdExecTx{newAnyCmd[MGetRes]("EXEC")}
 }
 
 // CmdDiscard prepares DISCARD.
