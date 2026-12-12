@@ -18,13 +18,20 @@ func integrationKey(scope string) string {
 
 func integrationPool(t *testing.T, protocol redix.Protocol) *redix.Pool {
 	t.Helper()
-	username := os.Getenv("REDIGOX_TEST_USERNAME")
-	password := os.Getenv("REDIGOX_TEST_PASSWORD")
+	prefix := "REDIX_TEST_"
+	username := os.Getenv(prefix + "USERNAME")
+	password := os.Getenv(prefix + "PASSWORD")
 	if username == "" && password == "" {
-		t.Skip("set REDIGOX_TEST_USERNAME and REDIGOX_TEST_PASSWORD to run integration tests")
+		// Keep legacy credentials paired when the new names are absent.
+		prefix = "REDIGOX_TEST_"
+		username = os.Getenv(prefix + "USERNAME")
+		password = os.Getenv(prefix + "PASSWORD")
 	}
-	check.Require.True(t, len(username) > 0, "REDIGOX_TEST_USERNAME")
-	check.Require.True(t, len(password) > 0, "REDIGOX_TEST_PASSWORD")
+	if username == "" && password == "" {
+		t.Skip("set REDIX_TEST_USERNAME and REDIX_TEST_PASSWORD to run integration tests")
+	}
+	check.Require.True(t, username != "", prefix+"USERNAME")
+	check.Require.True(t, password != "", prefix+"PASSWORD")
 
 	options := []redix.DialOption{
 		redix.DialUsername(username),

@@ -2,13 +2,21 @@ package redix
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"io"
+	"math"
 	"slices"
+	"strconv"
 )
 
 type _CmdAPI struct{}
 
 // Cmd builds Redis commands. Builders copy argument slices shallowly.
 // Keep mutable argument values such as []byte stable during execution.
+// Only the last expiration option is sent, in its original unit.
+// If EX or EXAT would overflow int64 milliseconds, execution fails before
+// sending the command with an error wrapping strconv.ErrRange.
 //
 // The JSON, Bloom, Search, and Time Series command groups are experimental
 // and may change.
@@ -32,55 +40,83 @@ type _CmdAPI struct{}
 var Cmd _CmdAPI
 
 // CmdRaw holds an arbitrary Redis command and its arguments.
-type CmdRaw struct {
-	cmd  string
-	args []any
-	info cmdInfo
-}
+type CmdRaw struct{ _AnyArgs }
 
-// command is the transient wire description. Builders and pipelines can
+// _Command is the transient wire description. Builders and pipelines can
 // store a smaller representation until the command is actually sent.
-type command struct {
-	cmd   string
-	key   string
-	args  []any
-	words []string
-	value any
-	ttl   int64
-	flags cmdFlags
-	info  cmdInfo
+type _Command struct {
+	cmd         string
+	key         string
+	args        []any
+	words       []string
+	value       any
+	expiryValue int64
+	stream      *_BulkStream
+	flags       _CmdFlags
+	info        _CmdInfo
 }
 
 // Builders keep keys and strings in their native form until the wire write.
 // The flags also distinguish an empty key or nil SET value from an absent one.
-type cmdFlags uint16
+type _CmdFlags uint16
 
 const (
-	_CmdKey cmdFlags = 1 << iota
+	_CmdKey _CmdFlags = 1 << iota
 	_CmdWordsFirst
 	_CmdKeyCount
 	_CmdSet
 	_SetNX
 	_SetXX
 	_SetGet
-	_SetEX
-	_SetPX
-	_SetEXAT
-	_SetPXAT
-	_SetKeepTTL
-	_SetCondition = _SetNX | _SetXX
-	_SetWithTTL   = _SetEX | _SetPX | _SetEXAT | _SetPXAT
-	_SetExpiry    = _SetWithTTL | _SetKeepTTL
+	_ExpiryEX
+	_ExpiryPX
+	_ExpiryEXAT
+	_ExpiryPXAT
+	_ExpiryKeepTTL
+	_ExpiryPersist
+	_ExpiryOverflow
+	_SetCondition    = _SetNX | _SetXX
+	_ExpiryWithValue = _ExpiryEX | _ExpiryPX | _ExpiryEXAT | _ExpiryPXAT
+	_SetExpiry       = _ExpiryWithValue | _ExpiryKeepTTL | _ExpiryOverflow
 )
 
+var _ErrExpiryOverflow = fmt.Errorf("redix: expiration in milliseconds: %w", strconv.ErrRange)
+
+// Redis stores expirations in milliseconds. A later option clears an earlier overflow.
+func checkedExpirySeconds(option _CmdFlags, seconds int64) (_CmdFlags, int64) {
+	if seconds < math.MinInt64/1000 || seconds > math.MaxInt64/1000 {
+		return _ExpiryOverflow, 0
+	}
+	return option, seconds
+}
+
+// SET encodes its options directly. The other builders append them to args.
+func appendExpiry(args []any, option _CmdFlags, value int64) []any {
+	switch option {
+	case _ExpiryEX:
+		return append(args, "EX", value)
+	case _ExpiryPX:
+		return append(args, "PX", value)
+	case _ExpiryEXAT:
+		return append(args, "EXAT", value)
+	case _ExpiryPXAT:
+		return append(args, "PXAT", value)
+	case _ExpiryKeepTTL:
+		return append(args, "KEEPTTL")
+	case _ExpiryPersist:
+		return append(args, "PERSIST")
+	}
+	return args
+}
+
 // rawCommand borrows args for the duration of an internal call.
-func rawCommand(cmd string, args ...any) command {
-	return newRaw(cmd, args...).rawCmd()
+func rawCommand(cmd string, args ...any) _Command {
+	return newAnyArgs(cmd, args).rawCmd()
 }
 
 // newRaw retains args. Pass a private argument slice when building reusable commands.
 func newRaw(cmd string, args ...any) CmdRaw {
-	return CmdRaw{cmd: cmd, args: args, info: lookupCmdInfo(cmd)}
+	return CmdRaw{newAnyArgs(cmd, args)}
 }
 
 // Raw prepares a command for Exec and copies the argument slice. Keep mutable
@@ -100,7 +136,34 @@ func (c CmdRaw) ExecWithCtx(ctx context.Context, ex Executor) BaseRes {
 	return c.rawCmd().exec(ctx, ex)
 }
 
-func (c command) exec(ctx context.Context, ex Executor) BaseRes {
+// WriteTo executes a command that returns one bulk string, such as DUMP.
+// A null reply returns (0, false, nil). An empty string is present.
+func (c CmdRaw) WriteTo(ex Executor, w io.Writer) (n int64, present bool, err error) {
+	return c.WriteToWithCtx(baseCtx(), ex, w)
+}
+
+// WriteToWithCtx is WriteTo with cancellation. It waits for any active Write to return.
+func (c CmdRaw) WriteToWithCtx(ctx context.Context, ex Executor, w io.Writer) (int64, bool, error) {
+	return c.rawCmd().writeTo(ctx, ex, w)
+}
+
+func (c _Command) writeTo(ctx context.Context, ex Executor, w io.Writer) (int64, bool, error) {
+	if w == nil || c.cmd == "" {
+		return 0, false, errors.New("redix: WriteTo requires a command and a writer")
+	}
+	if ctx == nil {
+		ctx = baseCtx()
+	}
+	dst := &_BulkStream{ctx: ctx, w: w}
+	c.stream = dst
+	reply, err := c.run(ctx, ex)
+	if err == nil && !dst.present && reply.Kind() != KindNull {
+		err = reply.convErr(reply.Kind(), "bulk string")
+	}
+	return dst.n, dst.present, err
+}
+
+func (c _Command) exec(ctx context.Context, ex Executor) BaseRes {
 	return newBaseRes(c.run(ctx, ex))
 }
 
@@ -108,12 +171,22 @@ func execCmd(ctx context.Context, ex Executor, cmd string, args ...any) (Value, 
 	return rawCommand(cmd, args...).run(ctx, ex)
 }
 
-func (c command) run(ctx context.Context, ex Executor) (Value, error) {
+func (c *_Command) sendError() error {
+	if c.info.pubSub {
+		return _ErrPubSubCmd
+	}
+	if c.flags&_ExpiryOverflow != 0 {
+		return _ErrExpiryOverflow
+	}
+	return nil
+}
+
+func (c _Command) run(ctx context.Context, ex Executor) (Value, error) {
 	if ex == nil {
 		return Value{}, _ErrNoConn
 	}
-	if c.info.pubSub {
-		return Value{}, _ErrPubSubCmd
+	if err := c.sendError(); err != nil {
+		return Value{}, err
 	}
 	// Reject session commands before waiting for a pool slot.
 	c.resolveClient()
@@ -138,18 +211,17 @@ func (c command) run(ctx context.Context, ex Executor) (Value, error) {
 // Send writes the command to the connection's output buffer.
 func (c CmdRaw) Send(conn Conn) error { return c.rawCmd().Send(conn) }
 
-func (c CmdRaw) rawCmd() command  { return command{cmd: c.cmd, args: c.args, info: c.info} }
-func (c command) rawCmd() command { return c }
+func (c _Command) rawCmd() _Command { return c }
 
-func (c command) Send(conn Conn) error {
+func (c _Command) Send(conn Conn) error {
 	if conn == nil {
 		return _ErrNoConn
 	}
-	if c.info.pubSub {
-		return _ErrPubSubCmd
+	if err := c.sendError(); err != nil {
+		return err
 	}
 	switch conn.(type) {
-	case *activeConn, *clusterConn:
+	case *_ActiveConn, *_ClusterConn:
 		return conn.sendWithCtx(baseCtx(), c)
 	default:
 		// Preserve Send overrides on user wrappers embedding Conn.
@@ -158,7 +230,7 @@ func (c command) Send(conn Conn) error {
 }
 
 // sendArgs materializes the public variadic form only for external Conn wrappers.
-func (c *command) sendArgs() []any {
+func (c *_Command) sendArgs() []any {
 	if c.flags == 0 && len(c.words) == 0 {
 		return c.args
 	}
@@ -183,13 +255,13 @@ func (c *command) sendArgs() []any {
 	if c.flags&_CmdWordsFirst != 0 {
 		args = append(args, c.args...)
 	}
-	if c.flags&_SetWithTTL != 0 {
-		args = append(args, c.ttl)
+	if c.flags&_ExpiryWithValue != 0 {
+		args = append(args, c.expiryValue)
 	}
 	return args
 }
 
-func (c *command) argCount(words []string) int {
+func (c *_Command) argCount(words []string) int {
 	n := len(c.args) + len(words)
 	if c.flags&_CmdKey != 0 {
 		n++
@@ -200,14 +272,14 @@ func (c *command) argCount(words []string) int {
 	if c.flags&_CmdSet != 0 {
 		n++
 	}
-	if c.flags&_SetWithTTL != 0 {
+	if c.flags&_ExpiryWithValue != 0 {
 		n++
 	}
 	return n
 }
 
 // SET has at most three option names. Keep them on the writer's stack.
-func (c *command) stringArgs(options *[3]string) []string {
+func (c *_Command) stringArgs(options *[3]string) []string {
 	if c.flags&_CmdSet == 0 {
 		return c.words
 	}
@@ -222,15 +294,15 @@ func (c *command) stringArgs(options *[3]string) []string {
 		words = append(words, "GET")
 	}
 	switch c.flags & _SetExpiry {
-	case _SetEX:
+	case _ExpiryEX:
 		return append(words, "EX")
-	case _SetPX:
+	case _ExpiryPX:
 		return append(words, "PX")
-	case _SetEXAT:
+	case _ExpiryEXAT:
 		return append(words, "EXAT")
-	case _SetPXAT:
+	case _ExpiryPXAT:
 		return append(words, "PXAT")
-	case _SetKeepTTL:
+	case _ExpiryKeepTTL:
 		return append(words, "KEEPTTL")
 	}
 	return words

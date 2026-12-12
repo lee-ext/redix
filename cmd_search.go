@@ -1,11 +1,11 @@
 package redix
 
 // CmdFTCreate prepares FT.CREATE. This API is experimental.
-type CmdFTCreate struct{ cmdSpec[OneRes] }
+type CmdFTCreate struct{ _AnyCmd[OneRes] }
 
 // FTCreate creates a search index. This API is experimental.
 func (_CmdAPI) FTCreate(index string, args ...any) CmdFTCreate {
-	return CmdFTCreate{newCmd[OneRes]("FT.CREATE", cmdArgs([]any{index}, args)...)}
+	return CmdFTCreate{newAnyCmd[OneRes]("FT.CREATE", cmdArgs([]any{index}, args)...)}
 }
 
 // FTSearch searches an index. Exec and ExecWithCtx return BaseRes so callers

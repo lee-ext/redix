@@ -55,13 +55,13 @@ type Server struct {
 	done chan struct{}
 }
 
-type version struct {
+type _Version struct {
 	major int
 	minor int
 	patch int
 }
 
-func redisServerVersion() (*version, error) {
+func redisServerVersion() (*_Version, error) {
 	out, err := exec.Command(*_ServerPath, "--version").Output()
 	if err != nil {
 		return nil, fmt.Errorf("server version: %w", err)
@@ -74,7 +74,7 @@ func redisServerVersion() (*version, error) {
 		return nil, fmt.Errorf("no server version found in %q", ver)
 	}
 
-	var v version
+	var v _Version
 	if v.major, err = strconv.Atoi(match[1]); err != nil {
 		return nil, fmt.Errorf("invalid major version %q", match[1])
 	}
@@ -205,22 +205,22 @@ func DefaultServerAddr() (string, error) {
 
 // DialDefaultServer starts the test server if not already started and dials a
 // connection to the server.
-func DialDefaultServer(options ...DialOption) (connWithCtx, error) {
-	return DialDefaultServerCtx(baseCtx(), options...)
+func DialDefaultServer(options ...DialOption) (_ConnWithCtx, error) {
+	return DialDefaultServerWithCtx(baseCtx(), options...)
 }
 
-// DialDefaultServerCtx starts the test server if not already started and
+// DialDefaultServerWithCtx starts the test server if not already started and
 // dials a connection to the server with the given context.
-func DialDefaultServerCtx(ctx context.Context, options ...DialOption) (connWithCtx, error) {
+func DialDefaultServerWithCtx(ctx context.Context, options ...DialOption) (_ConnWithCtx, error) {
 	addr, err := DefaultServerAddr()
 	if err != nil {
 		return nil, err
 	}
-	c, err := dialCtx(ctx, "tcp", addr, append([]DialOption{DialReadTimeout(1 * time.Second), DialWriteTimeout(1 * time.Second)}, options...)...)
+	c, err := dialWithCtx(ctx, "tcp", addr, append([]DialOption{DialReadTimeout(1 * time.Second), DialWriteTimeout(1 * time.Second)}, options...)...)
 	if err != nil {
 		return nil, err
 	}
-	if _, err = c.DoCtx(ctx, "FLUSHDB"); err != nil {
+	if _, err = c.DoWithCtx(ctx, "FLUSHDB"); err != nil {
 		return nil, err
 	}
 	return c, nil
@@ -248,8 +248,8 @@ func TestMain(m *testing.M) {
 	}())
 }
 
-func dial(network, address string, options ...DialOption) (connWithCtx, error) {
-	return dialCtx(baseCtx(), network, address, options...)
+func dial(network, address string, options ...DialOption) (_ConnWithCtx, error) {
+	return dialWithCtx(baseCtx(), network, address, options...)
 }
 
 func borrowTestConn(ctx context.Context, network, address string, options ...DialOption) (Conn, error) {
@@ -258,17 +258,17 @@ func borrowTestConn(ctx context.Context, network, address string, options ...Dia
 	return p.GetConnWithCtx(ctx)
 }
 
-func pooledTestConn(raw connWithCtx) *activeConn {
-	p := &Pool{dialCtxFn: func(context.Context) (connWithCtx, error) { return raw, nil }}
-	return getPoolConn(p).(*activeConn)
+func pooledTestConn(raw _ConnWithCtx) *_ActiveConn {
+	p := &Pool{dialFunc: func(context.Context) (_ConnWithCtx, error) { return raw, nil }}
+	return getPoolConn(p).(*_ActiveConn)
 }
 
-func dialTimeout(network, address string, connectTimeout, readTimeout, writeTimeout time.Duration) (connWithCtx, error) {
+func dialTimeout(network, address string, connectTimeout, readTimeout, writeTimeout time.Duration) (_ConnWithCtx, error) {
 	return dial(network, address, DialConnectTimeout(connectTimeout), DialReadTimeout(readTimeout), DialWriteTimeout(writeTimeout))
 }
 
 func getConn(cluster *Cluster) Conn {
-	conn, _ := cluster.GetConn(baseCtx())
+	conn, _ := cluster.GetConn()
 	return conn
 }
 
@@ -284,22 +284,22 @@ func cmdOnBorrowed(conn Conn, cmd string, args ...any) (any, error) {
 }
 
 // doOnce exercises MOVED and ASK replies before the retry policy handles them.
-func (c *clusterConn) doOnce(cmd string, args ...any) (Value, error) {
+func (c *_ClusterConn) doOnce(cmd string, args ...any) (Value, error) {
 	q := rawCommand(cmd, args...)
-	return c.doCtx(baseCtx(), q.slot(), &q)
+	return c.doWithCtx(baseCtx(), q.slot(), &q)
 }
 
-// retryTestConn lets older low-level tests select a custom retry budget.
-type retryTestConn struct {
-	*clusterConn
-	retry retryConn
+// _RetryTestConn lets older low-level tests select a custom retry budget.
+type _RetryTestConn struct {
+	*_ClusterConn
+	retry _RetryConn
 }
 
-func (c retryTestConn) Do(cmd string, args ...any) (Value, error) {
+func (c _RetryTestConn) Do(cmd string, args ...any) (Value, error) {
 	q := rawCommand(cmd, args...)
 	return c.retry.doWithCtx(baseCtx(), q.slot(), &q)
 }
 
-func newRetryConn(cluster *clusterConn, attempts int, delay time.Duration) retryTestConn {
-	return retryTestConn{cluster, retryConn{c: cluster, maxAttempts: attempts, tryAgainDelay: delay}}
+func newRetryConn(cluster *_ClusterConn, attempts int, delay time.Duration) _RetryTestConn {
+	return _RetryTestConn{cluster, _RetryConn{c: cluster, maxAttempts: attempts, tryAgainDelay: delay}}
 }

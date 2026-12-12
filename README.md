@@ -42,7 +42,7 @@ Share a `*Pool` or `*Cluster` across goroutines. Both implement `redix.Executor`
 
 `DialPool` and default cluster node pools keep up to `min(4 * GOMAXPROCS, 32)` idle connections per pool. Connections open on demand. For recurring bursts, set `pool.MaxIdle` to the number of connections you want to retain between bursts. Use `MaxActive` to limit total connections.
 
-For transactions, pipelines, Pub/Sub, Stream receivers, or commands that change connection state such as `SELECT`, borrow a `redix.Conn` with `pool.GetConn()`, `pool.GetConnWithCtx(ctx)`, or `cluster.GetConn(ctx)`. After checking the error, defer `conn.Close()`. A borrowed connection also implements `Executor` and stays with its caller across commands.
+For transactions, pipelines, Pub/Sub, Stream receivers, or commands that change connection state such as `SELECT`, borrow a `redix.Conn`. Both `Pool` and `Cluster` provide `GetConn()` and `GetConnWithCtx(ctx)`. After checking the error, defer `conn.Close()`. A borrowed connection also implements `Executor` and stays with its caller across commands.
 
 Connections negotiate RESP3 with `HELLO 3` by default. Pass `redix.DialProtocol(redix.RESP2)` to `DialPool` or `DialCluster` to use RESP2. The RESP3 handshake can also send authentication and the client name. [HELLO](https://redis.io/docs/latest/commands/hello/)
 
@@ -83,6 +83,8 @@ geoadd := cmd.GeoAdd("places", 13.361389, 38.115556, "Palermo").NX()
 xadd := cmd.XAdd("orders", "*", "name", "Ada").MaxLenApprox(1000).Limit(100)
 ```
 
+For `Set`, `MSetEx`, `HGetEx`, and `HSetEx`, only the last expiration option is sent. `EX(10).PX(5000)` sends `PX 5000`. Reversing the calls sends `EX 10`. `EXAT` takes a Unix timestamp in seconds and `PXAT` takes milliseconds.
+
 The [`Cmd` documentation](cmd.go) lists replacements for deprecated commands.
 
 `Cmd.MSetEx` writes multiple keys atomically with an optional shared expiration. It calculates the key count from alternating keys and values. It requires Valkey 9.1+ or Redis 8.4+. For writes conditional on all keys being absent on earlier servers, use `Cmd.MSetNX`. [Valkey MSETEX](https://valkey.io/commands/msetex/) · [Redis MSETEX](https://redis.io/docs/latest/commands/msetex/)
@@ -120,7 +122,7 @@ Call `level.Set(slog.LevelInfo)` to turn off debug events at runtime.
 
 ## Reply conversion
 
-`Get[T]` returns a value and a presence flag. `MGet[T]` decodes an array of values with per-item presence flags. `GetT2` through `GetT8` decode one tuple. `MGetT2` through `MGetT8` decode nested rows, while `MGetT2Flat` through `MGetT8Flat` group a flat array into rows. Each tuple has per-field presence flags.
+`Get[T]` returns a value and a presence flag. `MGet[T]` decodes an array of values with per-item presence flags. `GetT2` through `GetT8` decode one tuple. `MGetT2` through `MGetT8` decode nested rows, while `MGetT2Flat` through `MGetT8Flat` group a flat array into rows. Each tuple has per-field presence flags. For `LMPOP`, use `result.GetKeyValues[T]()` to read the list key and the popped elements together.
 
 `Exec` and `ExecWithCtx` return single-use results. Keep one variable per result, pass its address to helpers and use it from one goroutine at a time. Decoding consumes the result even on error. A second decode returns `redix.ErrResultRead`. `BaseRes.Err()` checks the command error without consuming the result.
 
@@ -153,6 +155,22 @@ for {
 	}
 }
 ```
+
+## Streaming bulk strings
+
+Use `WriteTo(ex, w)` or `WriteToWithCtx(ctx, ex, w)` to send a large value directly to an `io.Writer`. The connection stays in use until the transfer finishes. Cancellation interrupts Redis I/O and waits for an active `Write` to return.
+
+```go
+n, present, err := redix.Cmd.Get("file:42").WriteTo(pool, file)
+if err != nil {
+	return fmt.Errorf("wrote %d bytes: %w", n, err)
+}
+if !present {
+	return os.ErrNotExist
+}
+```
+
+An empty string returns `(0, true, nil)`. A missing value returns `(0, false, nil)`. Supported builders include `Get`, `GetRange`, `GetEx`, `GetDel`, `HGet` and `JSONGet`. Use `Cmd.Raw("DUMP", key).WriteTo(pool, w)` for other commands returning a single bulk string. A failed transfer can leave partial output in the writer.
 
 ## Pipelines
 
@@ -189,7 +207,7 @@ The batch writes commands in order and flushes once. Each `Receive` reads one re
 
 ## Pub/Sub
 
-Keep a dedicated connection for subscriptions and publish on a separate connection. Start with `redix.PubSub.Subscribe(conn, channels...)` or use `SubscribeWithCtx(ctx, conn, channels...)` to add cancellation. The receiver returns a `PubSubMsg`, `Subscribe`, or `PubSubPong`. Direct, pattern, and shard messages all report `"message"` from `PubSubKind()`. Use `PubSubMsg.Get[T]()` to convert the payload, or read `Data` for the original bytes. [Redis Pub/Sub](https://redis.io/docs/latest/develop/pubsub/)
+Keep a dedicated connection for subscriptions and publish on a separate connection. Start with `redix.PubSub.Subscribe(conn, channels...)` or use `SubscribeWithCtx(ctx, conn, channels...)` to add cancellation. The receiver returns a `PubSubMsg`, `PubSubSubscription`, or `PubSubPong`. Direct, pattern, and shard messages all report `"message"` from `PubSubKind()`. Use `PubSubMsg.Get[T]()` to convert the payload, or read `Data` for the original bytes. [Redis Pub/Sub](https://redis.io/docs/latest/develop/pubsub/)
 
 ```go
 conn, err := pool.GetConnWithCtx(ctx)
@@ -218,7 +236,7 @@ for {
 			return
 		}
 		fmt.Println(event.Channel, payload)
-	case redix.Subscribe:
+	case redix.PubSubSubscription:
 		fmt.Println(event.PubSubKind(), event.Channel)
 	case redix.PubSubPong:
 		fmt.Println(event.Data)
@@ -285,7 +303,7 @@ if err != nil {
 for _, batch := range batches {
 	for _, msg := range batch.Msgs {
 		for _, field := range msg.Fields {
-			fmt.Println(batch.Name, msg.ID, field.V0, field.V1)
+			fmt.Println(batch.Key, msg.ID, field.V0, field.V1)
 		}
 	}
 }
@@ -296,7 +314,7 @@ for _, batch := range batches {
 Use `msg.GetField[int64]("user_id")` to decode the first field with that name. A missing or null field returns the zero value, `false`, and a nil error.
 
 - Use `Stream.PendingWithCtx(ctx, conn, key, group)` for a summary and `Stream.PendingEntriesWithCtx(ctx, conn, key, group, start, end, count, minIdle, consumer)` for individual entries. Use `"-"` and `"+"` for the full ID range, and pass `0` and `""` to omit idle and consumer filters. [XPENDING](https://redis.io/docs/latest/commands/xpending/)
-- Use `AutoClaim` to take ownership of idle messages or `AutoClaimIds` to retrieve IDs without increasing delivery counts. Start at `"0-0"` and use `NextId` to continue until it returns `"0-0"`. `DeletedIds` contains IDs removed from the pending list by the server. [XAUTOCLAIM](https://redis.io/docs/latest/commands/xautoclaim/)
+- Use `AutoClaim` to take ownership of idle messages or `AutoClaimIDs` to retrieve IDs without increasing delivery counts. Start at `"0-0"` and use `NextID` to continue until it returns `"0-0"`. `DeletedIDs` contains IDs removed from the pending list by the server. [XAUTOCLAIM](https://redis.io/docs/latest/commands/xautoclaim/)
 - Use `Stream.InfoWithCtx(ctx, conn, key)`, `Stream.GroupsWithCtx(ctx, conn, key)`, and `Stream.ConsumersWithCtx(ctx, conn, key, group)` for stream and consumer metadata. Optional pointer fields are nil when their values are unavailable. [XINFO STREAM](https://redis.io/docs/latest/commands/xinfo-stream/) · [XINFO GROUPS](https://redis.io/docs/latest/commands/xinfo-groups/) · [XINFO CONSUMERS](https://redis.io/docs/latest/commands/xinfo-consumers/)
 
 ## Cluster
@@ -326,7 +344,7 @@ if present {
 
 Run `go test -race ./...` with `redis-server` available. Integration tests live in `test`, the white-box suite lives in `test/redix`, and the mock Redis server and its RESP codecs live in `test/fixture`. `TestWhitebox` compiles `test/redix` alongside the production package using a Go overlay. Run the PING benchmark with `go test -v ./test -run '^TestWhitebox$' -whitebox.bench '^BenchmarkDoPing$'`.
 
-The data type, Stream, and Pub/Sub integration tests connect to Redis or Valkey at `127.0.0.1:6379` and require RESP3 support. Set `REDIGOX_TEST_USERNAME` and `REDIGOX_TEST_PASSWORD` for the `go test ./test` process. The tests skip if both variables are unset and delete any keys they create. [Test source](test)
+The data type, Stream, and Pub/Sub integration tests connect to Redis or Valkey at `127.0.0.1:6379` and require RESP3 support. Set `REDIX_TEST_USERNAME` and `REDIX_TEST_PASSWORD` for the `go test ./test` process. If both are empty, the tests fall back to `REDIGOX_TEST_USERNAME` and `REDIGOX_TEST_PASSWORD`. Tests skip when no credentials are set and delete any keys they create. [Test source](test)
 
 ## Contributing
 

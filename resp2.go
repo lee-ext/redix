@@ -26,9 +26,9 @@ const (
 	_MaxDirectBulkPrealloc = 16 * 1024 * 1024
 )
 
-type protocolError string
+type _ProtocolError string
 
-func (e protocolError) Error() string {
+func (e _ProtocolError) Error() string {
 	return "redix: " + string(e) + " (possible server error or unsupported concurrent read by application)"
 }
 
@@ -36,7 +36,7 @@ var (
 	_OkData        = Value{raw: []byte("+OK\r\n")}
 	_PongData      = Value{raw: []byte("+PONG\r\n")}
 	_NullData      = Value{raw: []byte("$-1\r\n")}
-	_Resp3NullData = Value{raw: []byte("_\r\n")}
+	_RESP3NullData = Value{raw: []byte("_\r\n")}
 	_TrueData      = Value{raw: []byte("#t\r\n")}
 	_FalseData     = Value{raw: []byte("#f\r\n")}
 	_ZeroIntData   = Value{raw: []byte(":0\r\n")}
@@ -66,7 +66,7 @@ func readRESPReply(reader *bufio.Reader, resp3 bool) (Value, error) {
 			return _NegOneIntData, nil
 		case "_\r\n":
 			if resp3 {
-				return _Resp3NullData, nil
+				return _RESP3NullData, nil
 			}
 		case "#t\r\n":
 			if resp3 {
@@ -92,7 +92,7 @@ func readRESPReply(reader *bufio.Reader, resp3 bool) (Value, error) {
 		}
 	}
 
-	var frame respFrame
+	var frame _RESPFrame
 	defer frame.release()
 	if err := readRESPValue(reader, &frame, line, err, resp3, 0); err != nil {
 		return Value{}, err
@@ -101,15 +101,15 @@ func readRESPReply(reader *bufio.Reader, resp3 bool) (Value, error) {
 }
 
 // readRESPFrame reads one value into frame, preserving its wire encoding.
-func readRESPFrame(reader *bufio.Reader, frame *respFrame, resp3 bool, depth int) error {
+func readRESPFrame(reader *bufio.Reader, frame *_RESPFrame, resp3 bool, depth int) error {
 	if depth > _MaxRESPDepth {
-		return protocolError("reply nesting is too deep")
+		return _ProtocolError("reply nesting is too deep")
 	}
 	line, err := reader.ReadSlice('\n')
 	return readRESPValue(reader, frame, line, err, resp3, depth)
 }
 
-func readRESPValue(reader *bufio.Reader, frame *respFrame, line []byte, readErr error, resp3 bool, depth int) error {
+func readRESPValue(reader *bufio.Reader, frame *_RESPFrame, line []byte, readErr error, resp3 bool, depth int) error {
 	line, err := readRESPLine(reader, frame, line, readErr)
 	if err != nil {
 		return err
@@ -126,9 +126,9 @@ func readRESPValue(reader *bufio.Reader, frame *respFrame, line []byte, readErr 
 		case "?":
 			if resp3 {
 				if kind == KindBulkStr {
-					return readRESP3Chunks(reader, frame)
+					return readRESP3Chunks(reader, frame, nil)
 				}
-				return readRESPItems(reader, frame, kind, _Resp3Streamed, true, depth)
+				return readRESPItems(reader, frame, kind, _RESP3Streamed, true, depth)
 			}
 		}
 		length, err := parseRESPLength(payload)
@@ -141,7 +141,7 @@ func readRESPValue(reader *bufio.Reader, frame *respFrame, line []byte, readErr 
 		return readRESPItems(reader, frame, kind, length, resp3, depth)
 	default:
 		if !resp3 {
-			return protocolError("unexpected response line")
+			return _ProtocolError("unexpected response line")
 		}
 		return readRESP3Extra(reader, frame, kind, payload, depth)
 	}
@@ -149,11 +149,11 @@ func readRESPValue(reader *bufio.Reader, frame *respFrame, line []byte, readErr 
 
 // readRESPLine preserves the wire bytes. The returned header is for immediate
 // parsing and may refer to the reader's buffer.
-func readRESPLine(reader *bufio.Reader, frame *respFrame, line []byte, err error) ([]byte, error) {
+func readRESPLine(reader *bufio.Reader, frame *_RESPFrame, line []byte, err error) ([]byte, error) {
 	if err == nil {
 		end := len(line) - 2
 		if end < 1 || line[end] != '\r' {
-			return nil, protocolError("bad response line terminator")
+			return nil, _ProtocolError("bad response line terminator")
 		}
 		frame.append(line)
 		return line[:end], nil
@@ -170,7 +170,7 @@ func readRESPLine(reader *bufio.Reader, frame *respFrame, line []byte, err error
 	frame.append(line)
 	end := frame.size - 2
 	if end <= start || frame.byteAt(end) != '\r' {
-		return nil, protocolError("bad response line terminator")
+		return nil, _ProtocolError("bad response line terminator")
 	}
 	switch DataKind(frame.byteAt(start)) {
 	case KindSimpleStr, KindSimpleErr, KindInt64:
@@ -180,9 +180,9 @@ func readRESPLine(reader *bufio.Reader, frame *respFrame, line []byte, err error
 	return frame.copyBytes(start, end), nil
 }
 
-func readRESPItems(reader *bufio.Reader, frame *respFrame, kind DataKind, count int, resp3 bool, depth int) error {
-	for i := 0; i < count || count == _Resp3Streamed; i++ {
-		if count == _Resp3Streamed {
+func readRESPItems(reader *bufio.Reader, frame *_RESPFrame, kind DataKind, count int, resp3 bool, depth int) error {
+	for i := 0; i < count || count == _RESP3Streamed; i++ {
+		if count == _RESP3Streamed {
 			prefix, err := reader.Peek(1)
 			if err != nil {
 				return err
@@ -194,7 +194,7 @@ func readRESPItems(reader *bufio.Reader, frame *respFrame, kind DataKind, count 
 					return err
 				}
 				if stringView(line) != "." || (kind == KindMap && i%2 != 0) {
-					return protocolError("invalid RESP aggregate terminator")
+					return _ProtocolError("invalid RESP aggregate terminator")
 				}
 				return nil
 			}
@@ -209,7 +209,7 @@ func readRESPItems(reader *bufio.Reader, frame *respFrame, kind DataKind, count 
 func parseRESPLength(payload []byte) (int, error) {
 	length, err := strconv.ParseUint(stringView(payload), 10, strconv.IntSize-1)
 	if err != nil {
-		return 0, protocolError("invalid length")
+		return 0, _ProtocolError("invalid length")
 	}
 	return int(length), nil
 }
@@ -218,7 +218,7 @@ func parseRESPLength(payload []byte) (int, error) {
 // backed by received bytes before we allocate the full result.
 func readBulkReply(reader *bufio.Reader, length int) (Value, error) {
 	if length > _MaxDirectBulkPrealloc {
-		var frame respFrame
+		var frame _RESPFrame
 		defer frame.release()
 		if err := readRESPBlob(reader, &frame, length); err != nil {
 			return Value{}, err
@@ -235,7 +235,7 @@ func readBulkReply(reader *bufio.Reader, length int) (Value, error) {
 	return bulkData(payload), nil
 }
 
-func readRESPBlob(reader *bufio.Reader, frame *respFrame, length int) error {
+func readRESPBlob(reader *bufio.Reader, frame *_RESPFrame, length int) error {
 	if length >= _MinRESPBlobReserve {
 		frame.reserveBlob(length)
 	}
@@ -255,7 +255,7 @@ func readRESPBlob(reader *bufio.Reader, frame *respFrame, length int) error {
 	if err := readRESPBlobEnd(reader); err != nil {
 		return err
 	}
-	frame.append(_RespCRLF)
+	frame.append(_RESPCRLF)
 	return nil
 }
 
@@ -265,7 +265,7 @@ func readRESPBlobEnd(reader *bufio.Reader) error {
 		return err
 	}
 	if stringView(ending) != "\r\n" {
-		return protocolError("bad bulk string format")
+		return _ProtocolError("bad bulk string format")
 	}
 	_, err = reader.Discard(2)
 	return err

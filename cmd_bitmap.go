@@ -6,44 +6,43 @@ import (
 )
 
 // CmdGetBit prepares GETBIT.
-type CmdGetBit struct{ cmdSpec[OneRes] }
+type CmdGetBit struct{ _AnyCmd[OneRes] }
 
 func (_CmdAPI) GetBit(key string, offset int64) CmdGetBit {
-	return CmdGetBit{newCmd[OneRes]("GETBIT", key, offset)}
+	return CmdGetBit{newAnyCmd[OneRes]("GETBIT", key, offset)}
 }
 
 // CmdSetBit prepares SETBIT.
-type CmdSetBit struct{ cmdSpec[OneRes] }
+type CmdSetBit struct{ _AnyCmd[OneRes] }
 
+// SetBit prepares SETBIT. The result is the previous bit at the offset.
 func (_CmdAPI) SetBit(key string, offset, bit int64) CmdSetBit {
-	return CmdSetBit{newCmd[OneRes]("SETBIT", key, offset, bit)}
+	return CmdSetBit{newAnyCmd[OneRes]("SETBIT", key, offset, bit)}
 }
 
-// Exec returns the previous bit at the offset.
-
 // CmdBitCount prepares BITCOUNT.
-type CmdBitCount struct{ cmdSpec[OneRes] }
+type CmdBitCount struct{ _AnyCmd[OneRes] }
 
 // BitCount accepts an optional start, end, and unit (BYTE or BIT).
 func (_CmdAPI) BitCount(key string, options ...any) CmdBitCount {
-	return CmdBitCount{newCmd[OneRes]("BITCOUNT", cmdArgs([]any{key}, options)...)}
+	return CmdBitCount{newAnyCmd[OneRes]("BITCOUNT", cmdArgs([]any{key}, options)...)}
 }
 
 // CmdBitPos prepares BITPOS.
-type CmdBitPos struct{ cmdSpec[OneRes] }
+type CmdBitPos struct{ _AnyCmd[OneRes] }
 
 // BitPos accepts an optional start, end, and unit (BYTE or BIT).
 func (_CmdAPI) BitPos(key string, bit int64, options ...any) CmdBitPos {
-	return CmdBitPos{newCmd[OneRes]("BITPOS", cmdArgs([]any{key, bit}, options)...)}
+	return CmdBitPos{newAnyCmd[OneRes]("BITPOS", cmdArgs([]any{key, bit}, options)...)}
 }
 
 // CmdBitOp prepares BITOP.
-type CmdBitOp struct{ cmdStrings[OneRes] }
+type CmdBitOp struct{ _StrCmd[OneRes] }
 
 func (_CmdAPI) BitOp(operation, destination string, sources ...string) CmdBitOp {
-	q := rawCommand("BITOP")
+	q := newStrArgs("BITOP")
 	q.words = slices.Concat([]string{operation, destination}, sources)
-	return CmdBitOp{cmdStrings[OneRes]{raw: q}}
+	return CmdBitOp{_StrCmd[OneRes]{raw: q}}
 }
 
 // CmdBitField prepares ordered bitfield reads and writes.
@@ -80,18 +79,18 @@ func (c CmdBitField) Overflow(mode string) CmdBitField {
 	return c
 }
 
-// Exec returns subcommand results in order. Overflow with FAIL produces a null
-// item, reported by MGet with a false presence flag.
-func (c CmdBitField) rawCmd() command {
-	return command{cmd: "BITFIELD", args: cmdArgs([]any{c.key}, c.ops)}
+func (c CmdBitField) rawCmd() _Command {
+	return _Command{cmd: "BITFIELD", args: cmdArgs([]any{c.key}, c.ops)}
 }
 
+// Exec returns subcommand results in order. Overflow with FAIL produces a null
+// item, reported by MGet with a false presence flag.
 func (c CmdBitField) Exec(ex Executor) MGetRes {
-	return MGetRes{cmdReply{base: c.rawCmd().exec(baseCtx(), ex)}}
+	return MGetRes{_CmdReply{base: c.rawCmd().exec(baseCtx(), ex)}}
 }
 
 func (c CmdBitField) ExecWithCtx(ctx context.Context, ex Executor) MGetRes {
-	return MGetRes{cmdReply{base: c.rawCmd().exec(ctx, ex)}}
+	return MGetRes{_CmdReply{base: c.rawCmd().exec(ctx, ex)}}
 }
 
 func (c CmdBitField) Send(conn Conn) error {
@@ -113,16 +112,16 @@ func (c CmdBitFieldRO) Get(encoding string, offset any) CmdBitFieldRO {
 	return c
 }
 
-func (c CmdBitFieldRO) rawCmd() command {
-	return command{cmd: "BITFIELD_RO", args: cmdArgs([]any{c.key}, c.ops)}
+func (c CmdBitFieldRO) rawCmd() _Command {
+	return _Command{cmd: "BITFIELD_RO", args: cmdArgs([]any{c.key}, c.ops)}
 }
 
 func (c CmdBitFieldRO) Exec(ex Executor) MGetRes {
-	return MGetRes{cmdReply{base: c.rawCmd().exec(baseCtx(), ex)}}
+	return MGetRes{_CmdReply{base: c.rawCmd().exec(baseCtx(), ex)}}
 }
 
 func (c CmdBitFieldRO) ExecWithCtx(ctx context.Context, ex Executor) MGetRes {
-	return MGetRes{cmdReply{base: c.rawCmd().exec(ctx, ex)}}
+	return MGetRes{_CmdReply{base: c.rawCmd().exec(ctx, ex)}}
 }
 
 func (c CmdBitFieldRO) Send(conn Conn) error {

@@ -15,36 +15,36 @@ import (
 	"github.com/lee-ext/redix/test/check"
 )
 
-type cleanupTestConn struct {
-	connWithCtx
+type _CleanupTestConn struct {
+	_ConnWithCtx
 	do       func(cmd string) (any, error)
 	closeErr error
 }
 
-func (c cleanupTestConn) doCommand(_ context.Context, q command) (Value, error) {
+func (c _CleanupTestConn) doCommand(_ context.Context, q _Command) (Value, error) {
 	return c.Do(q.cmd, q.args...)
 }
 
-func (c cleanupTestConn) Do(cmd string, _ ...any) (Value, error) {
+func (c _CleanupTestConn) Do(cmd string, _ ...any) (Value, error) {
 	reply, err := c.do(cmd)
 	return testData(reply), err
 }
-func (c cleanupTestConn) Close() error { return c.closeErr }
-func (cleanupTestConn) Err() error     { return nil }
+func (c _CleanupTestConn) Close() error { return c.closeErr }
+func (_CleanupTestConn) Err() error     { return nil }
 
 // Cluster refreshes can write to the logger from another goroutine.
-type logBuffer struct {
+type _LogBuffer struct {
 	mu  sync.Mutex
 	buf strings.Builder
 }
 
-func (b *logBuffer) Write(p []byte) (int, error) {
+func (b *_LogBuffer) Write(p []byte) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.buf.Write(p)
 }
 
-func (b *logBuffer) take() string {
+func (b *_LogBuffer) take() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	logs := b.buf.String()
@@ -52,11 +52,11 @@ func (b *logBuffer) take() string {
 	return logs
 }
 
-func captureLogs(t testing.TB, level slog.Leveler) *logBuffer {
+func captureLogs(t testing.TB, level slog.Leveler) *_LogBuffer {
 	t.Helper()
 	previous := _LogOverride.Load()
 	t.Cleanup(func() { _LogOverride.Store(previous) })
-	var out logBuffer
+	var out _LogBuffer
 	SetLogger(slog.New(slog.NewJSONHandler(&out, &slog.HandlerOptions{Level: level})))
 	return &out
 }
@@ -71,12 +71,12 @@ func TestDefaultLogger(t *testing.T) {
 	check.Require.Nil(t, debugLogger(t.Context()))
 }
 
-func TestQueryConnReportsCloseErrors(t *testing.T) {
+func TestConnReportsCloseErrors(t *testing.T) {
 	output := captureLogs(t, slog.LevelDebug)
 
 	closeErr := errors.New("close failed")
 	cmdErr := Error("ERR command failed")
-	conn := pooledTestConn(cleanupTestConn{
+	conn := pooledTestConn(_CleanupTestConn{
 		do: func(cmd string) (any, error) {
 			if cmd == "FAIL" {
 				return nil, cmdErr
@@ -96,13 +96,13 @@ func TestQueryConnReportsCloseErrors(t *testing.T) {
 	check.Require.Contains(t, logs, `"err":"close failed"`)
 }
 
-func TestPoolQueryReportsDiscardError(t *testing.T) {
+func TestPoolReportsDiscardError(t *testing.T) {
 	output := captureLogs(t, slog.LevelError)
 
 	closeErr := errors.New("discard failed")
 	p := &Pool{
-		dialCtxFn: func(context.Context) (connWithCtx, error) {
-			return cleanupTestConn{
+		dialFunc: func(context.Context) (_ConnWithCtx, error) {
+			return _CleanupTestConn{
 				do:       func(string) (any, error) { return "PONG", nil },
 				closeErr: closeErr,
 			}, nil
@@ -170,8 +170,8 @@ func TestDebugPoolDiscard(t *testing.T) {
 	for _, reason := range []string{"idle_timeout", "max_lifetime", "health_check", "max_idle"} {
 		t.Run(reason, func(t *testing.T) {
 			output := captureLogs(t, slog.LevelDebug)
-			pool := &Pool{MaxIdle: 1, dialCtxFn: func(context.Context) (connWithCtx, error) {
-				return executorBenchConn{}, nil
+			pool := &Pool{MaxIdle: 1, dialFunc: func(context.Context) (_ConnWithCtx, error) {
+				return _ExecutorBenchConn{}, nil
 			}}
 			defer pool.Close()
 			switch reason {
@@ -256,8 +256,8 @@ func TestClusterDiscardsConnectionOnModeError(t *testing.T) {
 	modeErr := Error("ERR mode failed")
 	p := &Pool{
 		MaxIdle: 1,
-		dialCtxFn: func(context.Context) (connWithCtx, error) {
-			return cleanupTestConn{do: func(string) (any, error) { return nil, modeErr }}, nil
+		dialFunc: func(context.Context) (_ConnWithCtx, error) {
+			return _CleanupTestConn{do: func(string) (any, error) { return nil, modeErr }}, nil
 		},
 	}
 	t.Cleanup(func() { check.Require.NoError(t, p.Close()) })
@@ -267,7 +267,7 @@ func TestClusterDiscardsConnectionOnModeError(t *testing.T) {
 	check.Require.Nil(t, conn)
 	check.Require.Zero(t, p.ActiveCount())
 
-	bound := &clusterConn{rc: getPoolConn(p).(*activeConn), readOnly: true}
+	bound := &_ClusterConn{rc: getPoolConn(p).(*_ActiveConn), readOnly: true}
 	check.Require.ErrorIs(t, bound.close(), modeErr)
 	check.Require.Zero(t, p.ActiveCount())
 }

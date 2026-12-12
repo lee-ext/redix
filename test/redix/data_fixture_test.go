@@ -30,7 +30,7 @@ func appendTestData(raw []byte, reply any) []byte {
 		return fmt.Appendf(raw, ":%d\r\n", value)
 	case float64:
 		raw = strconv.AppendFloat(append(raw, ','), value, 'g', -1, 64)
-		return append(raw, _RespCRLF...)
+		return append(raw, _RESPCRLF...)
 	case bool:
 		if value {
 			return append(raw, "#t\r\n"...)

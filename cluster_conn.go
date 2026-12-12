@@ -10,10 +10,10 @@ import (
 	"sync"
 )
 
-var _ Conn = (*clusterConn)(nil)
+var _ Conn = (*_ClusterConn)(nil)
 
-// clusterConn pins commands to one cluster node.
-type clusterConn struct {
+// _ClusterConn pins commands to one cluster node.
+type _ClusterConn struct {
 	cluster *Cluster
 
 	// mu protects the connection state shared by the reader and writer.
@@ -21,17 +21,17 @@ type clusterConn struct {
 	readOnly  bool
 	boundAddr string
 	err       error
-	rc        *activeConn
+	rc        *_ActiveConn
 }
 
-type redirError struct {
+type _RedirError struct {
 	Type    string
 	NewSlot int
 	Addr    string
 	raw     string
 }
 
-func (e *redirError) Error() string {
+func (e *_RedirError) Error() string {
 	return e.raw
 }
 
@@ -53,7 +53,7 @@ func IsCrossSlot(err error) bool {
 	return isRedisErr(err, "CROSSSLOT")
 }
 
-func parseRedir(err error) *redirError {
+func parseRedir(err error) *_RedirError {
 	var re Error
 	if !errors.As(err, &re) {
 		return nil
@@ -66,7 +66,7 @@ func parseRedir(err error) *redirError {
 	if err != nil || slot < 0 || slot >= HashSlots {
 		return nil
 	}
-	return &redirError{
+	return &_RedirError{
 		Type:    parts[0],
 		NewSlot: slot,
 		Addr:    parts[2],
@@ -76,7 +76,7 @@ func parseRedir(err error) *redirError {
 
 // bind selects a node for an unbound connection. A slot of -1 picks any node.
 // The bool reports whether this call established the binding.
-func (c *clusterConn) bind(ctx context.Context, slot int) (*activeConn, bool, error) {
+func (c *_ClusterConn) bind(ctx context.Context, slot int) (*_ActiveConn, bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.err != nil || c.rc != nil {
@@ -90,13 +90,13 @@ func (c *clusterConn) bind(ctx context.Context, slot int) (*activeConn, bool, er
 	return conn, true, nil
 }
 
-func (c *clusterConn) unbound() bool {
+func (c *_ClusterConn) unbound() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.rc == nil && c.err == nil
 }
 
-func (q *command) slot() int {
+func (q *_Command) slot() int {
 	if q.info.route == _RouteNoKey {
 		return -1
 	}
@@ -175,12 +175,12 @@ func hasKeyCount(count any) bool {
 	return err == nil && n > 0
 }
 
-func (c *clusterConn) Bind(keys ...string) error {
+func (c *_ClusterConn) Bind(keys ...string) error {
 	return c.BindWithCtx(baseCtx(), keys...)
 }
 
 // BindWithCtx requires an unbound connection and keys from a single slot.
-func (c *clusterConn) BindWithCtx(ctx context.Context, keys ...string) error {
+func (c *_ClusterConn) BindWithCtx(ctx context.Context, keys ...string) error {
 	slot := -1
 	for _, k := range keys {
 		ks := Slot(k)
@@ -201,7 +201,7 @@ func (c *clusterConn) BindWithCtx(ctx context.Context, keys ...string) error {
 }
 
 // ReadOnly enables replica routing before the connection binds.
-func (c *clusterConn) ReadOnly() error {
+func (c *_ClusterConn) ReadOnly() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -215,21 +215,23 @@ func (c *clusterConn) ReadOnly() error {
 	return nil
 }
 
-func (c *clusterConn) connForExec(context.Context) (Conn, bool, error) {
+func (c *_ClusterConn) connForExec(context.Context) (Conn, bool, error) {
 	return c, false, nil
 }
 
-func (c *clusterConn) doCtx(ctx context.Context, slot int, q *command) (Value, error) {
+func (c *_ClusterConn) doWithCtx(ctx context.Context, slot int, q *_Command) (Value, error) {
 	rc, err := c.bindCmd(ctx, slot, q)
 	if rc == nil || err != nil {
 		return _NullData, err
 	}
 	reply, err := rc.exec(ctx, *q)
-	c.observeMove(err)
+	if q.stream == nil || !q.stream.present {
+		c.observeMove(err)
+	}
 	return reply, err
 }
 
-func (c *clusterConn) bindCmd(ctx context.Context, slot int, q *command) (*activeConn, error) {
+func (c *_ClusterConn) bindCmd(ctx context.Context, slot int, q *_Command) (*_ActiveConn, error) {
 	// An empty command drains pending replies on an existing binding.
 	if q.cmd == "" && len(q.args) == 0 {
 		c.mu.Lock()
@@ -242,11 +244,11 @@ func (c *clusterConn) bindCmd(ctx context.Context, slot int, q *command) (*activ
 	return rc, err
 }
 
-func (c *clusterConn) Send(cmd string, args ...any) error {
+func (c *_ClusterConn) Send(cmd string, args ...any) error {
 	return rawCommand(cmd, args...).Send(c)
 }
 
-func (c *clusterConn) sendWithCtx(ctx context.Context, q command) error {
+func (c *_ClusterConn) sendWithCtx(ctx context.Context, q _Command) error {
 	rc, _, err := c.bind(ctx, q.slot())
 	if err != nil {
 		return err
@@ -254,15 +256,15 @@ func (c *clusterConn) sendWithCtx(ctx context.Context, q command) error {
 	return rc.sendWithCtx(ctx, q)
 }
 
-func (c *clusterConn) Receive() *BaseRes {
+func (c *_ClusterConn) Receive() *BaseRes {
 	return c.ReceiveWithCtx(baseCtx())
 }
 
-func (c *clusterConn) ReceiveWithCtx(ctx context.Context) *BaseRes {
+func (c *_ClusterConn) ReceiveWithCtx(ctx context.Context) *BaseRes {
 	return receivedRes(c.receiveWithCtx(ctx))
 }
 
-func (c *clusterConn) receiveWithCtx(ctx context.Context) (Value, error) {
+func (c *_ClusterConn) receiveWithCtx(ctx context.Context) (Value, error) {
 	if err := ctx.Err(); err != nil {
 		return Value{}, err
 	}
@@ -275,7 +277,7 @@ func (c *clusterConn) receiveWithCtx(ctx context.Context) (Value, error) {
 	return reply, err
 }
 
-func (c *clusterConn) observeMove(err error) {
+func (c *_ClusterConn) observeMove(err error) {
 	if err == nil {
 		return
 	}
@@ -283,7 +285,7 @@ func (c *clusterConn) observeMove(err error) {
 		c.mu.Lock()
 		redirect.Addr = redirectAddress(redirect.Addr, c.boundAddr)
 		c.mu.Unlock()
-		c.cluster.needsRefresh(redirect)
+		c.cluster.requestRefresh(redirect)
 	}
 }
 
@@ -297,11 +299,11 @@ func redirectAddress(addr, source string) string {
 	return addr
 }
 
-func (c *clusterConn) Flush() error {
+func (c *_ClusterConn) Flush() error {
 	return c.flushWithCtx(baseCtx())
 }
 
-func (c *clusterConn) flushWithCtx(ctx context.Context) error {
+func (c *_ClusterConn) flushWithCtx(ctx context.Context) error {
 	c.mu.Lock()
 	err := c.err
 	if err == nil && c.rc != nil {
@@ -311,7 +313,7 @@ func (c *clusterConn) flushWithCtx(ctx context.Context) error {
 	return err
 }
 
-func (c *clusterConn) Err() error {
+func (c *_ClusterConn) Err() error {
 	c.mu.Lock()
 	err := c.err
 	if err == nil && c.rc != nil {
@@ -321,7 +323,7 @@ func (c *clusterConn) Err() error {
 	return err
 }
 
-func (c *clusterConn) abort(err error) {
+func (c *_ClusterConn) abort(err error) {
 	c.mu.Lock()
 	rc := c.rc
 	c.mu.Unlock()
@@ -330,9 +332,9 @@ func (c *clusterConn) abort(err error) {
 	}
 }
 
-func (c *clusterConn) Close() { reportErr(c.close()) }
+func (c *_ClusterConn) Close() { reportErr(c.close()) }
 
-func (c *clusterConn) close() error {
+func (c *_ClusterConn) close() error {
 	c.mu.Lock()
 	var err error
 	if c.err == nil {
@@ -343,7 +345,7 @@ func (c *clusterConn) close() error {
 	return err
 }
 
-func (c *clusterConn) closeLocked() error {
+func (c *_ClusterConn) closeLocked() error {
 	rc := c.rc
 	c.rc = nil
 	if rc == nil {

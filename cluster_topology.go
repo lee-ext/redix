@@ -110,9 +110,9 @@ func (c *Cluster) refreshNodes() []string {
 	return nodes
 }
 
-// needsRefresh handles automatic update of the mapping, either because no node
-// was found for the slot, or because a MOVED error was received.
-func (c *Cluster) needsRefresh(re *redirError) {
+// requestRefresh schedules a background refresh for an unmapped slot or MOVED.
+// A new MOVED target is applied immediately.
+func (c *Cluster) requestRefresh(re *_RedirError) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.err != nil {
@@ -142,12 +142,12 @@ func (c *Cluster) needsRefresh(re *redirError) {
 	}
 }
 
-type slotMapping struct {
+type _SlotMapping struct {
 	start, end int
 	nodes      []string // master is always at [0]
 }
 
-func (c *Cluster) getClusterSlots(addr string) ([]slotMapping, error) {
+func (c *Cluster) getClusterSlots(addr string) ([]_SlotMapping, error) {
 	conn, err := c.getConnForAddr(baseCtx(), addr)
 	if err != nil {
 		return nil, err
@@ -166,7 +166,7 @@ func (c *Cluster) getClusterSlots(addr string) ([]slotMapping, error) {
 		return nil, errors.New("redix: cluster returned no slots")
 	}
 	host, _, hostErr := net.SplitHostPort(addr)
-	m := make([]slotMapping, 0, vals.Len())
+	m := make([]_SlotMapping, 0, vals.Len())
 	for i := range vals.Len() {
 		slotRange, err := vals.at(i).asArray()
 		if err != nil {
@@ -187,7 +187,7 @@ func (c *Cluster) getClusterSlots(addr string) ([]slotMapping, error) {
 			return nil, fmt.Errorf("redix: cluster invalid slot range %d-%d", start, end)
 		}
 
-		sm := slotMapping{start: int(start), end: int(end)}
+		sm := _SlotMapping{start: int(start), end: int(end)}
 		for j := 2; j < slotRange.Len(); j++ {
 			node, err := slotRange.at(j).asArray()
 			if err != nil {

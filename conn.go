@@ -57,8 +57,8 @@ type Conn interface {
 	// ReadOnly enables replica routing before binding a cluster connection.
 	ReadOnly() error
 
-	exec(ctx context.Context, cmd command) (Value, error)
-	connWriterWithCtx
+	exec(ctx context.Context, cmd _Command) (Value, error)
+	_ConnWriterWithCtx
 	receiveWithCtx(ctx context.Context) (Value, error)
 	abort(err error)
 }
@@ -69,8 +69,8 @@ var (
 	_ErrNeedsConn      = errors.New("redix: command requires a borrowed connection")
 )
 
-// conn is the low-level implementation of connection
-type conn struct {
+// _Conn is the low-level implementation of connection
+type _Conn struct {
 	protocol Protocol
 
 	// Shared
@@ -97,7 +97,7 @@ type conn struct {
 
 // DialOption specifies an option for dialing a Redis server.
 type DialOption struct {
-	f func(*dialOptions)
+	f func(*_DialOptions)
 }
 
 // Protocol is the Redis wire protocol version.
@@ -108,13 +108,13 @@ const (
 	RESP3 Protocol = 3
 )
 
-type dialOptions struct {
+type _DialOptions struct {
 	protocol            Protocol
 	readTimeout         time.Duration
 	writeTimeout        time.Duration
 	tlsHandshakeTimeout time.Duration
 	dialer              *net.Dialer
-	dialCtx             func(ctx context.Context, network, addr string) (net.Conn, error)
+	dialFunc            func(ctx context.Context, network, addr string) (net.Conn, error)
 	db                  int
 	username            string
 	password            string
@@ -127,7 +127,7 @@ type dialOptions struct {
 // DialProtocol selects the protocol version. The default is RESP3.
 // RESP3 is negotiated with HELLO 3 when the connection opens.
 func DialProtocol(protocol Protocol) DialOption {
-	return DialOption{func(do *dialOptions) {
+	return DialOption{func(do *_DialOptions) {
 		do.protocol = protocol
 	}}
 }
@@ -135,67 +135,62 @@ func DialProtocol(protocol Protocol) DialOption {
 // DialTLSHandshakeTimeout limits a TLS handshake to d. Zero uses only the
 // caller's context. The default is 10 seconds.
 func DialTLSHandshakeTimeout(d time.Duration) DialOption {
-	return DialOption{func(do *dialOptions) {
+	return DialOption{func(do *_DialOptions) {
 		do.tlsHandshakeTimeout = d
 	}}
 }
 
 // DialReadTimeout specifies the timeout for reading a single command reply.
 func DialReadTimeout(d time.Duration) DialOption {
-	return DialOption{func(do *dialOptions) {
+	return DialOption{func(do *_DialOptions) {
 		do.readTimeout = d
 	}}
 }
 
 // DialWriteTimeout specifies the timeout for writing a single command.
 func DialWriteTimeout(d time.Duration) DialOption {
-	return DialOption{func(do *dialOptions) {
+	return DialOption{func(do *_DialOptions) {
 		do.writeTimeout = d
 	}}
 }
 
-// DialConnectTimeout specifies the timeout for connecting to the Redis server when
-// no DialNetDial option is specified.
-// If no DialConnectTimeout option is specified then the default is 30 seconds.
+// DialConnectTimeout sets the default dialer's connection timeout.
+// The default is 30 seconds.
 func DialConnectTimeout(d time.Duration) DialOption {
-	return DialOption{func(do *dialOptions) {
+	return DialOption{func(do *_DialOptions) {
 		do.dialer.Timeout = d
 	}}
 }
 
-// DialKeepAlive specifies the keep-alive period for TCP connections to the Redis server
-// when no DialNetDial option is specified.
-// If zero, keep-alives are not enabled. If no DialKeepAlive option is specified then
-// the default of 5 minutes is used to ensure that half-closed TCP sessions are detected.
+// DialKeepAlive sets the default dialer's TCP keep-alive period.
+// The default is 5 minutes.
 func DialKeepAlive(d time.Duration) DialOption {
-	return DialOption{func(do *dialOptions) {
+	return DialOption{func(do *_DialOptions) {
 		do.dialer.KeepAlive = d
 	}}
 }
 
-// DialNetDial specifies a custom dial function for creating TCP
-// connections, otherwise a net.Dialer customized via the other options is used.
-// DialNetDial overrides DialConnectTimeout and DialKeepAlive.
-func DialNetDial(dial func(network, addr string) (net.Conn, error)) DialOption {
-	return DialOption{func(do *dialOptions) {
-		do.dialCtx = func(ctx context.Context, network, addr string) (net.Conn, error) {
+// DialFunc uses dial to open connections. It overrides DialConnectTimeout
+// and DialKeepAlive.
+func DialFunc(dial func(network, addr string) (net.Conn, error)) DialOption {
+	return DialOption{func(do *_DialOptions) {
+		do.dialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {
 			return dial(network, addr)
 		}
 	}}
 }
 
-// DialCtxFunc specifies a custom dial function with context for creating TCP
-// connections, otherwise a net.Dialer customized via the other options is used.
-// DialCtxFunc overrides DialConnectTimeout and DialKeepAlive.
-func DialCtxFunc(f func(ctx context.Context, network, addr string) (net.Conn, error)) DialOption {
-	return DialOption{func(do *dialOptions) {
-		do.dialCtx = f
+// DialFuncWithCtx passes the caller's context to dial when opening connections.
+// It overrides DialConnectTimeout and DialKeepAlive.
+func DialFuncWithCtx(dial func(ctx context.Context, network, addr string) (net.Conn, error)) DialOption {
+	return DialOption{func(do *_DialOptions) {
+		do.dialFunc = dial
 	}}
 }
 
 // DialDatabase specifies the database to select when dialing a connection.
 func DialDatabase(db int) DialOption {
-	return DialOption{func(do *dialOptions) {
+	return DialOption{func(do *_DialOptions) {
 		do.db = db
 	}}
 }
@@ -203,7 +198,7 @@ func DialDatabase(db int) DialOption {
 // DialPassword specifies the password to use when connecting to
 // the Redis server.
 func DialPassword(password string) DialOption {
-	return DialOption{func(do *dialOptions) {
+	return DialOption{func(do *_DialOptions) {
 		do.password = password
 	}}
 }
@@ -212,7 +207,7 @@ func DialPassword(password string) DialOption {
 // the Redis server when Redis ACLs are used.
 // A DialPassword must also be passed otherwise this option will have no effect.
 func DialUsername(username string) DialOption {
-	return DialOption{func(do *dialOptions) {
+	return DialOption{func(do *_DialOptions) {
 		do.username = username
 	}}
 }
@@ -220,7 +215,7 @@ func DialUsername(username string) DialOption {
 // DialClientName specifies a client name to be used
 // by the Redis server connection.
 func DialClientName(name string) DialOption {
-	return DialOption{func(do *dialOptions) {
+	return DialOption{func(do *_DialOptions) {
 		do.clientName = name
 	}}
 }
@@ -228,7 +223,7 @@ func DialClientName(name string) DialOption {
 // DialTLSConfig specifies the config to use when a TLS connection is dialed.
 // Has no effect when not dialing a TLS connection.
 func DialTLSConfig(c *tls.Config) DialOption {
-	return DialOption{func(do *dialOptions) {
+	return DialOption{func(do *_DialOptions) {
 		do.tlsConfig = c
 	}}
 }
@@ -236,7 +231,7 @@ func DialTLSConfig(c *tls.Config) DialOption {
 // DialTLSSkipVerify disables server name verification when connecting over
 // TLS. Has no effect when not dialing a TLS connection.
 func DialTLSSkipVerify(skip bool) DialOption {
-	return DialOption{func(do *dialOptions) {
+	return DialOption{func(do *_DialOptions) {
 		do.skipVerify = skip
 	}}
 }
@@ -244,19 +239,19 @@ func DialTLSSkipVerify(skip bool) DialOption {
 // DialUseTLS specifies whether TLS should be used when connecting to the
 // server.
 func DialUseTLS(useTLS bool) DialOption {
-	return DialOption{func(do *dialOptions) {
+	return DialOption{func(do *_DialOptions) {
 		do.useTLS = useTLS
 	}}
 }
 
-type tlsHandshakeTimeoutError struct{}
+type _TLSHandshakeTimeoutError struct{}
 
-func (tlsHandshakeTimeoutError) Timeout() bool   { return true }
-func (tlsHandshakeTimeoutError) Temporary() bool { return true }
-func (tlsHandshakeTimeoutError) Error() string   { return "TLS handshake timeout" }
+func (_TLSHandshakeTimeoutError) Timeout() bool   { return true }
+func (_TLSHandshakeTimeoutError) Temporary() bool { return true }
+func (_TLSHandshakeTimeoutError) Error() string   { return "TLS handshake timeout" }
 
-func dialCtx(ctx context.Context, network, address string, options ...DialOption) (connWithCtx, error) {
-	do := dialOptions{
+func dialWithCtx(ctx context.Context, network, address string, options ...DialOption) (_ConnWithCtx, error) {
+	do := _DialOptions{
 		protocol: RESP3,
 		dialer: &net.Dialer{
 			Timeout:   time.Second * 30,
@@ -270,11 +265,11 @@ func dialCtx(ctx context.Context, network, address string, options ...DialOption
 	if do.protocol != RESP2 && do.protocol != RESP3 {
 		return nil, fmt.Errorf("redix: invalid RESP version %d", do.protocol)
 	}
-	if do.dialCtx == nil {
-		do.dialCtx = do.dialer.DialContext
+	if do.dialFunc == nil {
+		do.dialFunc = do.dialer.DialContext
 	}
 
-	netConn, err := do.dialCtx(ctx, network, address)
+	netConn, err := do.dialFunc(ctx, network, address)
 	if err != nil {
 		return nil, err
 	}
@@ -299,13 +294,13 @@ func dialCtx(ctx context.Context, network, address string, options ...DialOption
 		handshakeCtx := ctx
 		if d := do.tlsHandshakeTimeout; d != 0 {
 			var cancel context.CancelFunc
-			handshakeCtx, cancel = context.WithTimeoutCause(ctx, d, tlsHandshakeTimeoutError{})
+			handshakeCtx, cancel = context.WithTimeoutCause(ctx, d, _TLSHandshakeTimeoutError{})
 			defer cancel()
 		}
 		if err := tlsConn.HandshakeContext(handshakeCtx); err != nil {
 			reportErr(netConn.Close())
-			if context.Cause(handshakeCtx) == (tlsHandshakeTimeoutError{}) {
-				return nil, tlsHandshakeTimeoutError{}
+			if context.Cause(handshakeCtx) == (_TLSHandshakeTimeoutError{}) {
+				return nil, _TLSHandshakeTimeoutError{}
 			}
 			return nil, err
 		}
@@ -326,19 +321,19 @@ func dialCtx(ctx context.Context, network, address string, options ...DialOption
 				authArgs = append(authArgs, do.username)
 			}
 			authArgs = append(authArgs, do.password)
-			if _, err := c.DoCtx(ctx, "AUTH", authArgs...); err != nil {
+			if _, err := c.DoWithCtx(ctx, "AUTH", authArgs...); err != nil {
 				return nil, c.fatal(err)
 			}
 		}
 		if do.clientName != "" {
-			if _, err := c.DoCtx(ctx, "CLIENT", "SETNAME", do.clientName); err != nil {
+			if _, err := c.DoWithCtx(ctx, "CLIENT", "SETNAME", do.clientName); err != nil {
 				return nil, c.fatal(err)
 			}
 		}
 	}
 
 	if do.db != 0 {
-		if _, err := c.DoCtx(ctx, "SELECT", do.db); err != nil {
+		if _, err := c.DoWithCtx(ctx, "SELECT", do.db); err != nil {
 			return nil, c.fatal(err)
 		}
 	}
@@ -349,7 +344,7 @@ func dialCtx(ctx context.Context, network, address string, options ...DialOption
 	return c, nil
 }
 
-func (c *conn) hello(ctx context.Context, username, password, clientName string) error {
+func (c *_Conn) hello(ctx context.Context, username, password, clientName string) error {
 	args := []any{3}
 	if password != "" {
 		if username == "" {
@@ -360,12 +355,12 @@ func (c *conn) hello(ctx context.Context, username, password, clientName string)
 	if clientName != "" {
 		args = append(args, "SETNAME", clientName)
 	}
-	reply, err := c.DoCtx(ctx, "HELLO", args...)
+	reply, err := c.DoWithCtx(ctx, "HELLO", args...)
 	if err != nil {
 		return err
 	}
 	if reply.Kind() != KindMap {
-		return protocolError("HELLO 3 did not return a map")
+		return _ProtocolError("HELLO 3 did not return a map")
 	}
 	fields, err := receivedRes(reply, nil).GetMap[string, Value]()
 	if err != nil {
@@ -373,13 +368,13 @@ func (c *conn) hello(ctx context.Context, username, password, clientName string)
 	}
 	version, err := fields["proto"].toInt64()
 	if err != nil || version != int64(RESP3) {
-		return protocolError("HELLO did not negotiate RESP3")
+		return _ProtocolError("HELLO did not negotiate RESP3")
 	}
 	return nil
 }
 
-func newConn(netConn net.Conn, protocol Protocol, readTimeout, writeTimeout time.Duration) *conn {
-	return &conn{
+func newConn(netConn net.Conn, protocol Protocol, readTimeout, writeTimeout time.Duration) *_Conn {
+	return &_Conn{
 		protocol:     protocol,
 		conn:         netConn,
 		bw:           bufio.NewWriter(netConn),
@@ -389,7 +384,7 @@ func newConn(netConn net.Conn, protocol Protocol, readTimeout, writeTimeout time
 	}
 }
 
-func (c *conn) Close() error {
+func (c *_Conn) Close() error {
 	c.mu.Lock()
 	// A fatal I/O error has already been returned to the caller.
 	var err error
@@ -401,7 +396,7 @@ func (c *conn) Close() error {
 	return err
 }
 
-func (c *conn) fatal(err error) error {
+func (c *_Conn) fatal(err error) error {
 	var closeErr error
 	c.mu.Lock()
 	if c.err == nil {
@@ -415,14 +410,14 @@ func (c *conn) fatal(err error) error {
 	return err
 }
 
-func (c *conn) Err() error {
+func (c *_Conn) Err() error {
 	c.mu.Lock()
 	err := c.err
 	c.mu.Unlock()
 	return err
 }
 
-func (c *conn) writeLen(prefix byte, n int) error {
+func (c *_Conn) writeLen(prefix byte, n int) error {
 	c.lenScratch[len(c.lenScratch)-1] = '\n'
 	c.lenScratch[len(c.lenScratch)-2] = '\r'
 	i := len(c.lenScratch) - 3
@@ -439,7 +434,7 @@ func (c *conn) writeLen(prefix byte, n int) error {
 	return err
 }
 
-func (c *conn) writeString(s string) error {
+func (c *_Conn) writeString(s string) error {
 	if err := c.writeLen('$', len(s)); err != nil {
 		return err
 	}
@@ -450,7 +445,7 @@ func (c *conn) writeString(s string) error {
 	return err
 }
 
-func (c *conn) writeBytes(p []byte) error {
+func (c *_Conn) writeBytes(p []byte) error {
 	if err := c.writeLen('$', len(p)); err != nil {
 		return err
 	}
@@ -461,15 +456,15 @@ func (c *conn) writeBytes(p []byte) error {
 	return err
 }
 
-func (c *conn) writeInt64(n int64) error {
+func (c *_Conn) writeInt64(n int64) error {
 	return c.writeBytes(strconv.AppendInt(c.numScratch[:0], n, 10))
 }
 
-func (c *conn) writeFloat64(n float64) error {
+func (c *_Conn) writeFloat64(n float64) error {
 	return c.writeBytes(strconv.AppendFloat(c.numScratch[:0], n, 'g', -1, 64))
 }
 
-func (c *conn) writeCmd(q *command) error {
+func (c *_Conn) writeCmd(q *_Command) error {
 	var options [3]string
 	words := q.stringArgs(&options)
 	if err := c.writeLen('*', 1+q.argCount(words)); err != nil {
@@ -508,13 +503,13 @@ func (c *conn) writeCmd(q *command) error {
 			return err
 		}
 	}
-	if q.flags&_SetWithTTL != 0 {
-		return c.writeInt64(q.ttl)
+	if q.flags&_ExpiryWithValue != 0 {
+		return c.writeInt64(q.expiryValue)
 	}
 	return nil
 }
 
-func (c *conn) writeStrings(words []string) error {
+func (c *_Conn) writeStrings(words []string) error {
 	for _, word := range words {
 		if err := c.writeString(word); err != nil {
 			return err
@@ -523,7 +518,7 @@ func (c *conn) writeStrings(words []string) error {
 	return nil
 }
 
-func (c *conn) writeArg(arg any, argumentTypeOK bool) (err error) {
+func (c *_Conn) writeArg(arg any, argumentTypeOK bool) (err error) {
 	switch arg := arg.(type) {
 	case string:
 		return c.writeString(arg)
@@ -555,11 +550,11 @@ func (c *conn) writeArg(arg any, argumentTypeOK bool) (err error) {
 	return c.writeBytes(fmt.Append(nil, arg))
 }
 
-func (c *conn) Send(cmd string, args ...any) error {
-	return c.send(command{cmd: cmd, args: args})
+func (c *_Conn) Send(cmd string, args ...any) error {
+	return c.send(_Command{cmd: cmd, args: args})
 }
 
-func (c *conn) send(q command) error {
+func (c *_Conn) send(q _Command) error {
 	c.mu.Lock()
 	c.pending += 1
 	c.mu.Unlock()
@@ -574,7 +569,7 @@ func (c *conn) send(q command) error {
 	return nil
 }
 
-func (c *conn) Flush() error {
+func (c *_Conn) Flush() error {
 	if c.writeTimeout != 0 {
 		if err := c.conn.SetWriteDeadline(time.Now().Add(c.writeTimeout)); err != nil {
 			return c.fatal(err)
@@ -586,20 +581,20 @@ func (c *conn) Flush() error {
 	return nil
 }
 
-func (c *conn) sendWithCtx(ctx context.Context, q command) error {
+func (c *_Conn) sendWithCtx(ctx context.Context, q _Command) error {
 	if ctx.Done() == nil {
 		return c.send(q)
 	}
 	return c.withCancel(ctx, func() error { return c.send(q) })
 }
 
-func (c *conn) flushWithCtx(ctx context.Context) error {
+func (c *_Conn) flushWithCtx(ctx context.Context) error {
 	return c.withCancel(ctx, c.Flush)
 }
 
 // withCancel interrupts socket I/O while keeping the operation in the
 // caller's goroutine so it finishes using caller-owned data before returning.
-func (c *conn) withCancel(ctx context.Context, run func() error) error {
+func (c *_Conn) withCancel(ctx context.Context, run func() error) (err error) {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -608,19 +603,20 @@ func (c *conn) withCancel(ctx context.Context, run func() error) error {
 		defer close(stopped)
 		_ = c.fatal(ctx.Err())
 	})
-	err := run()
-	if !stop() {
-		<-stopped
-		return ctx.Err()
-	}
-	return err
+	defer func() {
+		if !stop() {
+			<-stopped
+			err = ctx.Err()
+		}
+	}()
+	return run()
 }
 
-func (c *conn) Receive() (Value, error) {
+func (c *_Conn) Receive() (Value, error) {
 	return c.receiveWithReadTimeout(c.readTimeout)
 }
 
-func (c *conn) readTimeoutFor(ctx context.Context) (time.Duration, error) {
+func (c *_Conn) readTimeoutFor(ctx context.Context) (time.Duration, error) {
 	deadline, ok := ctx.Deadline()
 	if !ok {
 		return c.readTimeout, nil
@@ -635,7 +631,7 @@ func (c *conn) readTimeoutFor(ctx context.Context) (time.Duration, error) {
 	return timeout, nil
 }
 
-func (c *conn) ReceiveCtx(ctx context.Context) (Value, error) {
+func (c *_Conn) ReceiveWithCtx(ctx context.Context) (Value, error) {
 	timeout, err := c.readTimeoutFor(ctx)
 	if err != nil {
 		return Value{}, c.fatal(err)
@@ -660,7 +656,7 @@ func (c *conn) ReceiveCtx(ctx context.Context) (Value, error) {
 	}
 }
 
-func (c *conn) setReadTimeout(timeout time.Duration) error {
+func (c *_Conn) setReadTimeout(timeout time.Duration) error {
 	var deadline time.Time
 	if timeout != 0 {
 		deadline = time.Now().Add(timeout)
@@ -671,7 +667,7 @@ func (c *conn) setReadTimeout(timeout time.Duration) error {
 	return nil
 }
 
-func (c *conn) receiveWithReadTimeout(timeout time.Duration) (reply Value, err error) {
+func (c *_Conn) receiveWithReadTimeout(timeout time.Duration) (reply Value, err error) {
 	if err := c.setReadTimeout(timeout); err != nil {
 		return Value{}, err
 	}
@@ -696,15 +692,15 @@ func (c *conn) receiveWithReadTimeout(timeout time.Duration) (reply Value, err e
 	return
 }
 
-func (c *conn) Do(cmd string, args ...any) (Value, error) {
-	return c.do(c.readTimeout, command{cmd: cmd, args: args})
+func (c *_Conn) Do(cmd string, args ...any) (Value, error) {
+	return c.do(c.readTimeout, _Command{cmd: cmd, args: args})
 }
 
-func (c *conn) DoCtx(ctx context.Context, cmd string, args ...any) (Value, error) {
-	return c.doCommand(ctx, command{cmd: cmd, args: args})
+func (c *_Conn) DoWithCtx(ctx context.Context, cmd string, args ...any) (Value, error) {
+	return c.doCommand(ctx, _Command{cmd: cmd, args: args})
 }
 
-func (c *conn) doCommand(ctx context.Context, q command) (Value, error) {
+func (c *_Conn) doCommand(ctx context.Context, q _Command) (Value, error) {
 	if ctx == nil || ctx == baseCtx() {
 		return c.do(c.readTimeout, q)
 	}
@@ -727,7 +723,7 @@ func (c *conn) doCommand(ctx context.Context, q command) (Value, error) {
 	return reply, err
 }
 
-func (c *conn) takePending() int {
+func (c *_Conn) takePending() int {
 	c.mu.Lock()
 	pending := c.pending
 	c.pending = 0
@@ -735,7 +731,7 @@ func (c *conn) takePending() int {
 	return pending
 }
 
-func (c *conn) do(readTimeout time.Duration, q command) (Value, error) {
+func (c *_Conn) do(readTimeout time.Duration, q _Command) (Value, error) {
 	pending := c.takePending()
 	if q.cmd == "" && pending == 0 {
 		return _NullData, nil
@@ -762,12 +758,12 @@ func (c *conn) do(readTimeout time.Duration, q command) (Value, error) {
 	}
 
 	if q.cmd == "" {
-		var frame respFrame
+		var frame _RESPFrame
 		defer frame.release()
 		var scratch [24]byte
 		scratch[0] = '*'
 		header := strconv.AppendInt(scratch[:1], int64(pending), 10)
-		frame.append(append(header, _RespCRLF...))
+		frame.append(append(header, _RESPCRLF...))
 		for range pending {
 			if c.protocol == RESP3 {
 				reply, err := c.readCmdReply()
@@ -786,7 +782,12 @@ func (c *conn) do(readTimeout time.Duration, q command) (Value, error) {
 	var reply Value
 	for i := 0; i <= pending; i++ {
 		var e error
-		if reply, e = c.readCmdReply(); e != nil {
+		if q.stream != nil && i == pending {
+			reply, e = c.streamReply(q.stream, err != nil)
+		} else {
+			reply, e = c.readCmdReply()
+		}
+		if e != nil {
 			return Value{}, c.fatal(e)
 		}
 		if e := reply.serverError(); e != nil && err == nil {
@@ -799,7 +800,7 @@ func (c *conn) do(readTimeout time.Duration, q command) (Value, error) {
 // drainReplies runs on a connection being returned to its pool. Earlier Redis
 // errors are discarded. If checkLast is set, the last reply belongs to a reset
 // command and its server error must be reported to the pool.
-func (c *conn) drainReplies(checkLast bool) error {
+func (c *_Conn) drainReplies(checkLast bool) error {
 	pending := c.takePending()
 	if pending == 0 {
 		return nil
@@ -814,7 +815,7 @@ func (c *conn) drainReplies(checkLast bool) error {
 		pending--
 	}
 
-	var frame respFrame
+	var frame _RESPFrame
 	defer frame.release()
 	for range pending {
 		if err := c.discardCmdReply(&frame); err != nil {
@@ -832,7 +833,7 @@ func (c *conn) drainReplies(checkLast bool) error {
 	return nil
 }
 
-func (c *conn) discardCmdReply(frame *respFrame) error {
+func (c *_Conn) discardCmdReply(frame *_RESPFrame) error {
 	resp3 := c.protocol == RESP3
 	if resp3 {
 		prefix, err := c.br.Peek(1)
@@ -850,7 +851,7 @@ func (c *conn) discardCmdReply(frame *respFrame) error {
 	return readRESPFrame(c.br, frame, resp3, 0)
 }
 
-func (c *conn) readValue() (Value, error) {
+func (c *_Conn) readValue() (Value, error) {
 	if c.protocol != RESP3 {
 		return readRESP2(c.br)
 	}
@@ -861,7 +862,7 @@ func (c *conn) readValue() (Value, error) {
 	return reply.withoutAttributes()
 }
 
-func (c *conn) readCmdReply() (Value, error) {
+func (c *_Conn) readCmdReply() (Value, error) {
 	if c.protocol != RESP3 {
 		return readRESP2(c.br)
 	}

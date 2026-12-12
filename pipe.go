@@ -14,13 +14,13 @@ var Pipe _PipeAPI
 
 // PipeCmd is a command builder that can be added to a batch.
 type PipeCmd interface {
-	rawCmd() command
+	rawCmd() _Command
 }
 
 // prepared marks builders that do not allocate when rawCmd is called again.
-func (CmdRaw) prepared()         {}
-func (typedCmd[R, C]) prepared() {}
-func (CmdSet) prepared()         {}
+func (CmdRaw) prepared()          {}
+func (_TypedCmd[R, C]) prepared() {}
+func (CmdSet) prepared()          {}
 
 // Pipeline holds an ordered batch of Redis commands.
 type Pipeline struct {
@@ -42,8 +42,8 @@ func (_PipeAPI) Batch(cmds ...PipeCmd) Pipeline {
 		if q.cmd == "" {
 			return Pipeline{err: fmt.Errorf("redix: pipe command %d: empty command", i+1)}
 		}
-		if q.info.pubSub && p.sendErr == nil {
-			p.sendErr = fmt.Errorf("redix: pipe command %d (%s): %w", i+1, q.cmd, _ErrPubSubCmd)
+		if err := q.sendError(); err != nil && p.sendErr == nil {
+			p.sendErr = fmt.Errorf("redix: pipe command %d (%s): %w", i+1, q.cmd, err)
 		}
 		// Immutable builder values are already captured by their interfaces.
 		// Snapshot pointers and external wrappers (which may embed pointers).

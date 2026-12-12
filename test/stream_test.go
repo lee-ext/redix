@@ -55,12 +55,12 @@ func TestStream(t *testing.T) {
 
 	batches, err := redix.Stream.ReadWithCtx(ctx, stream, 1, 0, redix.StreamCursor{Key: key, ID: "0"}).Receive()
 	check.Require.NoError(t, err)
-	check.Require.Equal(t, []redix.StreamBatch{{Name: key, Msgs: msgs}}, batches)
+	check.Require.Equal(t, []redix.StreamBatch{{Key: key, Msgs: msgs}}, batches)
 
 	batches, err = redix.Stream.ReadGroupWithCtx(ctx, stream, group, "worker-1", 1, 0,
 		redix.StreamCursor{Key: key, ID: ">"}).Receive()
 	check.Require.NoError(t, err)
-	check.Require.Equal(t, []redix.StreamBatch{{Name: key, Msgs: msgs}}, batches)
+	check.Require.Equal(t, []redix.StreamBatch{{Key: key, Msgs: msgs}}, batches)
 	count, err := redix.Stream.AckWithCtx(ctx, stream, key, group, id)
 	check.Require.NoError(t, err)
 	check.Require.EqualValues(t, 1, count)

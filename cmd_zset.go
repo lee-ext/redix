@@ -6,7 +6,7 @@ import (
 )
 
 // ScoredRes decodes sorted-set members or member-score pairs.
-type ScoredRes struct{ cmdReply }
+type ScoredRes struct{ _CmdReply }
 
 func (r *ScoredRes) MGet[T RedisType]() ([]T, []bool, error) { return r.base.MGet[T]() }
 
@@ -40,50 +40,50 @@ func (v Value) nestedPairs() bool {
 // Sorted sets.
 
 // CmdZAdd prepares ZADD. Option methods return a copy of the command.
-type CmdZAdd struct{ cmdKeyOptions }
+type CmdZAdd struct{ _KeyOptionsCmd }
 
 func (_CmdAPI) ZAdd(key string, entries ...any) CmdZAdd {
-	return CmdZAdd{newCmdKeyOpt("ZADD", cmdArgs([]any{key}, entries))}
+	return CmdZAdd{newKeyOptionsCmd("ZADD", cmdArgs([]any{key}, entries))}
 }
 
 // NX adds new members only.
-func (c CmdZAdd) NX() CmdZAdd { return CmdZAdd{c.withOpt("NX")} }
+func (c CmdZAdd) NX() CmdZAdd { return CmdZAdd{c.withOptions("NX")} }
 
 // XX updates existing members only.
-func (c CmdZAdd) XX() CmdZAdd { return CmdZAdd{c.withOpt("XX")} }
+func (c CmdZAdd) XX() CmdZAdd { return CmdZAdd{c.withOptions("XX")} }
 
 // GT updates an existing member only if the new score is greater.
-func (c CmdZAdd) GT() CmdZAdd { return CmdZAdd{c.withOpt("GT")} }
+func (c CmdZAdd) GT() CmdZAdd { return CmdZAdd{c.withOptions("GT")} }
 
 // LT updates an existing member only if the new score is lower.
-func (c CmdZAdd) LT() CmdZAdd { return CmdZAdd{c.withOpt("LT")} }
+func (c CmdZAdd) LT() CmdZAdd { return CmdZAdd{c.withOptions("LT")} }
 
 // CH counts updated members as well as new members.
-func (c CmdZAdd) CH() CmdZAdd { return CmdZAdd{c.withOpt("CH")} }
+func (c CmdZAdd) CH() CmdZAdd { return CmdZAdd{c.withOptions("CH")} }
 
 // Incr adds the score to the existing score and returns the new score.
 // Use it with one score and member pair.
-func (c CmdZAdd) Incr() CmdZAdd { return CmdZAdd{c.withOpt("INCR")} }
+func (c CmdZAdd) Incr() CmdZAdd { return CmdZAdd{c.withOptions("INCR")} }
 
 // CmdZRem prepares ZREM.
-type CmdZRem struct{ cmdSpec[OneRes] }
+type CmdZRem struct{ _AnyCmd[OneRes] }
 
 func (_CmdAPI) ZRem(key string, members ...any) CmdZRem {
-	return CmdZRem{newCmd[OneRes]("ZREM", cmdArgs([]any{key}, members)...)}
+	return CmdZRem{newAnyCmd[OneRes]("ZREM", cmdArgs([]any{key}, members)...)}
 }
 
 // CmdZScore prepares ZSCORE.
-type CmdZScore struct{ cmdSpec[OneRes] }
+type CmdZScore struct{ _AnyCmd[OneRes] }
 
 func (_CmdAPI) ZScore(key string, member any) CmdZScore {
-	return CmdZScore{newCmd[OneRes]("ZSCORE", key, member)}
+	return CmdZScore{newAnyCmd[OneRes]("ZSCORE", key, member)}
 }
 
 // CmdZMScore prepares ZMSCORE.
-type CmdZMScore struct{ cmdSpec[MGetRes] }
+type CmdZMScore struct{ _AnyCmd[MGetRes] }
 
 func (_CmdAPI) ZMScore(key string, members ...any) CmdZMScore {
-	return CmdZMScore{newCmd[MGetRes]("ZMSCORE", cmdArgs([]any{key}, members)...)}
+	return CmdZMScore{newAnyCmd[MGetRes]("ZMSCORE", cmdArgs([]any{key}, members)...)}
 }
 
 // CmdZRange prepares ZRANGE.
@@ -98,16 +98,16 @@ func (_CmdAPI) ZRange(key string, start, stop any, options ...any) CmdZRange {
 	return CmdZRange{key: key, start: start, stop: stop, options: slices.Clone(options)}
 }
 
-func (c CmdZRange) rawCmd() command {
-	return command{cmd: "ZRANGE", args: cmdArgs([]any{c.key, c.start, c.stop}, c.options)}
+func (c CmdZRange) rawCmd() _Command {
+	return _Command{cmd: "ZRANGE", args: cmdArgs([]any{c.key, c.start, c.stop}, c.options)}
 }
 
 func (c CmdZRange) Exec(ex Executor) ScoredRes {
-	return ScoredRes{cmdReply{base: c.rawCmd().exec(baseCtx(), ex)}}
+	return ScoredRes{_CmdReply{base: c.rawCmd().exec(baseCtx(), ex)}}
 }
 
 func (c CmdZRange) ExecWithCtx(ctx context.Context, ex Executor) ScoredRes {
-	return ScoredRes{cmdReply{base: c.rawCmd().exec(ctx, ex)}}
+	return ScoredRes{_CmdReply{base: c.rawCmd().exec(ctx, ex)}}
 }
 
 func (c CmdZRange) Send(conn Conn) error {
@@ -121,71 +121,71 @@ func (c CmdZRange) WithScores() CmdZRange {
 }
 
 // CmdZRank prepares ZRANK.
-type CmdZRank struct{ cmdSpec[OneRes] }
+type CmdZRank struct{ _AnyCmd[OneRes] }
 
 func (_CmdAPI) ZRank(key string, member any) CmdZRank {
-	return CmdZRank{newCmd[OneRes]("ZRANK", key, member)}
+	return CmdZRank{newAnyCmd[OneRes]("ZRANK", key, member)}
 }
 
 // CmdZRevRank prepares ZREVRANK.
-type CmdZRevRank struct{ cmdSpec[OneRes] }
+type CmdZRevRank struct{ _AnyCmd[OneRes] }
 
 func (_CmdAPI) ZRevRank(key string, member any) CmdZRevRank {
-	return CmdZRevRank{newCmd[OneRes]("ZREVRANK", key, member)}
+	return CmdZRevRank{newAnyCmd[OneRes]("ZREVRANK", key, member)}
 }
 
 // CmdZCard prepares ZCARD.
-type CmdZCard struct{ cmdKey[OneRes] }
+type CmdZCard struct{ _KeyCmd[OneRes] }
 
 func (_CmdAPI) ZCard(key string) CmdZCard {
 	return CmdZCard{newKeyCmd[OneRes]("ZCARD", key)}
 }
 
 // CmdZCount prepares ZCOUNT.
-type CmdZCount struct{ cmdSpec[OneRes] }
+type CmdZCount struct{ _AnyCmd[OneRes] }
 
 func (_CmdAPI) ZCount(key string, min, max any) CmdZCount {
-	return CmdZCount{newCmd[OneRes]("ZCOUNT", key, min, max)}
+	return CmdZCount{newAnyCmd[OneRes]("ZCOUNT", key, min, max)}
 }
 
 // CmdZIncrBy prepares ZINCRBY.
-type CmdZIncrBy struct{ cmdSpec[OneRes] }
+type CmdZIncrBy struct{ _AnyCmd[OneRes] }
 
 func (_CmdAPI) ZIncrBy(key string, amount float64, member any) CmdZIncrBy {
-	return CmdZIncrBy{newCmd[OneRes]("ZINCRBY", key, amount, member)}
+	return CmdZIncrBy{newAnyCmd[OneRes]("ZINCRBY", key, amount, member)}
 }
 
 // CmdZPopMin prepares ZPOPMIN.
-type CmdZPopMin struct{ cmdSpec[ScoredRes] }
+type CmdZPopMin struct{ _AnyCmd[ScoredRes] }
 
 func (_CmdAPI) ZPopMin(key string, count ...int64) CmdZPopMin {
-	return CmdZPopMin{newCmd[ScoredRes]("ZPOPMIN", cmdArgs([]any{key}, count)...)}
+	return CmdZPopMin{newAnyCmd[ScoredRes]("ZPOPMIN", cmdArgs([]any{key}, count)...)}
 }
 
 // CmdZPopMax prepares ZPOPMAX.
-type CmdZPopMax struct{ cmdSpec[ScoredRes] }
+type CmdZPopMax struct{ _AnyCmd[ScoredRes] }
 
 func (_CmdAPI) ZPopMax(key string, count ...int64) CmdZPopMax {
-	return CmdZPopMax{newCmd[ScoredRes]("ZPOPMAX", cmdArgs([]any{key}, count)...)}
+	return CmdZPopMax{newAnyCmd[ScoredRes]("ZPOPMAX", cmdArgs([]any{key}, count)...)}
 }
 
 // CmdZRemRangeByRank prepares ZREMRANGEBYRANK.
-type CmdZRemRangeByRank struct{ cmdSpec[OneRes] }
+type CmdZRemRangeByRank struct{ _AnyCmd[OneRes] }
 
 func (_CmdAPI) ZRemRangeByRank(key string, start, stop int64) CmdZRemRangeByRank {
-	return CmdZRemRangeByRank{newCmd[OneRes]("ZREMRANGEBYRANK", key, start, stop)}
+	return CmdZRemRangeByRank{newAnyCmd[OneRes]("ZREMRANGEBYRANK", key, start, stop)}
 }
 
 // CmdZRemRangeByScore prepares ZREMRANGEBYSCORE.
-type CmdZRemRangeByScore struct{ cmdSpec[OneRes] }
+type CmdZRemRangeByScore struct{ _AnyCmd[OneRes] }
 
 func (_CmdAPI) ZRemRangeByScore(key string, min, max any) CmdZRemRangeByScore {
-	return CmdZRemRangeByScore{newCmd[OneRes]("ZREMRANGEBYSCORE", key, min, max)}
+	return CmdZRemRangeByScore{newAnyCmd[OneRes]("ZREMRANGEBYSCORE", key, min, max)}
 }
 
 // CmdZScan prepares ZSCAN.
-type CmdZScan struct{ cmdSpec[ScanRes] }
+type CmdZScan struct{ _AnyCmd[ScanRes] }
 
 func (_CmdAPI) ZScan(key string, cursor uint64, options ...any) CmdZScan {
-	return CmdZScan{newCmd[ScanRes]("ZSCAN", cmdArgs([]any{key, cursor}, options)...)}
+	return CmdZScan{newAnyCmd[ScanRes]("ZSCAN", cmdArgs([]any{key, cursor}, options)...)}
 }

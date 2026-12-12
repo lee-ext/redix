@@ -6,7 +6,7 @@ import (
 )
 
 // GeoSearchRes decodes member names and optional distance, hash, and coordinates.
-type GeoSearchRes struct{ cmdReply }
+type GeoSearchRes struct{ _CmdReply }
 
 func (r *GeoSearchRes) MGet[T RedisType]() ([]T, []bool, error) { return r.base.MGet[T]() }
 
@@ -33,42 +33,44 @@ func (r *GeoSearchRes) MGetT4[R0, R1, R2, R3 RedisType]() ([]T2[T4[R0, R1, R2, R
 // Geospatial.
 
 // CmdGeoAdd prepares GEOADD. Option methods return a copy of the command.
-type CmdGeoAdd struct{ cmdKeyOptions }
+type CmdGeoAdd struct{ _KeyOptionsCmd }
 
 func (_CmdAPI) GeoAdd(key string, entries ...any) CmdGeoAdd {
-	return CmdGeoAdd{newCmdKeyOpt("GEOADD", cmdArgs([]any{key}, entries))}
+	return CmdGeoAdd{newKeyOptionsCmd("GEOADD", cmdArgs([]any{key}, entries))}
 }
 
 // NX adds new members only.
-func (c CmdGeoAdd) NX() CmdGeoAdd { return CmdGeoAdd{c.withOpt("NX")} }
+func (c CmdGeoAdd) NX() CmdGeoAdd { return CmdGeoAdd{c.withOptions("NX")} }
 
 // XX updates existing members only.
-func (c CmdGeoAdd) XX() CmdGeoAdd { return CmdGeoAdd{c.withOpt("XX")} }
+func (c CmdGeoAdd) XX() CmdGeoAdd { return CmdGeoAdd{c.withOptions("XX")} }
 
 // CH counts updated members as well as new members.
-func (c CmdGeoAdd) CH() CmdGeoAdd { return CmdGeoAdd{c.withOpt("CH")} }
+func (c CmdGeoAdd) CH() CmdGeoAdd { return CmdGeoAdd{c.withOptions("CH")} }
 
 // CmdGeoPos prepares GEOPOS.
-type CmdGeoPos struct{ cmdSpec[MGetRes] }
+type CmdGeoPos struct{ _AnyCmd[MGetRes] }
 
 func (_CmdAPI) GeoPos(key string, members ...any) CmdGeoPos {
-	return CmdGeoPos{newCmd[MGetRes]("GEOPOS", cmdArgs([]any{key}, members)...)}
+	return CmdGeoPos{newAnyCmd[MGetRes]("GEOPOS", cmdArgs([]any{key}, members)...)}
 }
 
 // CmdGeoDist prepares GEODIST.
-type CmdGeoDist struct{ cmdStrings[OneRes] }
+type CmdGeoDist struct{ _MixedCmd[OneRes] }
 
 func (_CmdAPI) GeoDist(key string, first, second any, unit ...string) CmdGeoDist {
-	c := newKeyStringsCmd[OneRes]("GEODIST", key, unit...)
-	c.raw.args = []any{first, second}
-	return CmdGeoDist{c}
+	q := _MixedArgs{
+		cmd: "GEODIST", key: key, flags: _CmdKey,
+		args: []any{first, second}, words: slices.Clone(unit),
+	}
+	return CmdGeoDist{_MixedCmd[OneRes]{raw: q}}
 }
 
 // CmdGeoHash prepares GEOHASH.
-type CmdGeoHash struct{ cmdSpec[MGetRes] }
+type CmdGeoHash struct{ _AnyCmd[MGetRes] }
 
 func (_CmdAPI) GeoHash(key string, members ...any) CmdGeoHash {
-	return CmdGeoHash{newCmd[MGetRes]("GEOHASH", cmdArgs([]any{key}, members)...)}
+	return CmdGeoHash{newAnyCmd[MGetRes]("GEOHASH", cmdArgs([]any{key}, members)...)}
 }
 
 // CmdGeoSearch prepares GEOSEARCH.
@@ -81,16 +83,16 @@ func (_CmdAPI) GeoSearch(key string, options ...any) CmdGeoSearch {
 	return CmdGeoSearch{key: key, options: slices.Clone(options)}
 }
 
-func (c CmdGeoSearch) rawCmd() command {
-	return command{cmd: "GEOSEARCH", args: cmdArgs([]any{c.key}, c.options)}
+func (c CmdGeoSearch) rawCmd() _Command {
+	return _Command{cmd: "GEOSEARCH", args: cmdArgs([]any{c.key}, c.options)}
 }
 
 func (c CmdGeoSearch) Exec(ex Executor) GeoSearchRes {
-	return GeoSearchRes{cmdReply{base: c.rawCmd().exec(baseCtx(), ex)}}
+	return GeoSearchRes{_CmdReply{base: c.rawCmd().exec(baseCtx(), ex)}}
 }
 
 func (c CmdGeoSearch) ExecWithCtx(ctx context.Context, ex Executor) GeoSearchRes {
-	return GeoSearchRes{cmdReply{base: c.rawCmd().exec(ctx, ex)}}
+	return GeoSearchRes{_CmdReply{base: c.rawCmd().exec(ctx, ex)}}
 }
 
 func (c CmdGeoSearch) Send(conn Conn) error {
@@ -116,8 +118,8 @@ func (c CmdGeoSearch) WithCoord() CmdGeoSearch {
 }
 
 // CmdGeoSearchStore prepares GEOSEARCHSTORE.
-type CmdGeoSearchStore struct{ cmdSpec[OneRes] }
+type CmdGeoSearchStore struct{ _AnyCmd[OneRes] }
 
 func (_CmdAPI) GeoSearchStore(destination, source string, options ...any) CmdGeoSearchStore {
-	return CmdGeoSearchStore{newCmd[OneRes]("GEOSEARCHSTORE", cmdArgs([]any{destination, source}, options)...)}
+	return CmdGeoSearchStore{newAnyCmd[OneRes]("GEOSEARCHSTORE", cmdArgs([]any{destination, source}, options)...)}
 }

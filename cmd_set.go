@@ -3,92 +3,92 @@ package redix
 // Sets.
 
 // CmdSAdd prepares SADD.
-type CmdSAdd struct{ cmdSpec[OneRes] }
+type CmdSAdd struct{ _AnyCmd[OneRes] }
 
 func (_CmdAPI) SAdd(key string, members ...any) CmdSAdd {
-	return CmdSAdd{newCmd[OneRes]("SADD", cmdArgs([]any{key}, members)...)}
+	return CmdSAdd{newAnyCmd[OneRes]("SADD", cmdArgs([]any{key}, members)...)}
 }
 
 // CmdSRem prepares SREM.
-type CmdSRem struct{ cmdSpec[OneRes] }
+type CmdSRem struct{ _AnyCmd[OneRes] }
 
 func (_CmdAPI) SRem(key string, members ...any) CmdSRem {
-	return CmdSRem{newCmd[OneRes]("SREM", cmdArgs([]any{key}, members)...)}
+	return CmdSRem{newAnyCmd[OneRes]("SREM", cmdArgs([]any{key}, members)...)}
 }
 
 // CmdSIsMember prepares SISMEMBER.
-type CmdSIsMember struct{ cmdSpec[OneRes] }
+type CmdSIsMember struct{ _AnyCmd[OneRes] }
 
 func (_CmdAPI) SIsMember(key string, member any) CmdSIsMember {
-	return CmdSIsMember{newCmd[OneRes]("SISMEMBER", key, member)}
+	return CmdSIsMember{newAnyCmd[OneRes]("SISMEMBER", key, member)}
 }
 
 // CmdSMIsMember prepares SMISMEMBER.
-type CmdSMIsMember struct{ cmdSpec[MGetRes] }
+type CmdSMIsMember struct{ _AnyCmd[MGetRes] }
 
 func (_CmdAPI) SMIsMember(key string, members ...any) CmdSMIsMember {
-	return CmdSMIsMember{newCmd[MGetRes]("SMISMEMBER", cmdArgs([]any{key}, members)...)}
+	return CmdSMIsMember{newAnyCmd[MGetRes]("SMISMEMBER", cmdArgs([]any{key}, members)...)}
 }
 
 // CmdSMembers prepares SMEMBERS.
-type CmdSMembers struct{ cmdKey[MGetRes] }
+type CmdSMembers struct{ _KeyCmd[MGetRes] }
 
 func (_CmdAPI) SMembers(key string) CmdSMembers {
 	return CmdSMembers{newKeyCmd[MGetRes]("SMEMBERS", key)}
 }
 
 // CmdSCard prepares SCARD.
-type CmdSCard struct{ cmdKey[OneRes] }
+type CmdSCard struct{ _KeyCmd[OneRes] }
 
 func (_CmdAPI) SCard(key string) CmdSCard {
 	return CmdSCard{newKeyCmd[OneRes]("SCARD", key)}
 }
 
 // CmdSPop prepares SPOP.
-type CmdSPop struct{ cmdSpec[MGetRes] }
+type CmdSPop struct{ _AnyCmd[MGetRes] }
 
 func (_CmdAPI) SPop(key string, count ...int64) CmdSPop {
-	return CmdSPop{newCmd[MGetRes]("SPOP", cmdArgs([]any{key}, count)...)}
+	return CmdSPop{newAnyCmd[MGetRes]("SPOP", cmdArgs([]any{key}, count)...)}
 }
 
 // CmdSRandMember prepares SRANDMEMBER.
-type CmdSRandMember struct{ cmdSpec[MGetRes] }
+type CmdSRandMember struct{ _AnyCmd[MGetRes] }
 
 func (_CmdAPI) SRandMember(key string, count ...int64) CmdSRandMember {
-	return CmdSRandMember{newCmd[MGetRes]("SRANDMEMBER", cmdArgs([]any{key}, count)...)}
+	return CmdSRandMember{newAnyCmd[MGetRes]("SRANDMEMBER", cmdArgs([]any{key}, count)...)}
 }
 
 // CmdSMove prepares SMOVE.
-type CmdSMove struct{ cmdSpec[OneRes] }
+type CmdSMove struct{ _AnyCmd[OneRes] }
 
 func (_CmdAPI) SMove(source, destination string, member any) CmdSMove {
-	return CmdSMove{newCmd[OneRes]("SMOVE", source, destination, member)}
+	return CmdSMove{newAnyCmd[OneRes]("SMOVE", source, destination, member)}
 }
 
 // CmdSDiff prepares SDIFF.
-type CmdSDiff struct{ cmdStrings[MGetRes] }
+type CmdSDiff struct{ _StrCmd[MGetRes] }
 
 func (_CmdAPI) SDiff(keys ...string) CmdSDiff {
-	return CmdSDiff{newStringsCmd[MGetRes]("SDIFF", keys)}
+	return CmdSDiff{newStrCmd[MGetRes]("SDIFF", keys)}
 }
 
 // CmdSInter prepares SINTER.
-type CmdSInter struct{ cmdStrings[MGetRes] }
+type CmdSInter struct{ _StrCmd[MGetRes] }
 
 func (_CmdAPI) SInter(keys ...string) CmdSInter {
-	return CmdSInter{newStringsCmd[MGetRes]("SINTER", keys)}
+	return CmdSInter{newStrCmd[MGetRes]("SINTER", keys)}
 }
 
 // CmdSUnion prepares SUNION.
-type CmdSUnion struct{ cmdStrings[MGetRes] }
+type CmdSUnion struct{ _StrCmd[MGetRes] }
 
 func (_CmdAPI) SUnion(keys ...string) CmdSUnion {
-	return CmdSUnion{newStringsCmd[MGetRes]("SUNION", keys)}
+	return CmdSUnion{newStrCmd[MGetRes]("SUNION", keys)}
 }
 
 // CmdSScan prepares SSCAN.
-type CmdSScan struct{ cmdSpec[ScanRes] }
+type CmdSScan struct{ _AnyCmd[ScanRes] }
 
 func (_CmdAPI) SScan(key string, cursor uint64, options ...any) CmdSScan {
-	return CmdSScan{newCmd[ScanRes]("SSCAN", cmdArgs([]any{key, cursor}, options)...)}
+	return CmdSScan{newAnyCmd[ScanRes]("SSCAN", cmdArgs([]any{key, cursor}, options)...)}
 }

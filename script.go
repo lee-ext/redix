@@ -44,11 +44,6 @@ func (_ScriptAPI) Lua(src string, keyCount int) *LuaScript {
 	return &LuaScript{keyCount: keyCount, src: src, hash: hex.EncodeToString(hash[:])}
 }
 
-// NewScript creates a Lua script using Script.Lua.
-func NewScript(keyCount int, src string) *LuaScript {
-	return Script.Lua(src, keyCount)
-}
-
 func (s *LuaScript) args(spec string, keysAndArgs []any) []any {
 	args := make([]any, 1, len(keysAndArgs)+2)
 	args[0] = spec
@@ -63,24 +58,24 @@ func (s *LuaScript) Hash() string {
 	return s.hash
 }
 
-// CmdScript holds a Lua script and its arguments.
-type CmdScript struct {
+// CmdEval holds a Lua script and its arguments.
+type CmdEval struct {
 	script *LuaScript
 	args   []any
 }
 
 // Eval prepares a Lua script for execution.
-func (_CmdAPI) Eval(script *LuaScript, keysAndArgs ...any) CmdScript {
-	return CmdScript{script: script, args: slices.Clone(keysAndArgs)}
+func (_CmdAPI) Eval(script *LuaScript, keysAndArgs ...any) CmdEval {
+	return CmdEval{script: script, args: slices.Clone(keysAndArgs)}
 }
 
 // Exec tries EVALSHA first and falls back to EVAL on a NOSCRIPT reply.
-func (c CmdScript) Exec(ex Executor) BaseRes {
+func (c CmdEval) Exec(ex Executor) BaseRes {
 	return c.ExecWithCtx(baseCtx(), ex)
 }
 
 // ExecWithCtx keeps the same connection for EVALSHA and its EVAL fallback.
-func (c CmdScript) ExecWithCtx(ctx context.Context, ex Executor) BaseRes {
+func (c CmdEval) ExecWithCtx(ctx context.Context, ex Executor) BaseRes {
 	if ex == nil {
 		return newBaseRes(Value{}, _ErrNoConn)
 	}
@@ -111,16 +106,16 @@ func (c CmdScript) ExecWithCtx(ctx context.Context, ex Executor) BaseRes {
 }
 
 // Send queues the script source for execution without reading its reply.
-func (c CmdScript) Send(conn Conn) error {
+func (c CmdEval) Send(conn Conn) error {
 	if c.script == nil {
 		return _ErrNilScript
 	}
 	return c.rawCmd().Send(conn)
 }
 
-func (c CmdScript) rawCmd() command {
+func (c CmdEval) rawCmd() _Command {
 	if c.script == nil {
-		return command{}
+		return _Command{}
 	}
 	return rawCommand("EVAL", c.script.args(c.script.src, c.args)...)
 }
@@ -128,13 +123,13 @@ func (c CmdScript) rawCmd() command {
 // SendHash evaluates the script without waiting for the reply. The script is
 // evaluated with the EVALSHA command. The application must ensure that the
 // script is loaded by a previous call to Send, Cmd.Eval, or Load.
-func (s *LuaScript) SendHash(q Conn, keysAndArgs ...any) error {
-	return rawCommand("EVALSHA", s.args(s.hash, keysAndArgs)...).Send(q)
+func (s *LuaScript) SendHash(conn Conn, keysAndArgs ...any) error {
+	return rawCommand("EVALSHA", s.args(s.hash, keysAndArgs)...).Send(conn)
 }
 
 // Send evaluates the script without waiting for the reply.
-func (s *LuaScript) Send(q Conn, keysAndArgs ...any) error {
-	return rawCommand("EVAL", s.args(s.src, keysAndArgs)...).Send(q)
+func (s *LuaScript) Send(conn Conn, keysAndArgs ...any) error {
+	return rawCommand("EVAL", s.args(s.src, keysAndArgs)...).Send(conn)
 }
 
 // Load loads the script without evaluating it.

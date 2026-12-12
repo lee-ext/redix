@@ -67,7 +67,7 @@ func TestRESP3Values(t *testing.T) {
 }
 
 func TestRESP3ScalarFrames(t *testing.T) {
-	for _, shared := range []Value{_Resp3NullData, _TrueData, _FalseData} {
+	for _, shared := range []Value{_RESP3NullData, _TrueData, _FalseData} {
 		value, err := readRESP3(bufio.NewReader(bytes.NewReader(shared.raw)))
 		check.Require.NoError(t, err)
 		check.Require.True(t, &shared.raw[0] == &value.raw[0], "want identical pointers")
@@ -101,7 +101,7 @@ func TestRESP3DataFromServer(t *testing.T) {
 
 	_, err = connection.Receive()
 	check.Require.NoError(t, err)
-	result := receivedRes(connection.ReceiveCtx(t.Context()))
+	result := receivedRes(connection.ReceiveWithCtx(t.Context()))
 	data, present, err := result.Get[Value]()
 	check.Require.NoError(t, err)
 	check.Require.True(t, present)
@@ -164,7 +164,7 @@ func TestRESP3CommandRepliesAndPushes(t *testing.T) {
 
 func TestRESP3PendingBulkReplies(t *testing.T) {
 	const wire = "$4\r\nA\r\nB\r\n$0\r\n\r\n$0002\r\n42\r\n$-1\r\n"
-	query := newConn(&testConn{Reader: strings.NewReader(wire), Writer: io.Discard}, RESP3, 0, 0)
+	query := newConn(&_TestConn{Reader: strings.NewReader(wire), Writer: io.Discard}, RESP3, 0, 0)
 	for range 4 {
 		check.Require.NoError(t, query.Send("GET", "key"))
 	}
@@ -274,7 +274,7 @@ func TestRESP3Malformed(t *testing.T) {
 		"%?\r\n+k\r\n.\r\n", "*?\r\n.x\r\n", "$?\r\n+chunk\r\n", ".\r\n",
 	} {
 		_, err := readRESP3(bufio.NewReader(strings.NewReader(wire)))
-		var malformed protocolError
+		var malformed _ProtocolError
 		check.Require.ErrorAs(t, err, &malformed, "%q", wire)
 	}
 	_, err := readRESP3(bufio.NewReader(strings.NewReader("|0\r\n")))

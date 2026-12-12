@@ -22,19 +22,19 @@ import (
 	"testing"
 )
 
-type valueError struct {
+type _ValueError struct {
 	v   any
 	err error
 }
 
-func ve(v any, err error) valueError {
-	return valueError{v, err}
+func ve(v any, err error) _ValueError {
+	return _ValueError{v, err}
 }
 
 var _ReplyTests = []struct {
 	name     any
-	actual   valueError
-	expected valueError
+	actual   _ValueError
+	expected _ValueError
 }{
 	{
 		"values([v1, v2])",
@@ -71,7 +71,7 @@ func TestReply(t *testing.T) {
 }
 
 // dial wraps DialDefaultServer() with a more suitable function name for examples.
-func dialExample() (connWithCtx, error) {
+func dialExample() (_ConnWithCtx, error) {
 	return DialDefaultServer()
 }
 

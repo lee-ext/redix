@@ -1,36 +1,36 @@
 package redix
 
 // CmdWatch prepares WATCH.
-type CmdWatch struct{ cmdStrings[OneRes] }
+type CmdWatch struct{ _StrCmd[OneRes] }
 
 func (_CmdAPI) Watch(keys ...string) CmdWatch {
-	return CmdWatch{newStringsCmd[OneRes]("WATCH", keys)}
+	return CmdWatch{newStrCmd[OneRes]("WATCH", keys)}
 }
 
 // CmdUnwatch prepares UNWATCH.
-type CmdUnwatch struct{ cmdSpec[OneRes] }
+type CmdUnwatch struct{ _AnyCmd[OneRes] }
 
 func (_CmdAPI) Unwatch() CmdUnwatch {
-	return CmdUnwatch{newCmd[OneRes]("UNWATCH")}
+	return CmdUnwatch{newAnyCmd[OneRes]("UNWATCH")}
 }
 
 // CmdMulti prepares MULTI.
-type CmdMulti struct{ cmdSpec[OneRes] }
+type CmdMulti struct{ _AnyCmd[OneRes] }
 
 func (_CmdAPI) Multi() CmdMulti {
-	return CmdMulti{newCmd[OneRes]("MULTI")}
+	return CmdMulti{newAnyCmd[OneRes]("MULTI")}
 }
 
 // CmdExecTransaction prepares EXEC.
-type CmdExecTransaction struct{ cmdSpec[MGetRes] }
+type CmdExecTransaction struct{ _AnyCmd[MGetRes] }
 
 func (_CmdAPI) ExecTransaction() CmdExecTransaction {
-	return CmdExecTransaction{newCmd[MGetRes]("EXEC")}
+	return CmdExecTransaction{newAnyCmd[MGetRes]("EXEC")}
 }
 
 // CmdDiscard prepares DISCARD.
-type CmdDiscard struct{ cmdSpec[OneRes] }
+type CmdDiscard struct{ _AnyCmd[OneRes] }
 
 func (_CmdAPI) Discard() CmdDiscard {
-	return CmdDiscard{newCmd[OneRes]("DISCARD")}
+	return CmdDiscard{newAnyCmd[OneRes]("DISCARD")}
 }

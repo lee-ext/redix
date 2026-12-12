@@ -47,16 +47,16 @@ func TestConcurrentExecutors(t *testing.T) {
 	check.Require.Equal(t, stats.ActiveCount, stats.IdleCount)
 }
 
-// executorBenchConn returns a fixed RESP null to isolate client-side overhead.
-type executorBenchConn struct{ contextDeadTestConn }
+// _ExecutorBenchConn returns a fixed RESP null to isolate client-side overhead.
+type _ExecutorBenchConn struct{ _ContextDeadTestConn }
 
-func (executorBenchConn) doCommand(context.Context, command) (Value, error) { return _NullData, nil }
+func (_ExecutorBenchConn) doCommand(context.Context, _Command) (Value, error) { return _NullData, nil }
 
-func (executorBenchConn) Do(string, ...any) (Value, error) { return _NullData, nil }
+func (_ExecutorBenchConn) Do(string, ...any) (Value, error) { return _NullData, nil }
 
 func TestPoolExecAllocs(t *testing.T) {
 	pool := newDialPool("tcp", "")
-	pool.dialCtxFn = func(context.Context) (connWithCtx, error) { return executorBenchConn{}, nil }
+	pool.dialFunc = func(context.Context) (_ConnWithCtx, error) { return _ExecutorBenchConn{}, nil }
 	defer pool.Close()
 
 	// AllocsPerRun warms the pool before measuring repeated execution.
@@ -74,9 +74,9 @@ func TestDefaultPoolReuse(t *testing.T) {
 	pool := newDialPool("tcp", "")
 	defer pool.Close()
 	dials := 0
-	pool.dialCtxFn = func(context.Context) (connWithCtx, error) {
+	pool.dialFunc = func(context.Context) (_ConnWithCtx, error) {
 		dials++
-		return executorBenchConn{}, nil
+		return _ExecutorBenchConn{}, nil
 	}
 
 	conns := make([]Conn, min(4*runtime.GOMAXPROCS(0), 32))
@@ -96,8 +96,8 @@ func TestDefaultPoolReuse(t *testing.T) {
 func BenchmarkExecutor(b *testing.B) {
 	pool := &Pool{
 		MaxIdle: 2,
-		dialCtxFn: func(context.Context) (connWithCtx, error) {
-			return executorBenchConn{}, nil
+		dialFunc: func(context.Context) (_ConnWithCtx, error) {
+			return _ExecutorBenchConn{}, nil
 		},
 	}
 	cluster := &Cluster{StartupNodes: []string{"node"}, pools: map[string]*Pool{"node": pool}}

@@ -1,11 +1,11 @@
 package redix
 
-// CmdEval prepares EVAL.
-type CmdEval struct{ CmdRaw }
+// CmdEvalRaw prepares EVAL.
+type CmdEvalRaw struct{ CmdRaw }
 
 // EvalRaw prepares a Lua source command using the supplied key count.
-func (_CmdAPI) EvalRaw(script string, keyCount int, keysAndArgs ...any) CmdEval {
-	return CmdEval{newRaw("EVAL", cmdArgs([]any{script, keyCount}, keysAndArgs)...)}
+func (_CmdAPI) EvalRaw(script string, keyCount int, keysAndArgs ...any) CmdEvalRaw {
+	return CmdEvalRaw{newRaw("EVAL", cmdArgs([]any{script, keyCount}, keysAndArgs)...)}
 }
 
 // CmdEvalSHA prepares EVALSHA.

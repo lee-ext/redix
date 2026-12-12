@@ -4,6 +4,7 @@ package redix
 
 import (
 	"io"
+	"math"
 	"net"
 	"strconv"
 	"strings"
@@ -30,7 +31,7 @@ func TestHotCommandsReuse(t *testing.T) {
 	value := []byte("A\x00B\r\n")
 	get := Cmd.Get(keys[0])
 	set := Cmd.Set(keys[0], value).NX().PX(10_000)
-	update := Cmd.Set(keys[1], durationArg{2500 * time.Millisecond}).NX().XX().EX(1).KeepTTL().Get()
+	update := Cmd.Set(keys[1], _DurationArg{2500 * time.Millisecond}).NX().XX().EX(1).KeepTTL().Get()
 	exists := Cmd.Exists(keys...)
 	watch := Cmd.Watch(keys...)
 	mutable := set
@@ -57,7 +58,7 @@ func TestHotCommandsReuse(t *testing.T) {
 			check.Require.Equal(t, want[i], got)
 		}
 	}
-	conn, err := cluster.GetConn(t.Context())
+	conn, err := cluster.GetConnWithCtx(t.Context())
 	check.Require.NoError(t, err)
 	defer conn.Close()
 	check.Require.NoError(t, conn.Bind("a{x}"))
@@ -117,19 +118,19 @@ func TestHotCommandsMutableClient(t *testing.T) {
 	}
 }
 
-type sendRecorder struct {
+type _SendRecorder struct {
 	Conn
 	cmd  string
 	args []any
 }
 
-func (c *sendRecorder) Send(cmd string, args ...any) error {
+func (c *_SendRecorder) Send(cmd string, args ...any) error {
 	c.cmd, c.args = cmd, args
 	return nil
 }
 
 func TestHotCommandsWrappedSend(t *testing.T) {
-	var recorder sendRecorder
+	var recorder _SendRecorder
 	for _, tc := range []struct {
 		cmd  interface{ Send(Conn) error }
 		name string
@@ -147,11 +148,55 @@ func TestHotCommandsWrappedSend(t *testing.T) {
 	}
 }
 
-// hotReply supplies one short reply per read so benchmarks exercise the real
-// encoder, connection pool and RESP parser without network latency.
-type hotReply string
+func TestExpiryOverflow(t *testing.T) {
+	const (
+		minSeconds = math.MinInt64 / 1000
+		maxSeconds = math.MaxInt64 / 1000
+	)
+	var wire strings.Builder
+	pool := newDialPool("tcp", "", DialProtocol(RESP2), dialTestConn("", &wire))
+	defer pool.Close()
 
-func (r hotReply) Read(p []byte) (int, error) {
+	set := Cmd.Set("k", "v").EX(maxSeconds + 1).NX()
+	mset := Cmd.MSetEx("k", "v").EXAT(minSeconds - 1)
+	hget := Cmd.HGetEx("h", "f").EX(math.MinInt64)
+	hset := Cmd.HSetEx("h", "f", "v").EXAT(math.MaxInt64)
+
+	res := set.Exec(pool)
+	_, _, err := res.Get[string]()
+	check.Require.ErrorIs(t, err, strconv.ErrRange)
+	fields := hget.ExecWithCtx(t.Context(), pool)
+	_, _, err = fields.MGet[string]()
+	check.Require.ErrorIs(t, err, strconv.ErrRange)
+	check.Require.Zero(t, pool.ActiveCount())
+
+	conn, err := pool.GetConn()
+	check.Require.NoError(t, err)
+	defer conn.Close()
+	check.Require.ErrorIs(t, hset.Send(conn), strconv.ErrRange)
+	recv, err := Pipe.Batch(Cmd.Ping(), mset).Send(conn)
+	check.Require.Nil(t, recv)
+	check.Require.ErrorIs(t, err, strconv.ErrRange)
+	check.Require.ErrorContains(t, err, "pipe command 2 (MSETEX)")
+	check.Require.NoError(t, conn.Flush())
+	check.Require.Zero(t, wire.Len())
+
+	// A later expiration replaces the invalid option on the new builder.
+	var recorder _SendRecorder
+	check.Require.NoError(t, set.EX(maxSeconds).Send(&recorder))
+	check.Require.Equal(t, []any{"k", "v", "NX", "EX", int64(maxSeconds)}, recorder.args)
+	check.Require.NoError(t, mset.EXAT(minSeconds).Send(&recorder))
+	check.Require.Equal(t, []any{1, "k", "v", "EXAT", int64(minSeconds)}, recorder.args)
+	check.Require.NoError(t, hget.Persist().Send(&recorder))
+	check.Require.NoError(t, hset.KeepTTL().Send(&recorder))
+	check.Require.ErrorIs(t, set.Send(&recorder), strconv.ErrRange)
+}
+
+// _HotReply supplies one short reply per read so benchmarks exercise the real
+// encoder, connection pool and RESP parser without network latency.
+type _HotReply string
+
+func (r _HotReply) Read(p []byte) (int, error) {
 	if len(p) < len(r) {
 		return 0, io.ErrShortBuffer
 	}
@@ -160,8 +205,8 @@ func (r hotReply) Read(p []byte) (int, error) {
 
 func hotPool(t testing.TB, reply string) *Pool {
 	t.Helper()
-	p, err := DialPool("tcp", "", DialProtocol(RESP2), DialNetDial(func(_, _ string) (net.Conn, error) {
-		return &testConn{Reader: hotReply(reply), Writer: io.Discard}, nil
+	p, err := DialPool("tcp", "", DialProtocol(RESP2), DialFunc(func(_, _ string) (net.Conn, error) {
+		return &_TestConn{Reader: _HotReply(reply), Writer: io.Discard}, nil
 	}))
 	check.Require.NoError(t, err)
 	t.Cleanup(func() { check.Require.NoError(t, p.Close()) })

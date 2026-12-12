@@ -90,16 +90,16 @@ func (m PubSubMsg) Get[T RedisType]() (T, error) {
 	return convertPayload[T](m.Data)
 }
 
-// Subscribe reports a subscription change and the remaining subscription count.
+// PubSubSubscription reports a subscription change and the remaining subscription count.
 // Channel holds the channel or pattern, or is empty for a null channel reply.
-type Subscribe struct {
+type PubSubSubscription struct {
 	Action  string
 	Channel string
 	Count   int
 }
 
 // PubSubKind returns the subscription action.
-func (s Subscribe) PubSubKind() string { return s.Action }
+func (s PubSubSubscription) PubSubKind() string { return s.Action }
 
 // PubSubPong is a response to Ping.
 type PubSubPong struct{ Data string }
@@ -148,7 +148,7 @@ func (p *PubSubReceiver) send(cmd string, channels []string) error {
 	if p.conn == nil {
 		return _ErrNoConn
 	}
-	if err := p.conn.sendWithCtx(p.ctx, command{cmd: cmd, words: channels, info: lookupCmdInfo(cmd)}); err != nil {
+	if err := p.conn.sendWithCtx(p.ctx, _Command{cmd: cmd, words: channels, info: lookupCmdInfo(cmd)}); err != nil {
 		return err
 	}
 	if err := p.conn.flushWithCtx(p.ctx); err != nil {
@@ -173,7 +173,7 @@ func (p *PubSubReceiver) Receive() (PubSubEvent, error) {
 }
 
 func decodePubSubEvent(reply Value) (PubSubEvent, error) {
-	var fields arrayView
+	var fields _ArrayView
 	var err error
 	switch reply.Kind() {
 	case KindPush:
@@ -221,7 +221,7 @@ func decodePubSubEvent(reply Value) (PubSubEvent, error) {
 		if err != nil {
 			return nil, err
 		}
-		return Subscribe{Action: kind, Channel: channel, Count: int(count)}, nil
+		return PubSubSubscription{Action: kind, Channel: channel, Count: int(count)}, nil
 	case "pong":
 		data, err := pubSubField[string](fields, 1)
 		if err != nil {
@@ -233,7 +233,7 @@ func decodePubSubEvent(reply Value) (PubSubEvent, error) {
 	}
 }
 
-func pubSubField[T RedisType](fields arrayView, index int) (T, error) {
+func pubSubField[T RedisType](fields _ArrayView, index int) (T, error) {
 	var zero T
 	field, ok := fields.Get(index)
 	if !ok {

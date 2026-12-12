@@ -8,10 +8,10 @@ import (
 // CmdSet holds the key, value, and options for a SET command. Each option
 // method returns a copy. The last write condition and expiration take effect.
 type CmdSet struct {
-	key   string
-	value any
-	ttl   int64
-	flags cmdFlags
+	key         string
+	value       any
+	expiryValue int64
+	flags       _CmdFlags
 }
 
 // Set prepares a SET command for key and value.
@@ -32,22 +32,28 @@ func (s CmdSet) XX() CmdSet {
 }
 
 // EX sets the expiration in seconds.
-func (s CmdSet) EX(seconds int64) CmdSet { return s.withExpiry(_SetEX, seconds) }
+func (s CmdSet) EX(seconds int64) CmdSet {
+	return s.withExpiry(checkedExpirySeconds(_ExpiryEX, seconds))
+}
 
 // PX sets the expiration in milliseconds.
-func (s CmdSet) PX(milliseconds int64) CmdSet { return s.withExpiry(_SetPX, milliseconds) }
+func (s CmdSet) PX(milliseconds int64) CmdSet { return s.withExpiry(_ExpiryPX, milliseconds) }
 
 // EXAT sets the expiration as a Unix timestamp in seconds.
-func (s CmdSet) EXAT(seconds int64) CmdSet { return s.withExpiry(_SetEXAT, seconds) }
+func (s CmdSet) EXAT(unixSeconds int64) CmdSet {
+	return s.withExpiry(checkedExpirySeconds(_ExpiryEXAT, unixSeconds))
+}
 
 // PXAT sets the expiration as a Unix timestamp in milliseconds.
-func (s CmdSet) PXAT(milliseconds int64) CmdSet { return s.withExpiry(_SetPXAT, milliseconds) }
+func (s CmdSet) PXAT(unixMilliseconds int64) CmdSet {
+	return s.withExpiry(_ExpiryPXAT, unixMilliseconds)
+}
 
 // KeepTTL retains the key's existing expiration.
-func (s CmdSet) KeepTTL() CmdSet { return s.withExpiry(_SetKeepTTL, 0) }
+func (s CmdSet) KeepTTL() CmdSet { return s.withExpiry(_ExpiryKeepTTL, 0) }
 
-func (s CmdSet) withExpiry(option cmdFlags, n int64) CmdSet {
-	s.flags, s.ttl = s.flags&^_SetExpiry|option, n
+func (s CmdSet) withExpiry(option _CmdFlags, value int64) CmdSet {
+	s.flags, s.expiryValue = s.flags&^_SetExpiry|option, value
 	return s
 }
 
@@ -57,16 +63,16 @@ func (s CmdSet) Get() CmdSet {
 	return s
 }
 
-func (s CmdSet) rawCmd() command {
-	return command{cmd: "SET", key: s.key, value: s.value, ttl: s.ttl, flags: _CmdKey | _CmdSet | s.flags}
+func (s CmdSet) rawCmd() _Command {
+	return _Command{cmd: "SET", key: s.key, value: s.value, expiryValue: s.expiryValue, flags: _CmdKey | _CmdSet | s.flags}
 }
 
 func (s CmdSet) Exec(ex Executor) OneRes {
-	return OneRes{cmdReply{base: s.rawCmd().exec(baseCtx(), ex)}}
+	return OneRes{_CmdReply{base: s.rawCmd().exec(baseCtx(), ex)}}
 }
 
 func (s CmdSet) ExecWithCtx(ctx context.Context, ex Executor) OneRes {
-	return OneRes{cmdReply{base: s.rawCmd().exec(ctx, ex)}}
+	return OneRes{_CmdReply{base: s.rawCmd().exec(ctx, ex)}}
 }
 
 func (s CmdSet) Send(conn Conn) error {
@@ -76,55 +82,55 @@ func (s CmdSet) Send(conn Conn) error {
 // Strings.
 
 // CmdGet prepares GET.
-type CmdGet struct{ cmdKey[OneRes] }
+type CmdGet struct{ _BulkCmd[OneRes, _KeyArg] }
 
 // Get prepares GET.
 func (_CmdAPI) Get(key string) CmdGet {
-	return CmdGet{newKeyCmd[OneRes]("GET", key)}
+	return CmdGet{withWriteTo(newKeyCmd[OneRes]("GET", key))}
 }
 
 // CmdGetDel prepares GETDEL.
-type CmdGetDel struct{ cmdKey[OneRes] }
+type CmdGetDel struct{ _BulkCmd[OneRes, _KeyArg] }
 
 func (_CmdAPI) GetDel(key string) CmdGetDel {
-	return CmdGetDel{newKeyCmd[OneRes]("GETDEL", key)}
+	return CmdGetDel{withWriteTo(newKeyCmd[OneRes]("GETDEL", key))}
 }
 
 // CmdGetEx prepares GETEX.
-type CmdGetEx struct{ cmdSpec[OneRes] }
+type CmdGetEx struct{ _BulkCmd[OneRes, _AnyArgs] }
 
 func (_CmdAPI) GetEx(key string, options ...any) CmdGetEx {
-	return CmdGetEx{newCmd[OneRes]("GETEX", cmdArgs([]any{key}, options)...)}
+	return CmdGetEx{withWriteTo(newAnyCmd[OneRes]("GETEX", cmdArgs([]any{key}, options)...))}
 }
 
 // CmdMGet prepares MGET.
-type CmdMGet struct{ cmdStrings[MGetRes] }
+type CmdMGet struct{ _StrCmd[MGetRes] }
 
 func (_CmdAPI) MGet(keys ...string) CmdMGet {
-	return CmdMGet{newStringsCmd[MGetRes]("MGET", keys)}
+	return CmdMGet{newStrCmd[MGetRes]("MGET", keys)}
 }
 
 // CmdMSet prepares MSET.
-type CmdMSet struct{ cmdSpec[OneRes] }
+type CmdMSet struct{ _AnyCmd[OneRes] }
 
 func (_CmdAPI) MSet(pairs ...any) CmdMSet {
-	return CmdMSet{newCmd[OneRes]("MSET", cmdArgs(nil, pairs)...)}
+	return CmdMSet{newAnyCmd[OneRes]("MSET", cmdArgs(nil, pairs)...)}
 }
 
 // CmdMSetNX prepares MSETNX.
-type CmdMSetNX struct{ cmdSpec[OneRes] }
+type CmdMSetNX struct{ _AnyCmd[OneRes] }
 
 func (_CmdAPI) MSetNX(pairs ...any) CmdMSetNX {
-	return CmdMSetNX{newCmd[OneRes]("MSETNX", cmdArgs(nil, pairs)...)}
+	return CmdMSetNX{newAnyCmd[OneRes]("MSETNX", cmdArgs(nil, pairs)...)}
 }
 
 // CmdMSetEx sets multiple keys atomically with an optional shared expiration.
 // Each option returns a copy. The last condition and expiration take effect.
 type CmdMSetEx struct {
-	pairs     []any
-	condition string
-	expiry    string
-	ttl       int64
+	pairs       []any
+	condition   string
+	expiry      _CmdFlags
+	expiryValue int64
 }
 
 // MSetEx accepts alternating keys and values and calculates numkeys from the pairs.
@@ -146,29 +152,38 @@ func (c CmdMSetEx) XX() CmdMSetEx {
 }
 
 // EX sets the expiration in seconds.
-func (c CmdMSetEx) EX(seconds int64) CmdMSetEx { return c.withExpiry("EX", seconds) }
+func (c CmdMSetEx) EX(seconds int64) CmdMSetEx {
+	return c.withExpiry(checkedExpirySeconds(_ExpiryEX, seconds))
+}
 
 // PX sets the expiration in milliseconds.
-func (c CmdMSetEx) PX(milliseconds int64) CmdMSetEx { return c.withExpiry("PX", milliseconds) }
+func (c CmdMSetEx) PX(milliseconds int64) CmdMSetEx { return c.withExpiry(_ExpiryPX, milliseconds) }
 
 // EXAT sets the expiration as a Unix timestamp in seconds.
-func (c CmdMSetEx) EXAT(seconds int64) CmdMSetEx { return c.withExpiry("EXAT", seconds) }
+func (c CmdMSetEx) EXAT(unixSeconds int64) CmdMSetEx {
+	return c.withExpiry(checkedExpirySeconds(_ExpiryEXAT, unixSeconds))
+}
 
 // PXAT sets the expiration as a Unix timestamp in milliseconds.
-func (c CmdMSetEx) PXAT(milliseconds int64) CmdMSetEx { return c.withExpiry("PXAT", milliseconds) }
+func (c CmdMSetEx) PXAT(unixMilliseconds int64) CmdMSetEx {
+	return c.withExpiry(_ExpiryPXAT, unixMilliseconds)
+}
 
 // KeepTTL retains the existing expiration of each key.
-func (c CmdMSetEx) KeepTTL() CmdMSetEx { return c.withExpiry("KEEPTTL", 0) }
+func (c CmdMSetEx) KeepTTL() CmdMSetEx { return c.withExpiry(_ExpiryKeepTTL, 0) }
 
-func (c CmdMSetEx) withExpiry(option string, ttl int64) CmdMSetEx {
-	c.expiry, c.ttl = option, ttl
+func (c CmdMSetEx) withExpiry(option _CmdFlags, value int64) CmdMSetEx {
+	c.expiry, c.expiryValue = option, value
 	return c
 }
 
-func (c CmdMSetEx) rawCmd() command {
+func (c CmdMSetEx) rawCmd() _Command {
+	if c.expiry == _ExpiryOverflow {
+		return _Command{cmd: "MSETEX", flags: _ExpiryOverflow}
+	}
 	if len(c.pairs)%2 != 0 {
 		// A trailing key could be interpreted as an option. Send invalid arity instead.
-		return command{cmd: "MSETEX"}
+		return _Command{cmd: "MSETEX"}
 	}
 	args := make([]any, 1, 1+len(c.pairs)+3)
 	args[0] = len(c.pairs) / 2
@@ -176,23 +191,18 @@ func (c CmdMSetEx) rawCmd() command {
 	if c.condition != "" {
 		args = append(args, c.condition)
 	}
-	if c.expiry != "" {
-		args = append(args, c.expiry)
-		if c.expiry != "KEEPTTL" {
-			args = append(args, c.ttl)
-		}
-	}
+	args = appendExpiry(args, c.expiry, c.expiryValue)
 	return rawCommand("MSETEX", args...)
 }
 
 // Exec returns 1 when all keys were written and 0 when the condition failed.
 func (c CmdMSetEx) Exec(ex Executor) OneRes {
-	return OneRes{cmdReply{base: c.rawCmd().exec(baseCtx(), ex)}}
+	return OneRes{_CmdReply{base: c.rawCmd().exec(baseCtx(), ex)}}
 }
 
 // ExecWithCtx executes the command with cancellation.
 func (c CmdMSetEx) ExecWithCtx(ctx context.Context, ex Executor) OneRes {
-	return OneRes{cmdReply{base: c.rawCmd().exec(ctx, ex)}}
+	return OneRes{_CmdReply{base: c.rawCmd().exec(ctx, ex)}}
 }
 
 // Send writes the command to the connection's output buffer.
@@ -201,64 +211,64 @@ func (c CmdMSetEx) Send(conn Conn) error {
 }
 
 // CmdIncr prepares INCR.
-type CmdIncr struct{ cmdKey[OneRes] }
+type CmdIncr struct{ _KeyCmd[OneRes] }
 
 func (_CmdAPI) Incr(key string) CmdIncr {
 	return CmdIncr{newKeyCmd[OneRes]("INCR", key)}
 }
 
 // CmdIncrBy prepares INCRBY.
-type CmdIncrBy struct{ cmdSpec[OneRes] }
+type CmdIncrBy struct{ _AnyCmd[OneRes] }
 
 func (_CmdAPI) IncrBy(key string, amount int64) CmdIncrBy {
-	return CmdIncrBy{newCmd[OneRes]("INCRBY", key, amount)}
+	return CmdIncrBy{newAnyCmd[OneRes]("INCRBY", key, amount)}
 }
 
 // CmdIncrByFloat prepares INCRBYFLOAT.
-type CmdIncrByFloat struct{ cmdSpec[OneRes] }
+type CmdIncrByFloat struct{ _AnyCmd[OneRes] }
 
 func (_CmdAPI) IncrByFloat(key string, amount float64) CmdIncrByFloat {
-	return CmdIncrByFloat{newCmd[OneRes]("INCRBYFLOAT", key, amount)}
+	return CmdIncrByFloat{newAnyCmd[OneRes]("INCRBYFLOAT", key, amount)}
 }
 
 // CmdDecr prepares DECR.
-type CmdDecr struct{ cmdKey[OneRes] }
+type CmdDecr struct{ _KeyCmd[OneRes] }
 
 func (_CmdAPI) Decr(key string) CmdDecr {
 	return CmdDecr{newKeyCmd[OneRes]("DECR", key)}
 }
 
 // CmdDecrBy prepares DECRBY.
-type CmdDecrBy struct{ cmdSpec[OneRes] }
+type CmdDecrBy struct{ _AnyCmd[OneRes] }
 
 func (_CmdAPI) DecrBy(key string, amount int64) CmdDecrBy {
-	return CmdDecrBy{newCmd[OneRes]("DECRBY", key, amount)}
+	return CmdDecrBy{newAnyCmd[OneRes]("DECRBY", key, amount)}
 }
 
 // CmdAppend prepares APPEND.
-type CmdAppend struct{ cmdSpec[OneRes] }
+type CmdAppend struct{ _AnyCmd[OneRes] }
 
 func (_CmdAPI) Append(key string, value any) CmdAppend {
-	return CmdAppend{newCmd[OneRes]("APPEND", key, value)}
+	return CmdAppend{newAnyCmd[OneRes]("APPEND", key, value)}
 }
 
 // CmdStrLen prepares STRLEN.
-type CmdStrLen struct{ cmdKey[OneRes] }
+type CmdStrLen struct{ _KeyCmd[OneRes] }
 
 func (_CmdAPI) StrLen(key string) CmdStrLen {
 	return CmdStrLen{newKeyCmd[OneRes]("STRLEN", key)}
 }
 
 // CmdGetRange prepares GETRANGE.
-type CmdGetRange struct{ cmdSpec[OneRes] }
+type CmdGetRange struct{ _BulkCmd[OneRes, _AnyArgs] }
 
 func (_CmdAPI) GetRange(key string, start, stop int64) CmdGetRange {
-	return CmdGetRange{newCmd[OneRes]("GETRANGE", key, start, stop)}
+	return CmdGetRange{withWriteTo(newAnyCmd[OneRes]("GETRANGE", key, start, stop))}
 }
 
 // CmdSetRange prepares SETRANGE.
-type CmdSetRange struct{ cmdSpec[OneRes] }
+type CmdSetRange struct{ _AnyCmd[OneRes] }
 
 func (_CmdAPI) SetRange(key string, offset int64, value any) CmdSetRange {
-	return CmdSetRange{newCmd[OneRes]("SETRANGE", key, offset, value)}
+	return CmdSetRange{newAnyCmd[OneRes]("SETRANGE", key, offset, value)}
 }

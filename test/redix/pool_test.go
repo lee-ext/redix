@@ -36,22 +36,22 @@ const (
 	_TestGoRoutines = 10
 )
 
-type poolTestConn struct {
-	d   *poolDialer
+type _PoolTestConn struct {
+	d   *_PoolDialer
 	err error
-	connWithCtx
+	_ConnWithCtx
 }
 
-func (c *poolTestConn) Close() error {
+func (c *_PoolTestConn) Close() error {
 	c.d.mu.Lock()
 	c.d.open -= 1
 	c.d.mu.Unlock()
-	return c.connWithCtx.Close()
+	return c._ConnWithCtx.Close()
 }
 
-func (c *poolTestConn) Err() error { return c.err }
+func (c *_PoolTestConn) Err() error { return c.err }
 
-func (c *poolTestConn) doCommand(ctx context.Context, q command) (Value, error) {
+func (c *_PoolTestConn) doCommand(ctx context.Context, q _Command) (Value, error) {
 	if q.cmd == "ERR" {
 		c.err = q.args[0].(error)
 		q = rawCommand("PING")
@@ -59,28 +59,28 @@ func (c *poolTestConn) doCommand(ctx context.Context, q command) (Value, error) 
 	if q.cmd != "" {
 		c.d.commands = append(c.d.commands, q.cmd)
 	}
-	return c.connWithCtx.doCommand(ctx, q)
+	return c._ConnWithCtx.doCommand(ctx, q)
 }
 
-func (c *poolTestConn) sendWithCtx(ctx context.Context, q command) error {
+func (c *_PoolTestConn) sendWithCtx(ctx context.Context, q _Command) error {
 	c.d.commands = append(c.d.commands, q.cmd)
-	return c.connWithCtx.sendWithCtx(ctx, q)
+	return c._ConnWithCtx.sendWithCtx(ctx, q)
 }
 
-func (c *poolTestConn) Do(cmd string, args ...any) (Value, error) {
+func (c *_PoolTestConn) Do(cmd string, args ...any) (Value, error) {
 	return c.doCommand(baseCtx(), rawCommand(cmd, args...))
 }
 
-func (c *poolTestConn) DoCtx(ctx context.Context, cmd string, args ...any) (Value, error) {
+func (c *_PoolTestConn) DoWithCtx(ctx context.Context, cmd string, args ...any) (Value, error) {
 	return c.doCommand(ctx, rawCommand(cmd, args...))
 }
 
-func (c *poolTestConn) Send(cmd string, args ...any) error {
+func (c *_PoolTestConn) Send(cmd string, args ...any) error {
 	c.d.commands = append(c.d.commands, cmd)
-	return c.connWithCtx.Send(cmd, args...)
+	return c._ConnWithCtx.Send(cmd, args...)
 }
 
-type poolDialer struct {
+type _PoolDialer struct {
 	mu       sync.Mutex
 	t        *testing.T
 	dialed   int
@@ -89,7 +89,7 @@ type poolDialer struct {
 	dialErr  error
 }
 
-func (d *poolDialer) dialCtx(ctx context.Context) (connWithCtx, error) {
+func (d *_PoolDialer) dialWithCtx(ctx context.Context) (_ConnWithCtx, error) {
 	d.mu.Lock()
 	d.dialed += 1
 	dialErr := d.dialErr
@@ -97,19 +97,19 @@ func (d *poolDialer) dialCtx(ctx context.Context) (connWithCtx, error) {
 	if dialErr != nil {
 		return nil, d.dialErr
 	}
-	c, err := DialDefaultServerCtx(ctx)
+	c, err := DialDefaultServerWithCtx(ctx)
 	if err != nil {
 		return nil, err
 	}
 	d.mu.Lock()
 	d.open += 1
 	d.mu.Unlock()
-	return &poolTestConn{d: d, connWithCtx: c}, nil
+	return &_PoolTestConn{d: d, _ConnWithCtx: c}, nil
 }
 
 func TestPoolPipeline(t *testing.T) {
-	d := poolDialer{t: t}
-	pool := &Pool{MaxIdle: 1, MaxActive: 1, dialCtxFn: d.dialCtx}
+	d := _PoolDialer{t: t}
+	pool := &Pool{MaxIdle: 1, MaxActive: 1, dialFunc: d.dialWithCtx}
 	t.Cleanup(func() { check.Require.NoError(t, pool.Close()) })
 	conn := getPoolConn(pool)
 	t.Cleanup(conn.Close)
@@ -156,8 +156,8 @@ func TestPoolGetConn(t *testing.T) {
 	res := Cmd.Raw("PING").Exec(nil)
 	check.Require.ErrorIs(t, res.Err(), _ErrNoConn)
 
-	d := poolDialer{t: t}
-	pool := &Pool{MaxIdle: 1, MaxActive: 1, dialCtxFn: d.dialCtx}
+	d := _PoolDialer{t: t}
+	pool := &Pool{MaxIdle: 1, MaxActive: 1, dialFunc: d.dialWithCtx}
 	t.Cleanup(func() { check.Require.NoError(t, pool.Close()) })
 
 	conn := getPoolConn(pool)
@@ -213,7 +213,7 @@ func TestPoolRejectsUnusableDial(t *testing.T) {
 	pool := &Pool{
 		MaxActive: 1,
 		Wait:      true,
-		dialCtxFn: func(context.Context) (connWithCtx, error) { return errorConn{wantErr}, nil },
+		dialFunc:  func(context.Context) (_ConnWithCtx, error) { return _ErrorConn{wantErr}, nil },
 	}
 	t.Cleanup(func() { check.Require.NoError(t, pool.Close()) })
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
@@ -224,7 +224,7 @@ func TestPoolRejectsUnusableDial(t *testing.T) {
 	check.Require.ErrorIs(t, query.Err(), wantErr)
 	check.Require.Zero(t, pool.ActiveCount())
 
-	pool.dialCtxFn = func(context.Context) (connWithCtx, error) { return newConn(&testConn{}, RESP2, 0, 0), nil }
+	pool.dialFunc = func(context.Context) (_ConnWithCtx, error) { return newConn(&_TestConn{}, RESP2, 0, 0), nil }
 	query, err = pool.GetConnWithCtx(ctx)
 	check.Require.NoError(t, err)
 	query.Close()
@@ -232,8 +232,8 @@ func TestPoolRejectsUnusableDial(t *testing.T) {
 
 func TestPoolContextualConnections(t *testing.T) {
 	pool := &Pool{
-		MaxIdle:   3,
-		dialCtxFn: func(context.Context) (connWithCtx, error) { return newConn(&testConn{}, RESP2, 0, 0), nil },
+		MaxIdle:  3,
+		dialFunc: func(context.Context) (_ConnWithCtx, error) { return newConn(&_TestConn{}, RESP2, 0, 0), nil },
 	}
 	t.Cleanup(func() { check.Require.NoError(t, pool.Close()) })
 	ctx, cancel := context.WithCancel(t.Context())
@@ -264,7 +264,7 @@ func TestPoolCloseUnblocksBorrow(t *testing.T) {
 		pool := &Pool{
 			MaxActive: 1,
 			Wait:      true,
-			dialCtxFn: func(context.Context) (connWithCtx, error) { return newConn(&testConn{}, RESP2, 0, 0), nil },
+			dialFunc:  func(context.Context) (_ConnWithCtx, error) { return newConn(&_TestConn{}, RESP2, 0, 0), nil },
 		}
 		query := getPoolConn(pool)
 		defer query.Close()
@@ -281,12 +281,12 @@ func TestPoolCloseUnblocksBorrow(t *testing.T) {
 	})
 }
 
-func (d *poolDialer) check(msg string, p *Pool, dialed, open, inuse int) {
+func (d *_PoolDialer) check(msg string, p *Pool, dialed, open, inuse int) {
 	d.t.Helper()
 	d.checkAll(msg, p, dialed, open, inuse, 0, 0)
 }
 
-func (d *poolDialer) checkAll(msg string, p *Pool, dialed, open, inuse int, waitCountMax int64, waitDurationMax time.Duration) {
+func (d *_PoolDialer) checkAll(msg string, p *Pool, dialed, open, inuse int, waitCountMax int64, waitDurationMax time.Duration) {
 	d.t.Helper()
 
 	d.mu.Lock()
@@ -325,10 +325,10 @@ func (d *poolDialer) checkAll(msg string, p *Pool, dialed, open, inuse int, wait
 }
 
 func TestPoolReuse(t *testing.T) {
-	d := poolDialer{t: t}
+	d := _PoolDialer{t: t}
 	p := &Pool{
-		MaxIdle:   2,
-		dialCtxFn: d.dialCtx,
+		MaxIdle:  2,
+		dialFunc: d.dialWithCtx,
 	}
 
 	for i := 0; i < 10; i++ {
@@ -338,8 +338,8 @@ func TestPoolReuse(t *testing.T) {
 		c2 := getPoolConn(p)
 		_, err = c2.exec(baseCtx(), rawCommand("PING"))
 		check.Require.NoError(t, err)
-		check.Require.NoError(t, c1.(*activeConn).close())
-		check.Require.NoError(t, c2.(*activeConn).close())
+		check.Require.NoError(t, c1.(*_ActiveConn).close())
+		check.Require.NoError(t, c2.(*_ActiveConn).close())
 	}
 
 	d.check("before close", p, 2, 2, 0)
@@ -410,7 +410,7 @@ func TestPoolDiscardsRenamedClient(t *testing.T) {
 
 func TestPoolDrainsPendingRepliesBeforeReset(t *testing.T) {
 	const push = "|0\r\n>2\r\n+invalidate\r\n*1\r\n+key\r\n"
-	body := strings.Repeat("x", 3*_RespBlockSize)
+	body := strings.Repeat("x", 3*_RESPBlockSize)
 	first := fmt.Sprintf("$%d\r\n%s\r\n", len(body), body)
 	for _, tc := range []struct {
 		name     string
@@ -425,11 +425,11 @@ func TestPoolDrainsPendingRepliesBeforeReset(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			wire := first + tc.push + "-ERR previous command\r\n" + tc.reset + "+PONG\r\n"
-			raw := newConn(&testConn{Reader: strings.NewReader(wire), Writer: io.Discard}, tc.protocol, 0, 0)
+			raw := newConn(&_TestConn{Reader: strings.NewReader(wire), Writer: io.Discard}, tc.protocol, 0, 0)
 			defer raw.Close()
 			check.Require.NoError(t, raw.Send("GET", "key"))
 			check.Require.NoError(t, raw.Send("GET", "other"))
-			active := activeConn{state: _ConnWatchState}
+			active := _ActiveConn{state: _ConnWatchState}
 			err := active.reset(raw)
 			check.Require.ErrorIs(t, err, tc.wantErr)
 			reply, err := raw.Do("PING")
@@ -440,10 +440,10 @@ func TestPoolDrainsPendingRepliesBeforeReset(t *testing.T) {
 }
 
 func TestPoolMaxIdle(t *testing.T) {
-	d := poolDialer{t: t}
+	d := _PoolDialer{t: t}
 	p := &Pool{
-		MaxIdle:   2,
-		dialCtxFn: d.dialCtx,
+		MaxIdle:  2,
+		dialFunc: d.dialWithCtx,
 	}
 	defer p.Close()
 
@@ -457,9 +457,9 @@ func TestPoolMaxIdle(t *testing.T) {
 		c3 := getPoolConn(p)
 		_, err = c3.exec(baseCtx(), rawCommand("PING"))
 		check.Require.NoError(t, err)
-		check.Require.NoError(t, c1.(*activeConn).close())
-		check.Require.NoError(t, c2.(*activeConn).close())
-		check.Require.NoError(t, c3.(*activeConn).close())
+		check.Require.NoError(t, c1.(*_ActiveConn).close())
+		check.Require.NoError(t, c2.(*_ActiveConn).close())
+		check.Require.NoError(t, c3.(*_ActiveConn).close())
 	}
 	d.check("before close", p, 12, 2, 0)
 	p.Close()
@@ -467,10 +467,10 @@ func TestPoolMaxIdle(t *testing.T) {
 }
 
 func TestPoolError(t *testing.T) {
-	d := poolDialer{t: t}
+	d := _PoolDialer{t: t}
 	p := &Pool{
-		MaxIdle:   2,
-		dialCtxFn: d.dialCtx,
+		MaxIdle:  2,
+		dialFunc: d.dialWithCtx,
 	}
 	defer p.Close()
 
@@ -491,10 +491,10 @@ func TestPoolError(t *testing.T) {
 }
 
 func TestPoolClose(t *testing.T) {
-	d := poolDialer{t: t}
+	d := _PoolDialer{t: t}
 	p := &Pool{
-		MaxIdle:   2,
-		dialCtxFn: d.dialCtx,
+		MaxIdle:  2,
+		dialFunc: d.dialWithCtx,
 	}
 	defer p.Close()
 
@@ -535,11 +535,11 @@ func TestPoolClose(t *testing.T) {
 }
 
 func TestPoolClosedConn(t *testing.T) {
-	d := poolDialer{t: t}
+	d := _PoolDialer{t: t}
 	p := &Pool{
 		MaxIdle:     2,
 		IdleTimeout: 300 * time.Second,
-		dialCtxFn:   d.dialCtx,
+		dialFunc:    d.dialWithCtx,
 	}
 	defer p.Close()
 	c := getPoolConn(p)
@@ -565,11 +565,11 @@ func TestPoolClosedConn(t *testing.T) {
 }
 
 func TestPoolIdleTimeout(t *testing.T) {
-	d := poolDialer{t: t}
+	d := _PoolDialer{t: t}
 	p := &Pool{
 		MaxIdle:     2,
 		IdleTimeout: 300 * time.Second,
-		dialCtxFn:   d.dialCtx,
+		dialFunc:    d.dialWithCtx,
 	}
 	defer p.Close()
 
@@ -595,11 +595,11 @@ func TestPoolIdleTimeout(t *testing.T) {
 }
 
 func TestPoolMaxLifetime(t *testing.T) {
-	d := poolDialer{t: t}
+	d := _PoolDialer{t: t}
 	p := &Pool{
 		MaxIdle:         2,
 		MaxConnLifetime: 300 * time.Second,
-		dialCtxFn:       d.dialCtx,
+		dialFunc:        d.dialWithCtx,
 	}
 	defer p.Close()
 
@@ -624,9 +624,9 @@ func TestPoolMaxLifetime(t *testing.T) {
 	d.check("2", p, 2, 1, 0)
 }
 
-func TestPoolConcurrenSendReceive(t *testing.T) {
+func TestPoolConcurrentSendReceive(t *testing.T) {
 	p := &Pool{
-		dialCtxFn: func(ctx context.Context) (connWithCtx, error) { return DialDefaultServerCtx(ctx) },
+		dialFunc: func(ctx context.Context) (_ConnWithCtx, error) { return DialDefaultServerWithCtx(ctx) },
 	}
 	defer p.Close()
 
@@ -644,7 +644,7 @@ func TestPoolConcurrenSendReceive(t *testing.T) {
 	}
 	_, err = c.exec(baseCtx(), rawCommand(""))
 	if err != nil {
-		t.Fatalf("Do() returned error %v", err)
+		t.Fatalf("exec() returned error %v", err)
 	}
 	c.Close()
 }
@@ -665,8 +665,8 @@ func TestPoolBorrowCheck(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			d := poolDialer{t: t}
-			p := &Pool{MaxIdle: 2, dialCtxFn: d.dialCtx}
+			d := _PoolDialer{t: t}
+			p := &Pool{MaxIdle: 2, dialFunc: d.dialWithCtx}
 			defer p.Close()
 
 			start := time.Now()
@@ -686,7 +686,7 @@ func TestPoolBorrowCheck(t *testing.T) {
 				return err
 			}
 			if tc.withCtx {
-				p.TestOnBorrowCtx = func(borrowCtx context.Context, c Conn, idleSince time.Time) error {
+				p.TestOnBorrowWithCtx = func(borrowCtx context.Context, c Conn, idleSince time.Time) error {
 					check.Require.Equal(t, ctx, borrowCtx)
 					return checkBorrow(borrowCtx, c, idleSince)
 				}
@@ -712,15 +712,15 @@ func TestPoolBorrowCheck(t *testing.T) {
 	t.Run("cancel during health check", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		d := poolDialer{t: t}
-		p := &Pool{MaxIdle: 1, dialCtxFn: d.dialCtx}
+		d := _PoolDialer{t: t}
+		p := &Pool{MaxIdle: 1, dialFunc: d.dialWithCtx}
 		defer p.Close()
 
 		conn, err := p.GetConnWithCtx(ctx)
 		check.Require.NoError(t, err)
 		conn.Close()
 
-		p.TestOnBorrowCtx = func(ctx context.Context, c Conn, _ time.Time) error {
+		p.TestOnBorrowWithCtx = func(ctx context.Context, c Conn, _ time.Time) error {
 			cancel()
 			pingRes := Cmd.Raw("PING").ExecWithCtx(ctx, c)
 			err := pingRes.Err()
@@ -734,11 +734,11 @@ func TestPoolBorrowCheck(t *testing.T) {
 }
 
 func TestPoolMaxActive(t *testing.T) {
-	d := poolDialer{t: t}
+	d := _PoolDialer{t: t}
 	p := &Pool{
 		MaxIdle:   2,
 		MaxActive: 2,
-		dialCtxFn: d.dialCtx,
+		dialFunc:  d.dialWithCtx,
 	}
 	defer p.Close()
 
@@ -771,12 +771,12 @@ func TestPoolMaxActive(t *testing.T) {
 }
 
 func TestPoolWaitStats(t *testing.T) {
-	d := poolDialer{t: t}
+	d := _PoolDialer{t: t}
 	p := &Pool{
 		Wait:      true,
 		MaxIdle:   2,
 		MaxActive: 2,
-		dialCtxFn: d.dialCtx,
+		dialFunc:  d.dialWithCtx,
 	}
 	defer p.Close()
 
@@ -804,11 +804,11 @@ func TestPoolWaitStats(t *testing.T) {
 }
 
 func TestPoolMonitorCleanup(t *testing.T) {
-	d := poolDialer{t: t}
+	d := _PoolDialer{t: t}
 	p := &Pool{
 		MaxIdle:   2,
 		MaxActive: 2,
-		dialCtxFn: d.dialCtx,
+		dialFunc:  d.dialWithCtx,
 	}
 	defer p.Close()
 
@@ -820,11 +820,11 @@ func TestPoolMonitorCleanup(t *testing.T) {
 }
 
 func TestPoolPubSubCleanup(t *testing.T) {
-	d := poolDialer{t: t}
+	d := _PoolDialer{t: t}
 	p := &Pool{
 		MaxIdle:   2,
 		MaxActive: 2,
-		dialCtxFn: d.dialCtx,
+		dialFunc:  d.dialWithCtx,
 	}
 	defer p.Close()
 
@@ -850,11 +850,11 @@ func TestPoolPubSubCleanup(t *testing.T) {
 }
 
 func TestPoolTransactionCleanup(t *testing.T) {
-	d := poolDialer{t: t}
+	d := _PoolDialer{t: t}
 	p := &Pool{
 		MaxIdle:   2,
 		MaxActive: 2,
-		dialCtxFn: d.dialCtx,
+		dialFunc:  d.dialWithCtx,
 	}
 	defer p.Close()
 
@@ -950,12 +950,12 @@ func startGoroutines(p *Pool, cmd string, args ...any) chan error {
 	return errs
 }
 
-func TestWaitPool(t *testing.T) {
-	d := poolDialer{t: t}
+func TestPoolWait(t *testing.T) {
+	d := _PoolDialer{t: t}
 	p := &Pool{
 		MaxIdle:   1,
 		MaxActive: 1,
-		dialCtxFn: d.dialCtx,
+		dialFunc:  d.dialWithCtx,
 		Wait:      true,
 	}
 	defer p.Close()
@@ -979,12 +979,12 @@ func TestWaitPool(t *testing.T) {
 	d.checkAll("done", p, 1, 1, 0, _TestGoRoutines, time.Since(start)*_TestGoRoutines)
 }
 
-func TestWaitPoolClose(t *testing.T) {
-	d := poolDialer{t: t}
+func TestPoolWaitClose(t *testing.T) {
+	d := _PoolDialer{t: t}
 	p := &Pool{
 		MaxIdle:   1,
 		MaxActive: 1,
-		dialCtxFn: d.dialCtx,
+		dialFunc:  d.dialWithCtx,
 		Wait:      true,
 	}
 	defer p.Close()
@@ -1015,13 +1015,13 @@ func TestWaitPoolClose(t *testing.T) {
 	d.checkAll("done", p, 1, 0, 0, _TestGoRoutines, time.Since(start)*_TestGoRoutines)
 }
 
-func TestWaitPoolCommandError(t *testing.T) {
+func TestPoolWaitCommandError(t *testing.T) {
 	testErr := errors.New("test")
-	d := poolDialer{t: t}
+	d := _PoolDialer{t: t}
 	p := &Pool{
 		MaxIdle:   1,
 		MaxActive: 1,
-		dialCtxFn: d.dialCtx,
+		dialFunc:  d.dialWithCtx,
 		Wait:      true,
 	}
 	defer p.Close()
@@ -1045,13 +1045,13 @@ func TestWaitPoolCommandError(t *testing.T) {
 	d.checkAll("done", p, cap(errs), 0, 0, _TestGoRoutines, time.Since(start)*_TestGoRoutines)
 }
 
-func TestWaitPoolDialError(t *testing.T) {
+func TestPoolWaitDialError(t *testing.T) {
 	testErr := errors.New("test")
-	d := poolDialer{t: t}
+	d := _PoolDialer{t: t}
 	p := &Pool{
 		MaxIdle:   1,
 		MaxActive: 1,
-		dialCtxFn: d.dialCtx,
+		dialFunc:  d.dialWithCtx,
 		Wait:      true,
 	}
 	defer p.Close()
@@ -1096,15 +1096,15 @@ func TestWaitPoolDialError(t *testing.T) {
 // TestOnBorrow fails, we must reacquire the lock and continue iteration. This
 // test ensures that iteration will work correctly if multiple threads are
 // iterating simultaneously.
-func TestLocking_TestOnBorrowFails_PoolDoesntCrash(t *testing.T) {
+func TestPoolConcurrentBorrowCheckFailures(t *testing.T) {
 	const count = 100
 
 	// First we'll Create a pool where the pilfering of idle connections fails.
-	d := poolDialer{t: t}
+	d := _PoolDialer{t: t}
 	p := &Pool{
 		MaxIdle:   count,
 		MaxActive: count,
-		dialCtxFn: d.dialCtx,
+		dialFunc:  d.dialWithCtx,
 		TestOnBorrow: func(Conn, time.Time) error {
 			return errors.New("No way back into the real world.")
 		},
@@ -1141,7 +1141,7 @@ func TestLocking_TestOnBorrowFails_PoolDoesntCrash(t *testing.T) {
 
 func BenchmarkPoolGet(b *testing.B) {
 
-	p := Pool{dialCtxFn: func(ctx context.Context) (connWithCtx, error) { return DialDefaultServerCtx(ctx) }, MaxIdle: 2}
+	p := Pool{dialFunc: func(ctx context.Context) (_ConnWithCtx, error) { return DialDefaultServerWithCtx(ctx) }, MaxIdle: 2}
 	c := getPoolConn(&p)
 	if err := c.Err(); err != nil {
 		b.Fatal(err)
@@ -1157,7 +1157,7 @@ func BenchmarkPoolGet(b *testing.B) {
 
 func BenchmarkPoolGetErr(b *testing.B) {
 
-	p := Pool{dialCtxFn: func(ctx context.Context) (connWithCtx, error) { return DialDefaultServerCtx(ctx) }, MaxIdle: 2}
+	p := Pool{dialFunc: func(ctx context.Context) (_ConnWithCtx, error) { return DialDefaultServerWithCtx(ctx) }, MaxIdle: 2}
 	c := getPoolConn(&p)
 	if err := c.Err(); err != nil {
 		b.Fatal(err)
@@ -1176,7 +1176,7 @@ func BenchmarkPoolGetErr(b *testing.B) {
 
 func BenchmarkPoolGetPing(b *testing.B) {
 
-	p := Pool{dialCtxFn: func(ctx context.Context) (connWithCtx, error) { return DialDefaultServerCtx(ctx) }, MaxIdle: 2}
+	p := Pool{dialFunc: func(ctx context.Context) (_ConnWithCtx, error) { return DialDefaultServerWithCtx(ctx) }, MaxIdle: 2}
 	c := getPoolConn(&p)
 	if err := c.Err(); err != nil {
 		b.Fatal(err)
@@ -1193,9 +1193,9 @@ func BenchmarkPoolGetPing(b *testing.B) {
 	}
 }
 
-func TestWaitPoolExpiredContext(t *testing.T) {
-	d := poolDialer{t: t}
-	p := &Pool{MaxIdle: 1, MaxActive: 1, Wait: true, dialCtxFn: d.dialCtx}
+func TestPoolWaitExpiredContext(t *testing.T) {
+	d := _PoolDialer{t: t}
+	p := &Pool{MaxIdle: 1, MaxActive: 1, Wait: true, dialFunc: d.dialWithCtx}
 	defer p.Close()
 
 	expired, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
@@ -1209,16 +1209,16 @@ func TestWaitPoolExpiredContext(t *testing.T) {
 	d.check("after borrowing", p, 1, 1, 0)
 }
 
-func TestPoolGetConn_DialCtx(t *testing.T) {
+func TestPoolGetConnUsesDialFuncWithCtx(t *testing.T) {
 	var isPassed bool
 	f := func(ctx context.Context, network, addr string) (net.Conn, error) {
 		isPassed = true
-		return &testConn{}, nil
+		return &_TestConn{}, nil
 	}
 
 	p := &Pool{
-		dialCtxFn: func(ctx context.Context) (connWithCtx, error) {
-			return dialCtx(ctx, "", "", DialProtocol(RESP2), DialCtxFunc(f))
+		dialFunc: func(ctx context.Context) (_ConnWithCtx, error) {
+			return dialWithCtx(ctx, "", "", DialProtocol(RESP2), DialFuncWithCtx(f))
 		},
 	}
 	defer p.Close()
@@ -1228,18 +1228,18 @@ func TestPoolGetConn_DialCtx(t *testing.T) {
 	}
 
 	if !isPassed {
-		t.Fatal("DialCtxFunc not passed")
+		t.Fatal("DialFuncWithCtx not passed")
 	}
 }
 
-func TestPoolGetConn_DialCtx_CanceledCtx(t *testing.T) {
+func TestPoolGetConnWithCanceledContext(t *testing.T) {
 	addr, err := DefaultServerAddr()
 	if err != nil {
 		t.Fatalf("DefaultServerAddr returned %v", err)
 	}
 
 	p := &Pool{
-		dialCtxFn: func(ctx context.Context) (connWithCtx, error) { return dialCtx(ctx, "tcp", addr) },
+		dialFunc: func(ctx context.Context) (_ConnWithCtx, error) { return dialWithCtx(ctx, "tcp", addr) },
 	}
 	defer p.Close()
 
@@ -1247,11 +1247,11 @@ func TestPoolGetConn_DialCtx_CanceledCtx(t *testing.T) {
 	cancel()
 
 	if _, err := p.GetConnWithCtx(ctx); err == nil {
-		t.Fatalf("GetConn returned nil, expect error")
+		t.Fatalf("GetConnWithCtx returned nil, expect error")
 	}
 }
 
-func TestWaitPoolGetCanceledContext(t *testing.T) {
+func TestPoolWaitGetCanceledContext(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		idle bool
@@ -1260,8 +1260,8 @@ func TestWaitPoolGetCanceledContext(t *testing.T) {
 		{"idle connection", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			d := poolDialer{t: t}
-			p := &Pool{MaxIdle: 1, MaxActive: 1, Wait: true, dialCtxFn: d.dialCtx}
+			d := _PoolDialer{t: t}
+			p := &Pool{MaxIdle: 1, MaxActive: 1, Wait: true, dialFunc: d.dialWithCtx}
 			defer p.Close()
 
 			conn, err := p.GetConnWithCtx(t.Context())
@@ -1279,7 +1279,7 @@ func TestWaitPoolGetCanceledContext(t *testing.T) {
 	}
 }
 
-func TestWaitPoolGetAfterClose(t *testing.T) {
+func TestPoolWaitGetAfterClose(t *testing.T) {
 	p := &Pool{MaxIdle: 1, MaxActive: 1, Wait: true}
 	check.Require.NoError(t, p.Close())
 	_, err := p.GetConnWithCtx(t.Context())

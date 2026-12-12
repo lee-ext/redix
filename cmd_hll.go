@@ -1,26 +1,24 @@
 package redix
 
 // CmdPFAdd prepares PFADD.
-type CmdPFAdd struct{ cmdSpec[OneRes] }
+type CmdPFAdd struct{ _AnyCmd[OneRes] }
 
+// PFAdd prepares PFADD. The result reports whether the HyperLogLog changed.
 func (_CmdAPI) PFAdd(key string, elements ...any) CmdPFAdd {
-	return CmdPFAdd{newCmd[OneRes]("PFADD", cmdArgs([]any{key}, elements)...)}
+	return CmdPFAdd{newAnyCmd[OneRes]("PFADD", cmdArgs([]any{key}, elements)...)}
 }
-
-// Exec reports whether Redis updated the HyperLogLog.
 
 // CmdPFCount prepares PFCOUNT.
-type CmdPFCount struct{ cmdStrings[OneRes] }
+type CmdPFCount struct{ _StrCmd[OneRes] }
 
+// PFCount prepares PFCOUNT. The result estimates the cardinality of the union.
 func (_CmdAPI) PFCount(keys ...string) CmdPFCount {
-	return CmdPFCount{newStringsCmd[OneRes]("PFCOUNT", keys)}
+	return CmdPFCount{newStrCmd[OneRes]("PFCOUNT", keys)}
 }
 
-// Exec returns the estimated cardinality of the union.
-
 // CmdPFMerge prepares PFMERGE.
-type CmdPFMerge struct{ cmdStrings[OneRes] }
+type CmdPFMerge struct{ _StrCmd[OneRes] }
 
 func (_CmdAPI) PFMerge(destination string, sources ...string) CmdPFMerge {
-	return CmdPFMerge{newKeyStringsCmd[OneRes]("PFMERGE", destination, sources...)}
+	return CmdPFMerge{newKeyStrCmd[OneRes]("PFMERGE", destination, sources...)}
 }

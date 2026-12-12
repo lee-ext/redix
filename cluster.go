@@ -108,7 +108,7 @@ func (c *Cluster) reportBackgroundError(source BgErrorSrc, err error) {
 	}
 }
 
-func (c *Cluster) getConnForAddr(ctx context.Context, addr string) (*activeConn, error) {
+func (c *Cluster) getConnForAddr(ctx context.Context, addr string) (*_ActiveConn, error) {
 	c.mu.RLock()
 	p, err := c.pools[addr], c.err
 	c.mu.RUnlock()
@@ -152,7 +152,7 @@ func (c *Cluster) getConnForAddr(ctx context.Context, addr string) (*activeConn,
 	return c.getFromPool(ctx, p)
 }
 
-func (c *Cluster) getFromPool(ctx context.Context, p *Pool) (*activeConn, error) {
+func (c *Cluster) getFromPool(ctx context.Context, p *Pool) (*_ActiveConn, error) {
 	if c.PoolWaitTime <= 0 {
 		return p.acquire(ctx)
 	}
@@ -167,7 +167,7 @@ var (
 	_ErrNoClusterConn = errors.New("redix: cluster failed to get a connection")
 )
 
-func (c *Cluster) getConnForSlot(ctx context.Context, slot int, readOnly bool) (*activeConn, string, error) {
+func (c *Cluster) getConnForSlot(ctx context.Context, slot int, readOnly bool) (*_ActiveConn, string, error) {
 	c.mu.RLock()
 	addrs := c.mapping[slot]
 	c.mu.RUnlock()
@@ -192,7 +192,7 @@ func (c *Cluster) getConnForSlot(ctx context.Context, slot int, readOnly bool) (
 	return conn, addr, err
 }
 
-func (c *Cluster) getNodeConn(ctx context.Context, addr string, readOnly bool) (*activeConn, error) {
+func (c *Cluster) getNodeConn(ctx context.Context, addr string, readOnly bool) (*_ActiveConn, error) {
 	conn, err := c.getConnForAddr(ctx, addr)
 	if err != nil || !readOnly {
 		return conn, err
@@ -204,7 +204,7 @@ func (c *Cluster) getNodeConn(ctx context.Context, addr string, readOnly bool) (
 	return conn, nil
 }
 
-func (c *Cluster) getRandomConn(ctx context.Context, readOnly bool) (*activeConn, string, error) {
+func (c *Cluster) getRandomConn(ctx context.Context, readOnly bool) (*_ActiveConn, string, error) {
 	addrs := c.getNodeAddrs(readOnly)
 
 	// getNodeAddrs returns a private snapshot. Shuffle it in place.
@@ -223,14 +223,14 @@ func (c *Cluster) getRandomConn(ctx context.Context, readOnly bool) (*activeConn
 	return nil, "", errors.Join(append([]error{_ErrNoClusterConn}, failures...)...)
 }
 
-func (c *Cluster) getConn(ctx context.Context, preferredSlot int, readOnly bool) (conn *activeConn, addr string, err error) {
+func (c *Cluster) getConn(ctx context.Context, preferredSlot int, readOnly bool) (conn *_ActiveConn, addr string, err error) {
 	if err := ctx.Err(); err != nil {
 		return nil, "", err
 	}
 	if preferredSlot >= 0 {
 		conn, addr, err = c.getConnForSlot(ctx, preferredSlot, readOnly)
 		if err == _ErrNoNodeForSlot {
-			c.needsRefresh(nil)
+			c.requestRefresh(nil)
 		}
 	}
 	if preferredSlot < 0 || err != nil {
@@ -262,21 +262,27 @@ func (c *Cluster) getNodeAddrs(preferReplicas bool) []string {
 
 // GetConn borrows a connection that selects its node on first use.
 // Close it after use to release the node connection.
-func (c *Cluster) GetConn(ctx context.Context) (Conn, error) {
+func (c *Cluster) GetConn() (Conn, error) {
+	return c.GetConnWithCtx(baseCtx())
+}
+
+// GetConnWithCtx checks ctx when borrowing. The connection selects its node
+// on first use. Close it after use to release the node connection.
+func (c *Cluster) GetConnWithCtx(ctx context.Context) (Conn, error) {
 	c.mu.RLock()
 	err := c.err
 	c.mu.RUnlock()
 	if err == nil {
 		err = ctx.Err()
 	}
-	return &clusterConn{cluster: c, err: err}, err
+	return &_ClusterConn{cluster: c, err: err}, err
 }
 
 func (c *Cluster) connForExec(ctx context.Context) (Conn, bool, error) {
 	if c == nil {
 		return nil, false, _ErrNoConn
 	}
-	conn, err := c.GetConn(ctx)
+	conn, err := c.GetConnWithCtx(ctx)
 	return conn, true, err
 }
 

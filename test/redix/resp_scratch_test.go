@@ -12,7 +12,7 @@ import (
 )
 
 func TestMGetRetainsNestedValues(t *testing.T) {
-	name := strings.Repeat("x", 3*_RespBlockSize)
+	name := strings.Repeat("x", 3*_RESPBlockSize)
 	wire := "%1\r\n+" + name + "\r\n*2\r\n:7\r\n:8\r\n"
 	reply, err := readRESP3(bufio.NewReader(strings.NewReader(wire)))
 	check.Require.NoError(t, err)
@@ -42,14 +42,14 @@ func TestMGetRetainsNestedValues(t *testing.T) {
 }
 
 func TestRESPFrameScratchBounds(t *testing.T) {
-	var large respFrame
-	large.append(make([]byte, (_MaxPooledBlockPtrs+2)*_RespBlockSize))
+	var large _RESPFrame
+	large.append(make([]byte, (_MaxPooledBlockPtrs+2)*_RESPBlockSize))
 	large.release()
 
-	var next respFrame
+	var next _RESPFrame
 	defer next.release()
 	next.append([]byte("*1\r\n"))
-	check.Require.Nil(t, next.respBlockList)
+	check.Require.Nil(t, next._RESPBlockList)
 	next.reserveBlob(_MinRESPBlobReserve)
 	check.Require.Zero(t, len(next.more))
 	check.Require.True(t, cap(next.more) <= _MaxPooledBlockPtrs)
@@ -61,7 +61,7 @@ func BenchmarkRESPFrameScratch(b *testing.B) {
 			payload := make([]byte, n)
 			b.ReportAllocs()
 			for b.Loop() {
-				var frame respFrame
+				var frame _RESPFrame
 				frame.append(payload)
 				frame.release()
 			}

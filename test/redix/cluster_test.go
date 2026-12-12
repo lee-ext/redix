@@ -68,7 +68,7 @@ func TestClusterRedis(t *testing.T) {
 		cluster, err := DialCluster(ports, DialReadTimeout(2*time.Second))
 		check.Require.NoError(t, err)
 		t.Cleanup(func() { check.Require.NoError(t, cluster.Close()) })
-		query, err := cluster.GetConn(t.Context())
+		query, err := cluster.GetConnWithCtx(t.Context())
 		check.Require.NoError(t, err)
 		t.Cleanup(query.Close)
 
@@ -115,7 +115,7 @@ func testClusterShardPubSub(t *testing.T, ports []string) {
 		check.Require.NoError(t, err)
 		check.Require.Equal(t, want, count)
 	}
-	subConn, err := cluster.GetConn(t.Context())
+	subConn, err := cluster.GetConnWithCtx(t.Context())
 	check.Require.NoError(t, err)
 	sub, err := PubSub.SSubscribe(subConn, first, second)
 	check.Require.NoError(t, err)
@@ -133,7 +133,7 @@ func testClusterShardPubSub(t *testing.T, ports []string) {
 	}
 	ack := func(action, channel string, count int) {
 		t.Helper()
-		receive(Subscribe{Action: action, Channel: channel, Count: count})
+		receive(PubSubSubscription{Action: action, Channel: channel, Count: count})
 	}
 
 	ack("ssubscribe", first, 1)
@@ -153,7 +153,7 @@ func testClusterShardPubSub(t *testing.T, ports []string) {
 	check.Require.NoError(t, sub.Subscribe(second))
 	ack("subscribe", second, 1)
 	publish(1)
-	conn := subConn.(*clusterConn)
+	conn := subConn.(*_ClusterConn)
 	previous := conn.rc.pc.c
 	subConn.Close()
 	subConn = nil
@@ -161,7 +161,7 @@ func testClusterShardPubSub(t *testing.T, ports []string) {
 	query := getConn(cluster)
 	t.Cleanup(query.Close)
 	check.Require.NoError(t, query.Bind(first))
-	check.Require.True(t, previous == query.(*clusterConn).rc.pc.c, "want identical pointers")
+	check.Require.True(t, previous == query.(*_ClusterConn).rc.pc.c, "want identical pointers")
 	pingRes := Cmd.Raw("PING").Exec(query)
 	pong, _, err := pingRes.Get[string]()
 	check.Require.NoError(t, err)
@@ -212,11 +212,11 @@ func testClusterQueries(t *testing.T, ports []string) {
 		_, err = cmdOnBorrowed(getConn(cluster), "RPUSH", retry, "10", "20")
 		check.Require.NoError(t, err)
 
-		conn, err := cluster.GetConn(t.Context())
+		conn, err := cluster.GetConnWithCtx(t.Context())
 		check.Require.NoError(t, err)
 		defer conn.Close()
 		lmPopRes := Cmd.LMPop("LEFT", ready, retry).Count(2).Exec(conn)
-		row, present, err := lmPopRes.MGet[int64]()
+		row, present, err := lmPopRes.GetKeyValues[int64]()
 		check.Require.NoError(t, err)
 		check.Require.Equal(t, T2[string, []int64]{V0: retry, V1: []int64{10, 20}}, row)
 		check.Require.Equal(t, []bool{true, true}, present)
@@ -347,7 +347,7 @@ func testLayoutMovedWithReplica(t *testing.T, ports []string) {
 	}
 	defer func() { _ = c.Close() }()
 
-	conn := getConn(c).(*clusterConn)
+	conn := getConn(c).(*_ClusterConn)
 	defer conn.Close()
 
 	// Bind to the startup node before asking for a key in another node's slot.
@@ -417,7 +417,7 @@ func TestClusterNoNode(t *testing.T) {
 	c := &Cluster{BgError: func(_ BgErrorSrc, err error) { failed <- err }}
 	defer func() { _ = c.Close() }()
 
-	conn := getConn(c).(*clusterConn)
+	conn := getConn(c).(*_ClusterConn)
 	_, err := conn.doOnce("A")
 	if check.Assert.Error(t, err, "Do") {
 		check.Assert.Contains(t, err.Error(), "failed to get a connection", "expected message")
@@ -442,7 +442,7 @@ func testClusterNeedsRefresh(t *testing.T, ports []string) {
 	}
 	defer func() { _ = c.Close() }()
 
-	conn := getConn(c).(*clusterConn)
+	conn := getConn(c).(*_ClusterConn)
 	defer conn.Close()
 
 	// at this point, no mapping is stored
@@ -478,14 +478,14 @@ func testClusterClose(t *testing.T, ports []string) {
 	check.Require.NoError(t, c.Refresh())
 
 	// get some connections before closing
-	connUnbound := getConn(c).(*clusterConn)
+	connUnbound := getConn(c).(*_ClusterConn)
 	defer connUnbound.Close()
 
-	connBound := getConn(c).(*clusterConn)
+	connBound := getConn(c).(*_ClusterConn)
 	defer connBound.Close()
 	_ = connBound.BindWithCtx(baseCtx(), "b")
 
-	connRetry := newRetryConn(getConn(c).(*clusterConn), 3, time.Millisecond)
+	connRetry := newRetryConn(getConn(c).(*_ClusterConn), 3, time.Millisecond)
 	defer connRetry.Close()
 
 	// close the cluster and check that all API works as expected
@@ -494,7 +494,7 @@ func testClusterClose(t *testing.T, ports []string) {
 	if err := c.Close(); check.Assert.Error(t, err, "Close after Close") {
 		check.Assert.Contains(t, err.Error(), "redix: cluster closed", "expected message")
 	}
-	if conn := getConn(c).(*clusterConn); check.Assert.Error(t, conn.Err(), "GetConn after Close") {
+	if conn := getConn(c).(*_ClusterConn); check.Assert.Error(t, conn.Err(), "GetConn after Close") {
 		check.Assert.Contains(t, conn.Err().Error(), "redix: cluster closed", "expected message")
 	}
 	if err := c.Refresh(); check.Assert.Error(t, err, "Refresh after Close") {
@@ -520,7 +520,7 @@ func testClusterClose(t *testing.T, ports []string) {
 
 func testClusterClosedRefresh(t *testing.T, ports []string) {
 	c := &Cluster{StartupNodes: ports}
-	conn := getConn(c).(*clusterConn)
+	conn := getConn(c).(*_ClusterConn)
 	defer conn.Close()
 
 	check.Require.NoError(t, c.Close())
@@ -541,7 +541,7 @@ func TestClusterPoolDiscardsBrokenConnection(t *testing.T) {
 			broken := newConn(client, RESP2, 0, 0)
 			check.Require.NoError(t, broken.Close())
 
-			pool := &Pool{MaxIdle: 1, dialCtxFn: func(context.Context) (connWithCtx, error) { return broken, nil }}
+			pool := &Pool{MaxIdle: 1, dialFunc: func(context.Context) (_ConnWithCtx, error) { return broken, nil }}
 			t.Cleanup(func() { check.Require.NoError(t, pool.Close()) })
 			c := &Cluster{PoolWaitTime: wait}
 			conn, err := c.getFromPool(baseCtx(), pool)
@@ -560,8 +560,8 @@ func TestGetPoolTimedOut(t *testing.T) {
 
 	p := &Pool{
 		MaxActive: 1,
-		dialCtxFn: func(ctx context.Context) (connWithCtx, error) {
-			return dialCtx(ctx, "tcp", s.Addr, DialProtocol(RESP2))
+		dialFunc: func(ctx context.Context) (_ConnWithCtx, error) {
+			return dialWithCtx(ctx, "tcp", s.Addr, DialProtocol(RESP2))
 		},
 		Wait: true,
 	}
@@ -599,8 +599,8 @@ func TestGetPoolWaitOnFull(t *testing.T) {
 
 	p := &Pool{
 		MaxActive: 1,
-		dialCtxFn: func(ctx context.Context) (connWithCtx, error) {
-			return dialCtx(ctx, "tcp", s.Addr, DialProtocol(RESP2))
+		dialFunc: func(ctx context.Context) (_ConnWithCtx, error) {
+			return dialWithCtx(ctx, "tcp", s.Addr, DialProtocol(RESP2))
 		},
 		Wait: true,
 	}
@@ -639,8 +639,8 @@ func createPool(addr string, opts ...DialOption) (*Pool, error) {
 		MaxIdle:     5,
 		MaxActive:   10,
 		IdleTimeout: time.Minute,
-		dialCtxFn: func(ctx context.Context) (connWithCtx, error) {
-			return dialCtx(ctx, "tcp", addr, opts...)
+		dialFunc: func(ctx context.Context) (_ConnWithCtx, error) {
+			return dialWithCtx(ctx, "tcp", addr, opts...)
 		},
 		TestOnBorrow: func(c Conn, _ time.Time) error {
 			pingRes := Cmd.Raw("PING").Exec(c)
@@ -703,7 +703,7 @@ func TestClusterCommands(t *testing.T) {
 }
 
 func runTransactionsCommands(t *testing.T, c *Cluster) {
-	conn := getConn(c).(*clusterConn)
+	conn := getConn(c).(*_ClusterConn)
 	defer conn.Close()
 	check.Require.NoError(t, conn.BindWithCtx(baseCtx(), "tr{a}1", "tr{a}2"), "Bind")
 
@@ -729,7 +729,7 @@ func runTransactionsCommands(t *testing.T, c *Cluster) {
 func runPubSubCommands(t *testing.T, c *Cluster) {
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
-	subConn, err := c.GetConn(ctx)
+	subConn, err := c.GetConnWithCtx(ctx)
 	check.Require.NoError(t, err)
 	defer subConn.Close()
 	sub, err := PubSub.PSubscribeWithCtx(ctx, subConn, "ev*")
@@ -741,9 +741,9 @@ func runPubSubCommands(t *testing.T, c *Cluster) {
 		check.Require.Equal(t, want, event)
 		check.Require.Equal(t, want.PubSubKind(), event.PubSubKind())
 	}
-	receive(Subscribe{Action: "psubscribe", Channel: "ev*", Count: 1})
+	receive(PubSubSubscription{Action: "psubscribe", Channel: "ev*", Count: 1})
 	check.Require.NoError(t, sub.Subscribe("e1"))
-	receive(Subscribe{Action: "subscribe", Channel: "e1", Count: 2})
+	receive(PubSubSubscription{Action: "subscribe", Channel: "e1", Count: 2})
 
 	_, err = cmdOnBorrowed(getConn(c), "PUBLISH", "ev1", "a")
 	check.Require.NoError(t, err)
@@ -755,9 +755,9 @@ func runPubSubCommands(t *testing.T, c *Cluster) {
 	check.Require.NoError(t, sub.Ping("ready"))
 	receive(PubSubPong{Data: "ready"})
 	check.Require.NoError(t, sub.Unsubscribe())
-	receive(Subscribe{Action: "unsubscribe", Channel: "e1", Count: 1})
+	receive(PubSubSubscription{Action: "unsubscribe", Channel: "e1", Count: 1})
 	check.Require.NoError(t, sub.PUnsubscribe())
-	receive(Subscribe{Action: "punsubscribe", Channel: "ev*", Count: 0})
+	receive(PubSubSubscription{Action: "punsubscribe", Channel: "ev*", Count: 0})
 }
 
 func runStreamCommands(t *testing.T, c *Cluster) {
@@ -778,16 +778,16 @@ func runStreamCommands(t *testing.T, c *Cluster) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
-	reader, err := c.GetConn(ctx)
+	reader, err := c.GetConnWithCtx(ctx)
 	check.Require.NoError(t, err)
 	defer reader.Close()
 	cursor := StreamCursor{Key: key, ID: "0"}
 	batches, err := Stream.ReadWithCtx(ctx, reader, 1, 0, cursor, StreamCursor{Key: otherKey, ID: "0"}).Receive()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, 2, len(batches))
-	check.Require.Equal(t, key, batches[0].Name)
+	check.Require.Equal(t, key, batches[0].Key)
 	check.Require.Equal(t, id, batches[0].Msgs[0].ID)
-	check.Require.Equal(t, otherKey, batches[1].Name)
+	check.Require.Equal(t, otherKey, batches[1].Key)
 	check.Require.Equal(t, otherID, batches[1].Msgs[0].ID)
 
 	_, err = Stream.ReadWithCtx(ctx, reader, 0, 0, cursor, StreamCursor{Key: "{elsewhere}:events", ID: "0"}).Receive()
@@ -796,7 +796,7 @@ func runStreamCommands(t *testing.T, c *Cluster) {
 	cursor.ID = ">"
 	batches, err = Stream.ReadGroupWithCtx(ctx, reader, "workers", "worker-1", 0, 0, cursor).Receive()
 	check.Require.NoError(t, err)
-	check.Require.Equal(t, []StreamBatch{{Name: key, Msgs: []StreamMsg{
+	check.Require.Equal(t, []StreamBatch{{Key: key, Msgs: []StreamMsg{
 		{ID: id, Fields: []T2[string, []byte]{{V0: "name", V1: []byte("order")}}},
 	}}}, batches)
 	acknowledged, err := Stream.AckWithCtx(ctx, reader, key, "workers", id)

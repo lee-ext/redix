@@ -42,7 +42,7 @@ func TestDialProtocol(t *testing.T) {
 	}
 
 	called := false
-	dial := DialNetDial(func(_, _ string) (net.Conn, error) {
+	dial := DialFunc(func(_, _ string) (net.Conn, error) {
 		called = true
 		return nil, errors.New("unexpected network dial")
 	})
@@ -185,7 +185,7 @@ func BenchmarkRESPDirectBulk(b *testing.B) {
 }
 
 func TestRESPAggregateBufferOwnership(t *testing.T) {
-	payload := strings.Repeat("x", 17*_RespBlockSize)
+	payload := strings.Repeat("x", 17*_RESPBlockSize)
 	blob := "$" + strconv.Itoa(len(payload)) + "\r\n" + payload + "\r\n"
 	for _, tc := range []struct {
 		name  string
@@ -222,11 +222,11 @@ func TestRESPFrameBlockBoundaries(t *testing.T) {
 		name string
 		wire string
 	}{
-		{"exact block", "*1\r\n" + blob(_RespBlockSize-13)},
-		{"split terminator", "*1\r\n" + blob(_RespBlockSize-12)},
-		{"split bulk header", "*2\r\n" + blob(_RespBlockSize-14) + blob(3)},
-		{"split verbatim prefix", "*2\r\n" + blob(_RespBlockSize-20) + "=9\r\ntxt:hello\r\n"},
-		{"long simple string", "+" + strings.Repeat("x", 3*_RespBlockSize) + "\r\n"},
+		{"exact block", "*1\r\n" + blob(_RESPBlockSize-13)},
+		{"split terminator", "*1\r\n" + blob(_RESPBlockSize-12)},
+		{"split bulk header", "*2\r\n" + blob(_RESPBlockSize-14) + blob(3)},
+		{"split verbatim prefix", "*2\r\n" + blob(_RESPBlockSize-20) + "=9\r\ntxt:hello\r\n"},
+		{"long simple string", "+" + strings.Repeat("x", 3*_RESPBlockSize) + "\r\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			reader := bufio.NewReaderSize(strings.NewReader(tc.wire+"+PONG\r\n"), 16)
@@ -241,7 +241,7 @@ func TestRESPFrameBlockBoundaries(t *testing.T) {
 }
 
 func TestRESPBlobBoundsReservationBeforeReading(t *testing.T) {
-	var frame respFrame
+	var frame _RESPFrame
 	defer frame.release()
 	frame.append([]byte("$" + strconv.Itoa(math.MaxInt) + "\r\n"))
 	err := readRESPBlob(bufio.NewReader(strings.NewReader("")), &frame, math.MaxInt)

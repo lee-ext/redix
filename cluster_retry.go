@@ -8,11 +8,11 @@ import (
 )
 
 // exec follows redirects while selecting the initial node for a query.
-func (c *clusterConn) exec(ctx context.Context, q command) (Value, error) {
+func (c *_ClusterConn) exec(ctx context.Context, q _Command) (Value, error) {
 	return c.doQueryAtSlot(ctx, q.slot(), c.unbound(), &q)
 }
 
-func (c *clusterConn) doQueryAtSlot(ctx context.Context, slot int, followRedirects bool, q *command) (Value, error) {
+func (c *_ClusterConn) doQueryAtSlot(ctx context.Context, slot int, followRedirects bool, q *_Command) (Value, error) {
 	if ctx == nil {
 		ctx = baseCtx()
 	}
@@ -20,20 +20,20 @@ func (c *clusterConn) doQueryAtSlot(ctx context.Context, slot int, followRedirec
 		if err := ctx.Err(); err != nil {
 			return Value{}, err
 		}
-		return c.doCtx(ctx, slot, q)
+		return c.doWithCtx(ctx, slot, q)
 	}
-	retry := retryConn{c: c, maxAttempts: 4, tryAgainDelay: 25 * time.Millisecond}
+	retry := _RetryConn{c: c, maxAttempts: 4, tryAgainDelay: 25 * time.Millisecond}
 	return retry.doWithCtx(ctx, slot, q)
 }
 
-type retryConn struct {
-	c *clusterConn
+type _RetryConn struct {
+	c *_ClusterConn
 
 	maxAttempts   int
 	tryAgainDelay time.Duration
 }
 
-func (rc *retryConn) doWithCtx(ctx context.Context, slot int, q *command) (Value, error) {
+func (rc *_RetryConn) doWithCtx(ctx context.Context, slot int, q *_Command) (Value, error) {
 	var askAddr string
 	var lastErr error
 	for attempt := 1; rc.maxAttempts <= 0 || attempt <= rc.maxAttempts; attempt++ {
@@ -44,7 +44,7 @@ func (rc *retryConn) doWithCtx(ctx context.Context, slot int, q *command) (Value
 		var err error
 		source := askAddr
 		if source == "" {
-			reply, err = rc.c.doCtx(ctx, slot, q)
+			reply, err = rc.c.doWithCtx(ctx, slot, q)
 		} else {
 			var askErr error
 			reply, err, askErr = rc.c.doAsk(ctx, source, q)
@@ -53,8 +53,9 @@ func (rc *retryConn) doWithCtx(ctx context.Context, slot int, q *command) (Value
 			}
 		}
 
-		if err == nil {
-			return reply, nil
+		// Once a bulk reply starts, even a Redis error from the writer is local.
+		if err == nil || (q.stream != nil && q.stream.present) {
+			return reply, err
 		}
 		redirect := parseRedir(err)
 		if redirect == nil && !isTryAgain(err) {
@@ -68,7 +69,7 @@ func (rc *retryConn) doWithCtx(ctx context.Context, slot int, q *command) (Value
 			}
 			redirect.Addr = redirectAddress(redirect.Addr, source)
 			if askAddr != "" && redirect.Type == "MOVED" {
-				rc.c.cluster.needsRefresh(redirect)
+				rc.c.cluster.requestRefresh(redirect)
 			}
 		}
 		lastErr = err
@@ -106,7 +107,7 @@ func (rc *retryConn) doWithCtx(ctx context.Context, slot int, q *command) (Value
 	return Value{}, fmt.Errorf("redix: cluster too many attempts: %w", lastErr)
 }
 
-func (c *clusterConn) doAsk(ctx context.Context, addr string, q *command) (reply Value, cmdErr, askErr error) {
+func (c *_ClusterConn) doAsk(ctx context.Context, addr string, q *_Command) (reply Value, cmdErr, askErr error) {
 	if ctx != nil && ctx.Err() != nil {
 		return Value{}, nil, ctx.Err()
 	}
@@ -149,7 +150,7 @@ func (c *clusterConn) doAsk(ctx context.Context, addr string, q *command) (reply
 	return reply, cmdErr, nil
 }
 
-func (c *clusterConn) move(ctx context.Context, redirect *redirError) error {
+func (c *_ClusterConn) move(ctx context.Context, redirect *_RedirError) error {
 	cluster := c.cluster
 	c.mu.Lock()
 	if c.err != nil {
@@ -172,7 +173,7 @@ func (c *clusterConn) move(ctx context.Context, redirect *redirError) error {
 	}
 
 	addr := redirect.Addr
-	var conn *activeConn
+	var conn *_ActiveConn
 	var err error
 	if readOnly {
 		conn, addr, err = cluster.getConnForSlot(ctx, redirect.NewSlot, true)

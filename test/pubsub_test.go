@@ -40,9 +40,9 @@ func TestPubSub(t *testing.T) {
 		check.Require.Equal(t, want, count)
 	}
 
-	receive(redix.Subscribe{Action: "subscribe", Channel: channel, Count: 1})
+	receive(redix.PubSubSubscription{Action: "subscribe", Channel: channel, Count: 1})
 	check.Require.NoError(t, sub.PSubscribe(pattern))
-	receive(redix.Subscribe{Action: "psubscribe", Channel: pattern, Count: 2})
+	receive(redix.PubSubSubscription{Action: "psubscribe", Channel: pattern, Count: 2})
 
 	directPayload := []byte{0, 255}
 	publish(channel, directPayload, 1)
@@ -69,15 +69,15 @@ func TestPubSub(t *testing.T) {
 	check.Require.NoError(t, sub.Ping("ready"))
 	receive(redix.PubSubPong{Data: "ready"})
 	check.Require.NoError(t, sub.Unsubscribe(channel))
-	receive(redix.Subscribe{Action: "unsubscribe", Channel: channel, Count: 1})
+	receive(redix.PubSubSubscription{Action: "unsubscribe", Channel: channel, Count: 1})
 	check.Require.NoError(t, sub.PUnsubscribe(pattern))
-	receive(redix.Subscribe{Action: "punsubscribe", Channel: pattern, Count: 0})
+	receive(redix.PubSubSubscription{Action: "punsubscribe", Channel: pattern, Count: 0})
 	publish(channel, directPayload, 0)
 	publish(patternChannel, patternPayload, 0)
 
 	// Leave an active subscription for the pool to remove when returning the connection.
 	check.Require.NoError(t, sub.Subscribe(channel))
-	receive(redix.Subscribe{Action: "subscribe", Channel: channel, Count: 1})
+	receive(redix.PubSubSubscription{Action: "subscribe", Channel: channel, Count: 1})
 	subConn.Close()
 	reused := getConn(pool)
 	defer reused.Close()

@@ -3,7 +3,7 @@ package redix
 import "slices"
 
 // StreamRowsRes decodes stream entries or per-stream batches.
-type StreamRowsRes struct{ cmdReply }
+type StreamRowsRes struct{ _CmdReply }
 
 func (r *StreamRowsRes) MGet[T RedisType]() ([]T, []bool, error) { return r.base.MGet[T]() }
 
@@ -11,7 +11,7 @@ func (r *StreamRowsRes) MGetT2[R0, R1 RedisType]() ([]T2[T2[R0, R1], [2]bool], e
 	return r.base.MGetT2[R0, R1]()
 }
 
-// GetMap decodes stream entries by ID or batches by stream name.
+// GetMap decodes stream entries by ID or batches by stream key.
 func (r *StreamRowsRes) GetMap[K interface {
 	comparable
 	RedisType
@@ -19,30 +19,30 @@ func (r *StreamRowsRes) GetMap[K interface {
 	return r.base.GetMap[K, V]()
 }
 
-// PendingRes decodes the XPENDING summary or its per-message rows.
-type PendingRes struct{ cmdReply }
+// StreamPendingRes decodes the XPENDING summary or its per-message rows.
+type StreamPendingRes struct{ _CmdReply }
 
-func (r *PendingRes) GetT4[R0, R1, R2, R3 RedisType]() (T4[R0, R1, R2, R3], [4]bool, error) {
+func (r *StreamPendingRes) GetT4[R0, R1, R2, R3 RedisType]() (T4[R0, R1, R2, R3], [4]bool, error) {
 	return r.base.GetT4[R0, R1, R2, R3]()
 }
 
-func (r *PendingRes) MGetT4[R0, R1, R2, R3 RedisType]() ([]T2[T4[R0, R1, R2, R3], [4]bool], error) {
+func (r *StreamPendingRes) MGetT4[R0, R1, R2, R3 RedisType]() ([]T2[T4[R0, R1, R2, R3], [4]bool], error) {
 	return r.base.MGetT4[R0, R1, R2, R3]()
 }
 
-// AutoClaimRes decodes the XAUTOCLAIM cursor, entries, and optional deleted IDs.
-type AutoClaimRes struct{ cmdReply }
+// StreamAutoClaimRes decodes the XAUTOCLAIM cursor, entries, and optional deleted IDs.
+type StreamAutoClaimRes struct{ _CmdReply }
 
-func (r *AutoClaimRes) GetT2[R0, R1 RedisType]() (T2[R0, R1], [2]bool, error) {
+func (r *StreamAutoClaimRes) GetT2[R0, R1 RedisType]() (T2[R0, R1], [2]bool, error) {
 	return r.base.GetT2[R0, R1]()
 }
 
-func (r *AutoClaimRes) GetT3[R0, R1, R2 RedisType]() (T3[R0, R1, R2], [3]bool, error) {
+func (r *StreamAutoClaimRes) GetT3[R0, R1, R2 RedisType]() (T3[R0, R1, R2], [3]bool, error) {
 	return r.base.GetT3[R0, R1, R2]()
 }
 
 // StreamInfoRes decodes stream metadata or a collection of metadata replies.
-type StreamInfoRes struct{ cmdReply }
+type StreamInfoRes struct{ _CmdReply }
 
 func (r *StreamInfoRes) MGet[T RedisType]() ([]T, []bool, error) { return r.base.MGet[T]() }
 
@@ -61,125 +61,125 @@ func (r *StreamInfoRes) MGetT2[R0, R1 RedisType]() ([]T2[T2[R0, R1], [2]bool], e
 // Streams.
 
 // CmdXAdd prepares XADD. Option methods return a copy of the command.
-type CmdXAdd struct{ cmdKeyOptions }
+type CmdXAdd struct{ _KeyOptionsCmd }
 
-func (_CmdAPI) XAdd(key, id string, fields ...any) CmdXAdd {
-	return CmdXAdd{newCmdKeyOpt("XADD", cmdArgs([]any{key, id}, fields))}
+func (_CmdAPI) XAdd(key, id string, pairs ...any) CmdXAdd {
+	return CmdXAdd{newKeyOptionsCmd("XADD", cmdArgs([]any{key, id}, pairs))}
 }
 
-// WithOpt adds options before the entry ID in command order.
-func (c CmdXAdd) WithOpt(options ...any) CmdXAdd {
-	return CmdXAdd{c.withOpt(options...)}
+// WithOptions adds options before the entry ID in command order.
+func (c CmdXAdd) WithOptions(options ...any) CmdXAdd {
+	return CmdXAdd{c.withOptions(options...)}
 }
 
 // NoMkStream appends the entry only if the stream already exists.
-func (c CmdXAdd) NoMkStream() CmdXAdd { return c.WithOpt("NOMKSTREAM") }
+func (c CmdXAdd) NoMkStream() CmdXAdd { return c.WithOptions("NOMKSTREAM") }
 
 // MaxLen trims the stream to at most length entries.
-func (c CmdXAdd) MaxLen(length int64) CmdXAdd { return c.WithOpt("MAXLEN", length) }
+func (c CmdXAdd) MaxLen(length int64) CmdXAdd { return c.WithOptions("MAXLEN", length) }
 
 // MaxLenApprox trims the stream to approximately length entries.
 func (c CmdXAdd) MaxLenApprox(length int64) CmdXAdd {
-	return c.WithOpt("MAXLEN", "~", length)
+	return c.WithOptions("MAXLEN", "~", length)
 }
 
 // MinID trims entries with IDs lower than id.
-func (c CmdXAdd) MinID(id string) CmdXAdd { return c.WithOpt("MINID", id) }
+func (c CmdXAdd) MinID(id string) CmdXAdd { return c.WithOptions("MINID", id) }
 
 // MinIDApprox trims entries approximately below id.
-func (c CmdXAdd) MinIDApprox(id string) CmdXAdd { return c.WithOpt("MINID", "~", id) }
+func (c CmdXAdd) MinIDApprox(id string) CmdXAdd { return c.WithOptions("MINID", "~", id) }
 
 // Limit caps the entries examined by a preceding MaxLenApprox or MinIDApprox.
-func (c CmdXAdd) Limit(count int64) CmdXAdd { return c.WithOpt("LIMIT", count) }
+func (c CmdXAdd) Limit(count int64) CmdXAdd { return c.WithOptions("LIMIT", count) }
 
 // CmdXLen prepares XLEN.
-type CmdXLen struct{ cmdKey[OneRes] }
+type CmdXLen struct{ _KeyCmd[OneRes] }
 
 func (_CmdAPI) XLen(key string) CmdXLen {
 	return CmdXLen{newKeyCmd[OneRes]("XLEN", key)}
 }
 
 // CmdXRange prepares XRANGE.
-type CmdXRange struct{ cmdSpec[StreamRowsRes] }
+type CmdXRange struct{ _AnyCmd[StreamRowsRes] }
 
 func (_CmdAPI) XRange(key, start, end string, options ...any) CmdXRange {
-	return CmdXRange{newCmd[StreamRowsRes]("XRANGE", cmdArgs([]any{key, start, end}, options)...)}
+	return CmdXRange{newAnyCmd[StreamRowsRes]("XRANGE", cmdArgs([]any{key, start, end}, options)...)}
 }
 
 // CmdXRevRange prepares XREVRANGE.
-type CmdXRevRange struct{ cmdSpec[StreamRowsRes] }
+type CmdXRevRange struct{ _AnyCmd[StreamRowsRes] }
 
 func (_CmdAPI) XRevRange(key, end, start string, options ...any) CmdXRevRange {
-	return CmdXRevRange{newCmd[StreamRowsRes]("XREVRANGE", cmdArgs([]any{key, end, start}, options)...)}
+	return CmdXRevRange{newAnyCmd[StreamRowsRes]("XREVRANGE", cmdArgs([]any{key, end, start}, options)...)}
 }
 
 // CmdXRead prepares XREAD.
-type CmdXRead struct{ cmdSpec[StreamRowsRes] }
+type CmdXRead struct{ _AnyCmd[StreamRowsRes] }
 
 func (_CmdAPI) XRead(args ...any) CmdXRead {
-	return CmdXRead{newCmd[StreamRowsRes]("XREAD", cmdArgs(nil, args)...)}
+	return CmdXRead{newAnyCmd[StreamRowsRes]("XREAD", cmdArgs(nil, args)...)}
 }
 
 // CmdXReadGroup prepares XREADGROUP.
-type CmdXReadGroup struct{ cmdSpec[StreamRowsRes] }
+type CmdXReadGroup struct{ _AnyCmd[StreamRowsRes] }
 
 func (_CmdAPI) XReadGroup(group, consumer string, args ...any) CmdXReadGroup {
-	return CmdXReadGroup{newCmd[StreamRowsRes]("XREADGROUP", cmdArgs([]any{"GROUP", group, consumer}, args)...)}
+	return CmdXReadGroup{newAnyCmd[StreamRowsRes]("XREADGROUP", cmdArgs([]any{"GROUP", group, consumer}, args)...)}
 }
 
 // CmdXAck prepares XACK.
-type CmdXAck struct{ cmdStrings[OneRes] }
+type CmdXAck struct{ _StrCmd[OneRes] }
 
 func (_CmdAPI) XAck(key, group string, ids ...string) CmdXAck {
-	q := command{cmd: "XACK", key: key, flags: _CmdKey, words: slices.Concat([]string{group}, ids)}
-	return CmdXAck{cmdStrings[OneRes]{raw: q}}
+	q := _StrArgs{cmd: "XACK", key: key, flags: _CmdKey, words: slices.Concat([]string{group}, ids)}
+	return CmdXAck{_StrCmd[OneRes]{raw: q}}
 }
 
 // CmdXDel prepares XDEL.
-type CmdXDel struct{ cmdStrings[OneRes] }
+type CmdXDel struct{ _StrCmd[OneRes] }
 
 func (_CmdAPI) XDel(key string, ids ...string) CmdXDel {
-	return CmdXDel{newKeyStringsCmd[OneRes]("XDEL", key, ids...)}
+	return CmdXDel{newKeyStrCmd[OneRes]("XDEL", key, ids...)}
 }
 
 // CmdXTrim prepares XTRIM.
-type CmdXTrim struct{ cmdSpec[OneRes] }
+type CmdXTrim struct{ _AnyCmd[OneRes] }
 
 func (_CmdAPI) XTrim(key string, options ...any) CmdXTrim {
-	return CmdXTrim{newCmd[OneRes]("XTRIM", cmdArgs([]any{key}, options)...)}
+	return CmdXTrim{newAnyCmd[OneRes]("XTRIM", cmdArgs([]any{key}, options)...)}
 }
 
 // CmdXPending prepares XPENDING.
-type CmdXPending struct{ cmdSpec[PendingRes] }
+type CmdXPending struct{ _AnyCmd[StreamPendingRes] }
 
 func (_CmdAPI) XPending(key, group string, options ...any) CmdXPending {
-	return CmdXPending{newCmd[PendingRes]("XPENDING", cmdArgs([]any{key, group}, options)...)}
+	return CmdXPending{newAnyCmd[StreamPendingRes]("XPENDING", cmdArgs([]any{key, group}, options)...)}
 }
 
 // CmdXClaim prepares XCLAIM.
-type CmdXClaim struct{ cmdSpec[StreamRowsRes] }
+type CmdXClaim struct{ _AnyCmd[StreamRowsRes] }
 
-func (_CmdAPI) XClaim(key, group, consumer string, minIdle int64, args ...any) CmdXClaim {
-	return CmdXClaim{newCmd[StreamRowsRes]("XCLAIM", cmdArgs([]any{key, group, consumer, minIdle}, args)...)}
+func (_CmdAPI) XClaim(key, group, consumer string, minIdleMillis int64, args ...any) CmdXClaim {
+	return CmdXClaim{newAnyCmd[StreamRowsRes]("XCLAIM", cmdArgs([]any{key, group, consumer, minIdleMillis}, args)...)}
 }
 
 // CmdXAutoClaim prepares XAUTOCLAIM.
-type CmdXAutoClaim struct{ cmdSpec[AutoClaimRes] }
+type CmdXAutoClaim struct{ _AnyCmd[StreamAutoClaimRes] }
 
-func (_CmdAPI) XAutoClaim(key, group, consumer string, minIdle int64, start string, options ...any) CmdXAutoClaim {
-	return CmdXAutoClaim{newCmd[AutoClaimRes]("XAUTOCLAIM", cmdArgs([]any{key, group, consumer, minIdle, start}, options)...)}
+func (_CmdAPI) XAutoClaim(key, group, consumer string, minIdleMillis int64, start string, options ...any) CmdXAutoClaim {
+	return CmdXAutoClaim{newAnyCmd[StreamAutoClaimRes]("XAUTOCLAIM", cmdArgs([]any{key, group, consumer, minIdleMillis, start}, options)...)}
 }
 
 // CmdXGroup prepares XGROUP.
-type CmdXGroup struct{ cmdSpec[MGetRes] }
+type CmdXGroup struct{ _AnyCmd[MGetRes] }
 
-func (_CmdAPI) XGroup(subCmd, key string, args ...any) CmdXGroup {
-	return CmdXGroup{newCmd[MGetRes]("XGROUP", cmdArgs([]any{subCmd, key}, args)...)}
+func (_CmdAPI) XGroup(subcommand, key string, args ...any) CmdXGroup {
+	return CmdXGroup{newAnyCmd[MGetRes]("XGROUP", cmdArgs([]any{subcommand, key}, args)...)}
 }
 
 // CmdXInfo prepares XINFO.
-type CmdXInfo struct{ cmdSpec[StreamInfoRes] }
+type CmdXInfo struct{ _AnyCmd[StreamInfoRes] }
 
-func (_CmdAPI) XInfo(subCmd, key string, args ...any) CmdXInfo {
-	return CmdXInfo{newCmd[StreamInfoRes]("XINFO", cmdArgs([]any{subCmd, key}, args)...)}
+func (_CmdAPI) XInfo(subcommand, key string, args ...any) CmdXInfo {
+	return CmdXInfo{newAnyCmd[StreamInfoRes]("XINFO", cmdArgs([]any{subcommand, key}, args)...)}
 }

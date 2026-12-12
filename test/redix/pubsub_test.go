@@ -56,7 +56,7 @@ func TestPubSubPayloadConversions(t *testing.T) {
 	check.Require.ErrorIs(t, err, strconv.ErrRange)
 }
 
-func TestQueryConnRejectsSubscriptionCommands(t *testing.T) {
+func TestConnRejectsSubscriptionCommands(t *testing.T) {
 	for _, tt := range []struct {
 		name     string
 		protocol Protocol
@@ -129,7 +129,7 @@ func TestPubSubReceiveEvents(t *testing.T) {
 	check.Require.NoError(t, err)
 	event, err := sub.Receive()
 	check.Require.NoError(t, err)
-	check.Require.Equal(t, Subscribe{Action: "subscribe", Channel: "orders", Count: 1}, event)
+	check.Require.Equal(t, PubSubSubscription{Action: "subscribe", Channel: "orders", Count: 1}, event)
 	check.Require.Equal(t, "subscribe", event.PubSubKind())
 
 	event, err = sub.Receive()

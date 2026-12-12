@@ -12,10 +12,10 @@ const (
 
 // The zero route uses the first argument. Resolve dynamic key counts and
 // subcommands only on a cluster, where they affect the selected node.
-type cmdRoute uint8
+type _CmdRoute uint8
 
 const (
-	_RouteFirst cmdRoute = iota
+	_RouteFirst _CmdRoute = iota
 	_RouteNoKey
 	_RouteScript
 	_RouteCounted
@@ -24,8 +24,8 @@ const (
 	_RouteXInfo
 )
 
-type cmdInfo struct {
-	route cmdRoute
+type _CmdInfo struct {
+	route _CmdRoute
 	// Set or Clear these states on connection.
 	Set, Clear     uint8
 	pubSub, client bool
@@ -33,41 +33,41 @@ type cmdInfo struct {
 
 // Classify once per builder. Execution, redirects and pool cleanup share
 // this metadata. Pub/Sub commands can produce more than one reply per send.
-func lookupCmdInfo(cmd string) cmdInfo {
+func lookupCmdInfo(cmd string) _CmdInfo {
 	switch strings.ToUpper(cmd) {
 	case "FT.CREATE", "FT.SEARCH", "FT.INFO",
 		"TS.MGET", "TS.MRANGE", "TS.MREVRANGE", "TS.QUERYINDEX", "TS.QUERYLABELS":
-		return cmdInfo{route: _RouteNoKey}
+		return _CmdInfo{route: _RouteNoKey}
 	case "EVAL", "EVALSHA", "EVAL_RO", "EVALSHA_RO", "FCALL", "FCALL_RO":
-		return cmdInfo{route: _RouteScript}
+		return _CmdInfo{route: _RouteScript}
 	case "LMPOP", "MSETEX", "TS.NRANGE", "TS.NREVRANGE":
-		return cmdInfo{route: _RouteCounted}
+		return _CmdInfo{route: _RouteCounted}
 	case "BITOP":
-		return cmdInfo{route: _RouteBitOp}
+		return _CmdInfo{route: _RouteBitOp}
 	case "XGROUP":
-		return cmdInfo{route: _RouteXGroup}
+		return _CmdInfo{route: _RouteXGroup}
 	case "XINFO":
-		return cmdInfo{route: _RouteXInfo}
+		return _CmdInfo{route: _RouteXInfo}
 	case "WATCH":
-		return cmdInfo{Set: _ConnWatchState}
+		return _CmdInfo{Set: _ConnWatchState}
 	case "UNWATCH":
-		return cmdInfo{Clear: _ConnWatchState}
+		return _CmdInfo{Clear: _ConnWatchState}
 	case "MULTI":
-		return cmdInfo{Set: _ConnMultiState}
+		return _CmdInfo{Set: _ConnMultiState}
 	case "EXEC", "DISCARD":
-		return cmdInfo{Clear: _ConnWatchState | _ConnMultiState}
+		return _CmdInfo{Clear: _ConnWatchState | _ConnMultiState}
 	case "PSUBSCRIBE", "SUBSCRIBE":
-		return cmdInfo{Set: _ConnSubscribeState, pubSub: true}
+		return _CmdInfo{Set: _ConnSubscribeState, pubSub: true}
 	case "SSUBSCRIBE":
-		return cmdInfo{Set: _ConnShardSubscribeState, pubSub: true}
+		return _CmdInfo{Set: _ConnShardSubscribeState, pubSub: true}
 	case "UNSUBSCRIBE", "PUNSUBSCRIBE", "SUNSUBSCRIBE":
-		return cmdInfo{pubSub: true}
+		return _CmdInfo{pubSub: true}
 	case "MONITOR", "SELECT", "AUTH", "HELLO", "QUIT", "RESET", "READONLY", "READWRITE", "ASKING":
-		return cmdInfo{Set: _ConnDiscardState}
+		return _CmdInfo{Set: _ConnDiscardState}
 	case "CLIENT":
-		return cmdInfo{client: true}
+		return _CmdInfo{client: true}
 	}
-	return cmdInfo{}
+	return _CmdInfo{}
 }
 
 func changesClientState(arg any) bool {
@@ -89,9 +89,9 @@ func changesClientState(arg any) bool {
 }
 
 // CLIENT subcommands can be mutable []byte values. Inspect them at execution.
-func (c *command) resolveClient() {
+func (c *_Command) resolveClient() {
 	if c.info.client {
-		c.info = cmdInfo{}
+		c.info = _CmdInfo{}
 		if len(c.args) > 0 && changesClientState(c.args[0]) {
 			c.info.Set = _ConnDiscardState
 		}

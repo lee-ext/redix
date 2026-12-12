@@ -30,10 +30,10 @@ func isServerError(err error) bool {
 	return errors.As(err, &serverErr)
 }
 
-// connWithCtx represents a physical connection held by a pool.
-type connWithCtx interface {
-	doCommand(context.Context, command) (Value, error)
-	sendWithCtx(context.Context, command) error
+// _ConnWithCtx represents a physical connection held by a pool.
+type _ConnWithCtx interface {
+	doCommand(context.Context, _Command) (Value, error)
+	sendWithCtx(context.Context, _Command) error
 
 	// Close closes the connection.
 	Close() error
@@ -54,25 +54,25 @@ type connWithCtx interface {
 	// Receive receives a single reply from the Redis server
 	Receive() (reply Value, err error)
 
-	// DoCtx executes a command with cancellation.
-	DoCtx(ctx context.Context, cmd string, args ...any) (reply Value, err error)
+	// DoWithCtx executes a command with cancellation.
+	DoWithCtx(ctx context.Context, cmd string, args ...any) (reply Value, err error)
 
-	// ReceiveCtx reads a reply with cancellation.
-	ReceiveCtx(ctx context.Context) (reply Value, err error)
+	// ReceiveWithCtx reads a reply with cancellation.
+	ReceiveWithCtx(ctx context.Context) (reply Value, err error)
 }
 
 var _ErrNoConn = errors.New("redix: no connection")
 
-type connWriterWithCtx interface {
-	sendWithCtx(context.Context, command) error
+type _ConnWriterWithCtx interface {
+	sendWithCtx(context.Context, _Command) error
 	flushWithCtx(context.Context) error
 }
 
-func flushConn(c connWithCtx, ctx context.Context) error {
+func flushConn(ctx context.Context, c _ConnWithCtx) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if writer, ok := c.(connWriterWithCtx); ok && ctx.Done() != nil {
+	if writer, ok := c.(_ConnWriterWithCtx); ok && ctx.Done() != nil {
 		return writer.flushWithCtx(ctx)
 	}
 	return c.Flush()
@@ -82,14 +82,14 @@ func baseCtx() context.Context {
 	return context.Background()
 }
 
-func receiveConn(c connWithCtx, ctx context.Context) (Value, error) {
+func receiveConn(ctx context.Context, c _ConnWithCtx) (Value, error) {
 	if ctx == nil || ctx == baseCtx() {
 		return c.Receive()
 	}
 	if err := ctx.Err(); err != nil {
 		return Value{}, err
 	}
-	return c.ReceiveCtx(ctx)
+	return c.ReceiveWithCtx(ctx)
 }
 
 // Argument is the interface implemented by an object which wants to control how
@@ -109,7 +109,7 @@ type SlowLog struct {
 	// Time is the unix timestamp at which the logged command was processed.
 	Time time.Time
 
-	// ExecutationTime is the amount of time needed for the command execution.
+	// ExecutionTime is the amount of time needed for the command execution.
 	ExecutionTime time.Duration
 
 	// Args is the command name and arguments
@@ -142,6 +142,6 @@ type LatencyHistory struct {
 	// Time is the unix timestamp at which the event was processed.
 	Time time.Time
 
-	// ExecutationTime is the amount of time needed for the command execution.
+	// ExecutionTime is the amount of time needed for the command execution.
 	ExecutionTime time.Duration
 }

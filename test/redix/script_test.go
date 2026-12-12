@@ -26,7 +26,7 @@ import (
 )
 
 func ExampleScript() {
-	script := NewScript(1, `return redis.call('get', KEYS[1])`)
+	script := Script.Lua(`return redis.call('get', KEYS[1])`, 1)
 	pool, err := DialPool("tcp", "127.0.0.1:6379")
 	if err != nil {
 		fmt.Println(err)
@@ -76,7 +76,7 @@ func TestScript(t *testing.T) {
 func TestEval(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	raw, err := DialDefaultServerCtx(ctx)
+	raw, err := DialDefaultServerWithCtx(ctx)
 	check.Require.NoError(t, err)
 	conn := pooledTestConn(raw)
 	defer conn.Close()

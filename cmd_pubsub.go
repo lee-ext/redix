@@ -1,15 +1,15 @@
 package redix
 
 // CmdPublish prepares PUBLISH.
-type CmdPublish struct{ cmdSpec[OneRes] }
+type CmdPublish struct{ _AnyCmd[OneRes] }
 
 func (_CmdAPI) Publish(channel string, msg any) CmdPublish {
-	return CmdPublish{newCmd[OneRes]("PUBLISH", channel, msg)}
+	return CmdPublish{newAnyCmd[OneRes]("PUBLISH", channel, msg)}
 }
 
 // CmdSPublish prepares SPUBLISH.
-type CmdSPublish struct{ cmdSpec[OneRes] }
+type CmdSPublish struct{ _AnyCmd[OneRes] }
 
 func (_CmdAPI) SPublish(channel string, msg any) CmdSPublish {
-	return CmdSPublish{newCmd[OneRes]("SPUBLISH", channel, msg)}
+	return CmdSPublish{newAnyCmd[OneRes]("SPUBLISH", channel, msg)}
 }

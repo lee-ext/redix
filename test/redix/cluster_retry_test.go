@@ -17,8 +17,8 @@ import (
 )
 
 func createAskTestPool(addr string, opts ...DialOption) (*Pool, error) {
-	return &Pool{MaxActive: 1, MaxIdle: 1, Wait: true, dialCtxFn: func(ctx context.Context) (connWithCtx, error) {
-		return dialCtx(ctx, "tcp", addr, opts...)
+	return &Pool{MaxActive: 1, MaxIdle: 1, Wait: true, dialFunc: func(ctx context.Context) (_ConnWithCtx, error) {
+		return dialWithCtx(ctx, "tcp", addr, opts...)
 	}}, nil
 }
 
@@ -62,7 +62,7 @@ func testClusterStreamRetriesInitialMoved(t *testing.T, cursorID string) {
 	refreshed := make(chan error, 1)
 	cluster.LayoutRefresh = func(_, _ [HashSlots][]string) { refreshed <- nil }
 	cluster.BgError = func(_ BgErrorSrc, err error) { refreshed <- err }
-	conn, err := cluster.GetConn(t.Context())
+	conn, err := cluster.GetConn()
 	check.Require.NoError(t, err)
 	defer conn.Close()
 	receiver := Stream.ReadWithCtx(t.Context(), conn, 0, 0, StreamCursor{Key: key, ID: cursorID})
@@ -124,7 +124,7 @@ func TestRetryConnAsk(t *testing.T) {
 	defer func() { _ = c.Close() }()
 	check.Require.NoError(t, c.Refresh(), "Refresh")
 
-	conn := getConn(c).(*clusterConn)
+	conn := getConn(c).(*_ClusterConn)
 
 	_, err := conn.doOnce("GET", "x")
 	if check.Assert.Error(t, err, "GET without retry") {
@@ -137,7 +137,7 @@ func TestRetryConnAsk(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
-	query, err := c.GetConn(ctx)
+	query, err := c.GetConnWithCtx(ctx)
 	check.Require.NoError(t, err)
 	defer query.Close()
 	getRes := Cmd.Raw("GET", "x").ExecWithCtx(ctx, query)
@@ -200,9 +200,24 @@ func TestRetryConnAskDistinctServers(t *testing.T) {
 	defer func() { _ = c.Close() }()
 	check.Require.NoError(t, c.Refresh(), "Refresh")
 
+	// Only the redirected GET payload should reach the writer.
+	var buf strings.Builder
+	n, present, err := Cmd.Get("x").WriteTo(c, &buf)
+	check.Require.NoError(t, err)
+	check.Require.True(t, present)
+	check.Require.Equal(t, int64(2), n)
+	check.Require.Equal(t, "ok", buf.String())
+
+	// A server-style error from the destination must never replay a partial write.
+	n, _, err = Cmd.Get("x").WriteTo(c, _WriteFunc(func([]byte) (int, error) {
+		return 1, Error("TRYAGAIN")
+	}))
+	check.Require.ErrorIs(t, err, Error("TRYAGAIN"))
+	check.Require.Equal(t, int64(1), n)
+
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
-	conn, err := c.GetConn(ctx)
+	conn, err := c.GetConnWithCtx(ctx)
 	check.Require.NoError(t, err)
 	defer conn.Close()
 	getRes := Cmd.Get("x").ExecWithCtx(ctx, conn)
@@ -221,25 +236,25 @@ func TestRetryConnAskDistinctServers(t *testing.T) {
 	check.Require.Equal(t, "source", reply)
 }
 
-type askTestConn struct {
-	connWithCtx
+type _AskTestConn struct {
+	_ConnWithCtx
 	do     func(cmd string) (Value, error)
 	closed bool
 }
 
-func (c *askTestConn) doCommand(ctx context.Context, q command) (Value, error) {
-	return c.DoCtx(ctx, q.cmd, q.args...)
+func (c *_AskTestConn) doCommand(ctx context.Context, q _Command) (Value, error) {
+	return c.DoWithCtx(ctx, q.cmd, q.args...)
 }
 
-func (c *askTestConn) DoCtx(_ context.Context, cmd string, _ ...any) (Value, error) {
+func (c *_AskTestConn) DoWithCtx(_ context.Context, cmd string, _ ...any) (Value, error) {
 	return c.do(cmd)
 }
 
-func (*askTestConn) Do(string, ...any) (Value, error) { return _NullData, nil }
+func (*_AskTestConn) Do(string, ...any) (Value, error) { return _NullData, nil }
 
-func (*askTestConn) Err() error { return nil }
+func (*_AskTestConn) Err() error { return nil }
 
-func (c *askTestConn) Close() error {
+func (c *_AskTestConn) Close() error {
 	c.closed = true
 	return nil
 }
@@ -248,16 +263,16 @@ func TestRetryConnAskDiscardsCanceledTarget(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	const sourceAddr, targetAddr = "127.0.0.1:7000", "127.0.0.1:7001"
-	source := &askTestConn{do: func(cmd string) (Value, error) {
+	source := &_AskTestConn{do: func(cmd string) (Value, error) {
 		check.Require.Equal(t, "GET", cmd)
 		return Value{}, Error("ASK 1234 " + targetAddr)
 	}}
-	target := &askTestConn{do: func(cmd string) (Value, error) {
+	target := &_AskTestConn{do: func(cmd string) (Value, error) {
 		check.Require.Equal(t, "ASKING", cmd)
 		cancel()
 		return _NullData, nil
 	}}
-	pool := &Pool{MaxIdle: 1, dialCtxFn: func(context.Context) (connWithCtx, error) { return target, nil }}
+	pool := &Pool{MaxIdle: 1, dialFunc: func(context.Context) (_ConnWithCtx, error) { return target, nil }}
 	cluster := &Cluster{
 		CreatePool: func(addr string, _ ...DialOption) (*Pool, error) {
 			check.Require.Equal(t, targetAddr, addr)
@@ -265,10 +280,10 @@ func TestRetryConnAskDiscardsCanceledTarget(t *testing.T) {
 		},
 	}
 	t.Cleanup(func() { check.Require.NoError(t, cluster.Close()) })
-	conn := &clusterConn{cluster: cluster, rc: pooledTestConn(source), boundAddr: sourceAddr}
+	conn := &_ClusterConn{cluster: cluster, rc: pooledTestConn(source), boundAddr: sourceAddr}
 	t.Cleanup(func() { check.Require.NoError(t, conn.close()) })
 
-	retry := retryConn{c: conn, maxAttempts: 2}
+	retry := _RetryConn{c: conn, maxAttempts: 2}
 	q := Cmd.Get("key").rawCmd()
 	_, err := retry.doWithCtx(ctx, q.slot(), &q)
 	check.Require.ErrorIs(t, err, context.Canceled)
@@ -309,7 +324,7 @@ func TestRetryConnTryAgain(t *testing.T) {
 	defer func() { _ = c.Close() }()
 	check.Require.NoError(t, c.Refresh(), "Refresh")
 
-	conn := getConn(c).(*clusterConn)
+	conn := getConn(c).(*_ClusterConn)
 	defer conn.Close()
 
 	_, err := conn.doOnce("GET", "x")
@@ -337,7 +352,7 @@ func testRetryConnTooManyAttempts(t *testing.T, ports []string) {
 	check.Require.NoError(t, c.Refresh(), "Refresh")
 
 	// create a connection and bind to key "a"
-	conn := getConn(c).(*clusterConn)
+	conn := getConn(c).(*_ClusterConn)
 	defer conn.Close()
 	check.Require.NoError(t, conn.BindWithCtx(baseCtx(), "a"), "Bind")
 
@@ -360,7 +375,7 @@ func testRetryConnMoved(t *testing.T, ports []string) {
 	check.Require.NoError(t, c.Refresh(), "Refresh")
 
 	// create a connection and bind to key "a"
-	conn := getConn(c).(*clusterConn)
+	conn := getConn(c).(*_ClusterConn)
 	defer conn.Close()
 	check.Require.NoError(t, conn.BindWithCtx(baseCtx(), "a"), "Bind")
 
@@ -425,7 +440,7 @@ func testRetryConnTriggerRefreshes(t *testing.T, ports []string) {
 	}
 	defer func() { _ = c.Close() }()
 
-	conn := newRetryConn(getConn(c).(*clusterConn), 3, 100*time.Millisecond)
+	conn := newRetryConn(getConn(c).(*_ClusterConn), 3, 100*time.Millisecond)
 	defer conn.Close()
 
 	// set keys from different slots served by different servers

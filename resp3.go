@@ -5,7 +5,7 @@ import (
 	"strconv"
 )
 
-const _Resp3Streamed = -1
+const _RESP3Streamed = -1
 
 // readRESP3 reads one value or push.
 func readRESP3(reader *bufio.Reader) (Value, error) {
@@ -17,7 +17,7 @@ func (v Value) withoutAttributes() (Value, error) {
 	for v.Kind() == KindAttributes {
 		items, count, ok := v.aggregate(KindAttributes)
 		if !ok {
-			return Value{}, protocolError("invalid RESP3 attributes")
+			return Value{}, _ProtocolError("invalid RESP3 attributes")
 		}
 		raw, _, err := skipDataItems(items, KindAttributes, count-1, 1)
 		if err != nil {
@@ -54,32 +54,32 @@ func (v Value) isCmdReply() bool {
 	return false
 }
 
-func readRESP3Extra(reader *bufio.Reader, frame *respFrame, kind DataKind, payload []byte, depth int) error {
+func readRESP3Extra(reader *bufio.Reader, frame *_RESPFrame, kind DataKind, payload []byte, depth int) error {
 	switch kind {
 	case KindNull:
 		if len(payload) != 0 {
-			return protocolError("invalid RESP3 null")
+			return _ProtocolError("invalid RESP3 null")
 		}
 	case KindBool:
 		switch stringView(payload) {
 		case "t", "f":
 		default:
-			return protocolError("invalid RESP3 boolean")
+			return _ProtocolError("invalid RESP3 boolean")
 		}
 	case KindFloat64:
 		if _, err := strconv.ParseFloat(stringView(payload), 64); err != nil {
-			return protocolError("invalid RESP3 double")
+			return _ProtocolError("invalid RESP3 double")
 		}
 	case KindBigNum:
 		if len(payload) != 0 && (payload[0] == '+' || payload[0] == '-') {
 			payload = payload[1:]
 		}
 		if len(payload) == 0 {
-			return protocolError("invalid RESP3 big number")
+			return _ProtocolError("invalid RESP3 big number")
 		}
 		for _, digit := range payload {
 			if digit < '0' || digit > '9' {
-				return protocolError("invalid RESP3 big number")
+				return _ProtocolError("invalid RESP3 big number")
 			}
 		}
 	case KindBulkErr, KindVerbatimStr:
@@ -92,7 +92,7 @@ func readRESP3Extra(reader *bufio.Reader, frame *respFrame, kind DataKind, paylo
 			return err
 		}
 		if kind == KindVerbatimStr && (length < 4 || frame.byteAt(start+3) != ':') {
-			return protocolError("invalid RESP3 verbatim string")
+			return _ProtocolError("invalid RESP3 verbatim string")
 		}
 	case KindSet, KindMap, KindPush, KindAttributes:
 		count, err := dataItemCount(kind, payload)
@@ -101,26 +101,34 @@ func readRESP3Extra(reader *bufio.Reader, frame *respFrame, kind DataKind, paylo
 		}
 		return readRESPItems(reader, frame, kind, count, true, depth)
 	default:
-		return protocolError("unexpected RESP3 type")
+		return _ProtocolError("unexpected RESP3 type")
 	}
 	return nil
 }
 
-func readRESP3Chunks(reader *bufio.Reader, frame *respFrame) error {
+func readRESP3Chunks(reader *bufio.Reader, frame *_RESPFrame, dst *_BulkStream) error {
 	for {
+		if dst != nil {
+			frame.size = 0
+		}
 		line, err := reader.ReadSlice('\n')
 		line, err = readRESPLine(reader, frame, line, err)
 		if err != nil {
 			return err
 		}
 		if line[0] != ';' {
-			return protocolError("invalid RESP3 blob chunk")
+			return _ProtocolError("invalid RESP3 blob chunk")
 		}
 		length, err := parseRESPLength(line[1:])
 		if err != nil || length == 0 {
 			return err
 		}
-		if err := readRESPBlob(reader, frame, length); err != nil {
+		if dst != nil {
+			err = dst.writeBlob(reader, length)
+		} else {
+			err = readRESPBlob(reader, frame, length)
+		}
+		if err != nil {
 			return err
 		}
 	}

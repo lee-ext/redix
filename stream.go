@@ -39,13 +39,13 @@ type StreamCursor struct {
 
 // Add appends alternating fields and values and returns the new entry ID.
 // Pass "*" to let the server generate the ID.
-func (s _StreamAPI) Add(ex Executor, key, id string, fields ...any) (string, error) {
-	return s.AddWithCtx(baseCtx(), ex, key, id, fields...)
+func (s _StreamAPI) Add(ex Executor, key, id string, pairs ...any) (string, error) {
+	return s.AddWithCtx(baseCtx(), ex, key, id, pairs...)
 }
 
 // AddWithCtx is like Add with cancellation.
-func (s _StreamAPI) AddWithCtx(ctx context.Context, ex Executor, key, id string, fields ...any) (string, error) {
-	reply, err := execCmd(ctx, ex, "XADD", append([]any{key, id}, fields...)...)
+func (s _StreamAPI) AddWithCtx(ctx context.Context, ex Executor, key, id string, pairs ...any) (string, error) {
+	reply, err := execCmd(ctx, ex, "XADD", append([]any{key, id}, pairs...)...)
 	if err != nil {
 		return "", err
 	}
@@ -143,9 +143,9 @@ func (s _StreamAPI) PendingWithCtx(ctx context.Context, ex Executor, key, group 
 		return StreamPending{}, err
 	}
 	if !present[0] {
-		return StreamPending{}, protocolError("missing pending count")
+		return StreamPending{}, _ProtocolError("missing pending count")
 	}
-	result := StreamPending{Count: summary.V0, MinId: summary.V1, MaxId: summary.V2}
+	result := StreamPending{Count: summary.V0, MinID: summary.V1, MaxID: summary.V2}
 	if !present[3] {
 		return result, nil
 	}
@@ -156,7 +156,7 @@ func (s _StreamAPI) PendingWithCtx(ctx context.Context, ex Executor, key, group 
 	result.Consumers, err = decodeStreamItems(items, "pending consumer", func(value Value) (T2[string, int64], error) {
 		pair, present, err := receivedRes(value, nil).GetT2[string, int64]()
 		if err == nil && present != [2]bool{true, true} {
-			err = protocolError("missing pending consumer field")
+			err = _ProtocolError("missing pending consumer field")
 		}
 		return pair, err
 	})
@@ -193,14 +193,14 @@ func (s _StreamAPI) PendingEntriesWithCtx(ctx context.Context, ex Executor, key,
 	return decodeStreamItems(items, "pending entry", func(value Value) (StreamPendingEntry, error) {
 		entry, present, err := receivedRes(value, nil).GetT4[string, string, int64, int64]()
 		if err == nil && present != [4]bool{true, true, true, true} {
-			err = protocolError("missing pending entry field")
+			err = _ProtocolError("missing pending entry field")
 		}
-		return StreamPendingEntry{Id: entry.V0, Consumer: entry.V1, Idle: entry.V2, Deliveries: entry.V3}, err
+		return StreamPendingEntry{ID: entry.V0, Consumer: entry.V1, Idle: entry.V2, Deliveries: entry.V3}, err
 	})
 }
 
 // AutoClaim transfers sufficiently idle messages to consumer. Start at "0-0"
-// and pass NextId to continue. A zero count uses the server default.
+// and pass NextID to continue. A zero count uses the server default.
 func (s _StreamAPI) AutoClaim(ex Executor, key, group, consumer string, minIdle time.Duration, start string, count int) (StreamAutoClaim, error) {
 	return s.AutoClaimWithCtx(baseCtx(), ex, key, group, consumer, minIdle, start, count)
 }
@@ -215,29 +215,29 @@ func (s _StreamAPI) AutoClaimWithCtx(ctx context.Context, ex Executor, key, grou
 	if err != nil {
 		return StreamAutoClaim{}, err
 	}
-	return StreamAutoClaim{NextId: next, Entries: entries, DeletedIds: deleted}, nil
+	return StreamAutoClaim{NextID: next, Entries: entries, DeletedIDs: deleted}, nil
 }
 
-// AutoClaimIds is like AutoClaim with JUSTID. It returns IDs and leaves each
+// AutoClaimIDs is like AutoClaim with JUSTID. It returns IDs and leaves each
 // claimed message's delivery count unchanged.
-func (s _StreamAPI) AutoClaimIds(ex Executor, key, group, consumer string, minIdle time.Duration, start string, count int) (StreamAutoClaimIds, error) {
-	return s.AutoClaimIdsWithCtx(baseCtx(), ex, key, group, consumer, minIdle, start, count)
+func (s _StreamAPI) AutoClaimIDs(ex Executor, key, group, consumer string, minIdle time.Duration, start string, count int) (StreamAutoClaimIDs, error) {
+	return s.AutoClaimIDsWithCtx(baseCtx(), ex, key, group, consumer, minIdle, start, count)
 }
 
-// AutoClaimIdsWithCtx is like AutoClaimIds with cancellation.
-func (s _StreamAPI) AutoClaimIdsWithCtx(ctx context.Context, ex Executor, key, group, consumer string, minIdle time.Duration, start string, count int) (StreamAutoClaimIds, error) {
+// AutoClaimIDsWithCtx is like AutoClaimIDs with cancellation.
+func (s _StreamAPI) AutoClaimIDsWithCtx(ctx context.Context, ex Executor, key, group, consumer string, minIdle time.Duration, start string, count int) (StreamAutoClaimIDs, error) {
 	next, items, deleted, err := s.autoClaim(ctx, ex, key, group, consumer, minIdle, start, count, true)
 	if err != nil {
-		return StreamAutoClaimIds{}, err
+		return StreamAutoClaimIDs{}, err
 	}
 	entries, err := decodeStreamItems(items, "claimed ID", Value.toString)
 	if err != nil {
-		return StreamAutoClaimIds{}, err
+		return StreamAutoClaimIDs{}, err
 	}
-	return StreamAutoClaimIds{NextId: next, Entries: entries, DeletedIds: deleted}, nil
+	return StreamAutoClaimIDs{NextID: next, Entries: entries, DeletedIDs: deleted}, nil
 }
 
-func (s _StreamAPI) autoClaim(ctx context.Context, ex Executor, key, group, consumer string, minIdle time.Duration, start string, count int, justID bool) (string, arrayView, []string, error) {
+func (s _StreamAPI) autoClaim(ctx context.Context, ex Executor, key, group, consumer string, minIdle time.Duration, start string, count int, justID bool) (string, _ArrayView, []string, error) {
 	args := []any{key, group, consumer, streamMillis(minIdle), start}
 	if count != 0 {
 		args = append(args, "COUNT", count)
@@ -247,18 +247,18 @@ func (s _StreamAPI) autoClaim(ctx context.Context, ex Executor, key, group, cons
 	}
 	reply, err := execCmd(ctx, ex, "XAUTOCLAIM", args...)
 	if err != nil {
-		return "", arrayView{}, nil, err
+		return "", _ArrayView{}, nil, err
 	}
 	fields, err := reply.asArray()
 	if err != nil {
-		return "", arrayView{}, nil, err
+		return "", _ArrayView{}, nil, err
 	}
 	if fields.Len() != 2 && fields.Len() != 3 {
-		return "", arrayView{}, nil, protocolError("invalid XAUTOCLAIM reply length")
+		return "", _ArrayView{}, nil, _ProtocolError("invalid XAUTOCLAIM reply length")
 	}
 	next, err := fields.at(0).toString()
 	if err != nil {
-		return "", arrayView{}, nil, err
+		return "", _ArrayView{}, nil, err
 	}
 	items, err := fields.at(1).asArray()
 	if err != nil || fields.Len() == 2 {
@@ -266,7 +266,7 @@ func (s _StreamAPI) autoClaim(ctx context.Context, ex Executor, key, group, cons
 	}
 	deleted, err := fields.at(2).asArray()
 	if err != nil {
-		return "", arrayView{}, nil, err
+		return "", _ArrayView{}, nil, err
 	}
 	ids, err := decodeStreamItems(deleted, "deleted ID", Value.toString)
 	return next, items, ids, err
@@ -300,10 +300,10 @@ func (s _StreamAPI) InfoWithCtx(ctx context.Context, ex Executor, key string) (S
 		streamInfoField(fields, "length", &info.Length, Value.toInt64),
 		streamInfoField(fields, "radix-tree-keys", &info.RadixTreeKeys, Value.toInt64),
 		streamInfoField(fields, "radix-tree-nodes", &info.RadixTreeNodes, Value.toInt64),
-		streamInfoField(fields, "last-generated-id", &info.LastGeneratedId, Value.toString),
-		streamInfoField(fields, "max-deleted-entry-id", &info.MaxDeletedId, Value.toString),
+		streamInfoField(fields, "last-generated-id", &info.LastGeneratedID, Value.toString),
+		streamInfoField(fields, "max-deleted-entry-id", &info.MaxDeletedID, Value.toString),
 		streamInfoField(fields, "entries-added", &info.EntriesAdded, Value.toInt64),
-		streamInfoField(fields, "recorded-first-entry-id", &info.RecordedFirstId, Value.toString),
+		streamInfoField(fields, "recorded-first-entry-id", &info.RecordedFirstID, Value.toString),
 		streamInfoField(fields, "groups", &info.Groups, Value.toInt64),
 		streamInfoField(fields, "first-entry", &info.FirstEntry, optionalStreamMsg),
 		streamInfoField(fields, "last-entry", &info.LastEntry, optionalStreamMsg),
@@ -339,7 +339,7 @@ func (s _StreamAPI) GroupsWithCtx(ctx context.Context, ex Executor, key string) 
 			streamInfoField(fields, "name", &info.Name, Value.toString),
 			streamInfoField(fields, "consumers", &info.Consumers, Value.toInt64),
 			streamInfoField(fields, "pending", &info.Pending, Value.toInt64),
-			streamInfoField(fields, "last-delivered-id", &info.LastDeliveredId, Value.toString),
+			streamInfoField(fields, "last-delivered-id", &info.LastDeliveredID, Value.toString),
 			streamInfoField(fields, "entries-read", &info.EntriesRead, optionalStreamInt),
 			streamInfoField(fields, "lag", &info.Lag, optionalStreamInt),
 		)
@@ -427,7 +427,7 @@ func (s *StreamReceiver) Receive() ([]StreamBatch, error) {
 		return nil, err
 	}
 
-	cluster, clustered := s.conn.(*clusterConn)
+	cluster, clustered := s.conn.(*_ClusterConn)
 	slot := -1
 	followRedirects := false
 	if clustered {
@@ -503,7 +503,7 @@ func (s *StreamReceiver) Receive() ([]StreamBatch, error) {
 	if err != nil {
 		return nil, fmt.Errorf("redix: stream reply list: %w", err)
 	}
-	batches, err := decodeStreamItems(items, "reply", streamReply)
+	batches, err := decodeStreamItems(items, "reply", decodeStreamBatch)
 	if err != nil {
 		return nil, err
 	}
@@ -512,7 +512,7 @@ func (s *StreamReceiver) Receive() ([]StreamBatch, error) {
 			continue
 		}
 		for i := range s.cursors {
-			if s.cursors[i].Key == batch.Name && s.cursors[i].ID != ">" {
+			if s.cursors[i].Key == batch.Key && s.cursors[i].ID != ">" {
 				s.cursors[i].ID = batch.Msgs[len(batch.Msgs)-1].ID
 			}
 		}
@@ -520,9 +520,9 @@ func (s *StreamReceiver) Receive() ([]StreamBatch, error) {
 	return batches, nil
 }
 
-// StreamBatch contains the name and messages of one stream.
+// StreamBatch contains the key and messages of one stream.
 type StreamBatch struct {
-	Name string
+	Key  string
 	Msgs []StreamMsg
 }
 
@@ -558,14 +558,14 @@ func (m StreamMsg) GetField[T RedisType](name string) (T, bool, error) {
 // StreamPending summarizes a consumer group's pending entries.
 type StreamPending struct {
 	Count     int64
-	MinId     string
-	MaxId     string
+	MinID     string
+	MaxID     string
 	Consumers []T2[string, int64]
 }
 
 // StreamPendingEntry describes an entry awaiting acknowledgment.
 type StreamPendingEntry struct {
-	Id         string
+	ID         string
 	Consumer   string
 	Idle       int64
 	Deliveries int64
@@ -573,16 +573,16 @@ type StreamPendingEntry struct {
 
 // StreamAutoClaim contains claimed messages and the cursor for the next call.
 type StreamAutoClaim struct {
-	NextId     string
+	NextID     string
 	Entries    []StreamMsg
-	DeletedIds []string
+	DeletedIDs []string
 }
 
-// StreamAutoClaimIds contains claimed message IDs when JUSTID is used.
-type StreamAutoClaimIds struct {
-	NextId     string
+// StreamAutoClaimIDs contains claimed message IDs when JUSTID is used.
+type StreamAutoClaimIDs struct {
+	NextID     string
 	Entries    []string
-	DeletedIds []string
+	DeletedIDs []string
 }
 
 // StreamInfo describes a stream and its first and last entries.
@@ -590,10 +590,10 @@ type StreamInfo struct {
 	Length          int64      `json:"length"`
 	RadixTreeKeys   int64      `json:"radix-tree-keys"`
 	RadixTreeNodes  int64      `json:"radix-tree-nodes"`
-	LastGeneratedId string     `json:"last-generated-id"`
-	MaxDeletedId    string     `json:"max-deleted-entry-id"`
+	LastGeneratedID string     `json:"last-generated-id"`
+	MaxDeletedID    string     `json:"max-deleted-entry-id"`
 	EntriesAdded    int64      `json:"entries-added"`
-	RecordedFirstId string     `json:"recorded-first-entry-id"`
+	RecordedFirstID string     `json:"recorded-first-entry-id"`
 	Groups          int64      `json:"groups"`
 	FirstEntry      *StreamMsg `json:"first-entry"`
 	LastEntry       *StreamMsg `json:"last-entry"`
@@ -604,7 +604,7 @@ type StreamGroupInfo struct {
 	Name            string `json:"name"`
 	Consumers       int64  `json:"consumers"`
 	Pending         int64  `json:"pending"`
-	LastDeliveredId string `json:"last-delivered-id"`
+	LastDeliveredID string `json:"last-delivered-id"`
 	EntriesRead     *int64 `json:"entries-read"`
 	Lag             *int64 `json:"lag"`
 }
@@ -617,8 +617,8 @@ type StreamConsumerInfo struct {
 	Inactive *int64 `json:"inactive"`
 }
 
-// streamReply decodes one [stream name, messages] entry from an XREAD reply.
-func streamReply(reply Value) (StreamBatch, error) {
+// decodeStreamBatch decodes one [stream key, messages] entry from an XREAD reply.
+func decodeStreamBatch(reply Value) (StreamBatch, error) {
 	values, err := reply.asArray()
 	if err != nil {
 		return StreamBatch{}, err
@@ -626,9 +626,9 @@ func streamReply(reply Value) (StreamBatch, error) {
 	if values.Len() != 2 {
 		return StreamBatch{}, fmt.Errorf("redix: expected 2 stream fields, got %d", values.Len())
 	}
-	name, err := values.at(0).toString()
+	key, err := values.at(0).toString()
 	if err != nil {
-		return StreamBatch{}, fmt.Errorf("redix: stream name: %w", err)
+		return StreamBatch{}, fmt.Errorf("redix: stream key: %w", err)
 	}
 	items, err := values.at(1).asArray()
 	if err != nil {
@@ -638,10 +638,10 @@ func streamReply(reply Value) (StreamBatch, error) {
 	if err != nil {
 		return StreamBatch{}, err
 	}
-	return StreamBatch{Name: name, Msgs: msgs}, nil
+	return StreamBatch{Key: key, Msgs: msgs}, nil
 }
 
-func decodeStreamItems[T any](values arrayView, item string, decode _ConvFunc[T]) ([]T, error) {
+func decodeStreamItems[T any](values _ArrayView, item string, decode _ConvFunc[T]) ([]T, error) {
 	result := make([]T, values.Len())
 	for i := range result {
 		value, err := decode(values.at(i))

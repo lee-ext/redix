@@ -9,7 +9,7 @@ import (
 // Lists.
 
 // ListPopRes decodes a list key and the element popped by BLPOP or BRPOP.
-type ListPopRes struct{ cmdReply }
+type ListPopRes struct{ _CmdReply }
 
 // GetT2 returns the key, the element, and their presence flags.
 // A server timeout leaves both flags false.
@@ -18,16 +18,16 @@ func (r *ListPopRes) GetT2[R0, R1 RedisType]() (T2[R0, R1], [2]bool, error) {
 }
 
 // ListMPopRes decodes the list key and the elements popped by LMPOP.
-type ListMPopRes struct{ cmdReply }
+type ListMPopRes struct{ _CmdReply }
 
 // GetT2 returns the key and the nested reply. Use Value for the elements.
 func (r *ListMPopRes) GetT2[R0, R1 RedisType]() (T2[R0, R1], [2]bool, error) {
 	return r.base.GetT2[R0, R1]()
 }
 
-// MGet returns the key and a new slice of decoded elements, with one presence
+// GetKeyValues returns the key and a new slice of decoded elements, with one presence
 // flag per element. When all lists are empty, it returns a zero tuple and nil flags.
-func (r *ListMPopRes) MGet[T RedisType]() (T2[string, []T], []bool, error) {
+func (r *ListMPopRes) GetKeyValues[T RedisType]() (T2[string, []T], []bool, error) {
 	type R = T2[string, []T]
 	row, present, err := r.base.GetT2[string, Value]()
 	if err != nil || !present[0] || !present[1] {
@@ -41,42 +41,42 @@ func (r *ListMPopRes) MGet[T RedisType]() (T2[string, []T], []bool, error) {
 }
 
 // CmdLPush prepares LPUSH.
-type CmdLPush struct{ cmdSpec[OneRes] }
+type CmdLPush struct{ _AnyCmd[OneRes] }
 
 func (_CmdAPI) LPush(key string, values ...any) CmdLPush {
-	return CmdLPush{newCmd[OneRes]("LPUSH", cmdArgs([]any{key}, values)...)}
+	return CmdLPush{newAnyCmd[OneRes]("LPUSH", cmdArgs([]any{key}, values)...)}
 }
 
 // CmdRPush prepares RPUSH.
-type CmdRPush struct{ cmdSpec[OneRes] }
+type CmdRPush struct{ _AnyCmd[OneRes] }
 
 func (_CmdAPI) RPush(key string, values ...any) CmdRPush {
-	return CmdRPush{newCmd[OneRes]("RPUSH", cmdArgs([]any{key}, values)...)}
+	return CmdRPush{newAnyCmd[OneRes]("RPUSH", cmdArgs([]any{key}, values)...)}
 }
 
 // CmdLPop prepares LPOP.
-type CmdLPop struct{ cmdSpec[MGetRes] }
+type CmdLPop struct{ _AnyCmd[MGetRes] }
 
 func (_CmdAPI) LPop(key string, count ...int64) CmdLPop {
-	return CmdLPop{newCmd[MGetRes]("LPOP", cmdArgs([]any{key}, count)...)}
+	return CmdLPop{newAnyCmd[MGetRes]("LPOP", cmdArgs([]any{key}, count)...)}
 }
 
 // CmdRPop prepares RPOP.
-type CmdRPop struct{ cmdSpec[MGetRes] }
+type CmdRPop struct{ _AnyCmd[MGetRes] }
 
 func (_CmdAPI) RPop(key string, count ...int64) CmdRPop {
-	return CmdRPop{newCmd[MGetRes]("RPOP", cmdArgs([]any{key}, count)...)}
+	return CmdRPop{newAnyCmd[MGetRes]("RPOP", cmdArgs([]any{key}, count)...)}
 }
 
-func newPopCmd(cmd string, keys []string, timeout time.Duration) cmdStrings[ListPopRes] {
-	return cmdStrings[ListPopRes]{raw: command{
+func newPopCmd(cmd string, keys []string, timeout time.Duration) _MixedCmd[ListPopRes] {
+	return _MixedCmd[ListPopRes]{raw: _MixedArgs{
 		cmd: cmd, words: slices.Clone(keys), flags: _CmdWordsFirst,
 		args: []any{timeout.Seconds()},
 	}}
 }
 
 // CmdBLPop prepares BLPOP.
-type CmdBLPop struct{ cmdStrings[ListPopRes] }
+type CmdBLPop struct{ _MixedCmd[ListPopRes] }
 
 // BLPop waits for an element at the head of the first nonempty list.
 // A zero timeout waits indefinitely on the server.
@@ -85,7 +85,7 @@ func (_CmdAPI) BLPop(timeout time.Duration, keys ...string) CmdBLPop {
 }
 
 // CmdBRPop prepares BRPOP.
-type CmdBRPop struct{ cmdStrings[ListPopRes] }
+type CmdBRPop struct{ _MixedCmd[ListPopRes] }
 
 // BRPop waits for an element at the tail of the first nonempty list.
 // A zero timeout waits indefinitely on the server.
@@ -112,21 +112,21 @@ func (c CmdLMPop) Count(count int64) CmdLMPop {
 	return c
 }
 
-func (c CmdLMPop) rawCmd() command {
+func (c CmdLMPop) rawCmd() _Command {
 	args := make([]any, 0, 3)
 	args = append(args, c.side)
 	if c.hasCount {
 		args = append(args, "COUNT", c.count)
 	}
-	return command{cmd: "LMPOP", words: c.keys, flags: _CmdWordsFirst | _CmdKeyCount, args: args}
+	return _Command{cmd: "LMPOP", words: c.keys, flags: _CmdWordsFirst | _CmdKeyCount, args: args}
 }
 
 func (c CmdLMPop) Exec(ex Executor) ListMPopRes {
-	return ListMPopRes{cmdReply{base: c.rawCmd().exec(baseCtx(), ex)}}
+	return ListMPopRes{_CmdReply{base: c.rawCmd().exec(baseCtx(), ex)}}
 }
 
 func (c CmdLMPop) ExecWithCtx(ctx context.Context, ex Executor) ListMPopRes {
-	return ListMPopRes{cmdReply{base: c.rawCmd().exec(ctx, ex)}}
+	return ListMPopRes{_CmdReply{base: c.rawCmd().exec(ctx, ex)}}
 }
 
 func (c CmdLMPop) Send(conn Conn) error {
@@ -134,32 +134,32 @@ func (c CmdLMPop) Send(conn Conn) error {
 }
 
 // CmdLRange prepares LRANGE.
-type CmdLRange struct{ cmdSpec[MGetRes] }
+type CmdLRange struct{ _AnyCmd[MGetRes] }
 
 func (_CmdAPI) LRange(key string, start, stop int64) CmdLRange {
-	return CmdLRange{newCmd[MGetRes]("LRANGE", key, start, stop)}
+	return CmdLRange{newAnyCmd[MGetRes]("LRANGE", key, start, stop)}
 }
 
 // CmdLLen prepares LLEN.
-type CmdLLen struct{ cmdKey[OneRes] }
+type CmdLLen struct{ _KeyCmd[OneRes] }
 
 func (_CmdAPI) LLen(key string) CmdLLen {
 	return CmdLLen{newKeyCmd[OneRes]("LLEN", key)}
 }
 
 // CmdLIndex prepares LINDEX.
-type CmdLIndex struct{ cmdSpec[OneRes] }
+type CmdLIndex struct{ _AnyCmd[OneRes] }
 
 func (_CmdAPI) LIndex(key string, index int64) CmdLIndex {
-	return CmdLIndex{newCmd[OneRes]("LINDEX", key, index)}
+	return CmdLIndex{newAnyCmd[OneRes]("LINDEX", key, index)}
 }
 
 // CmdLInsert prepares LINSERT.
-type CmdLInsert struct{ cmdSpec[OneRes] }
+type CmdLInsert struct{ _AnyCmd[OneRes] }
 
 // LInsert inserts value BEFORE or AFTER the first occurrence of pivot.
 func (_CmdAPI) LInsert(key, where string, pivot, value any) CmdLInsert {
-	return CmdLInsert{newCmd[OneRes]("LINSERT", key, where, pivot, value)}
+	return CmdLInsert{newAnyCmd[OneRes]("LINSERT", key, where, pivot, value)}
 }
 
 // CmdLPos prepares LPOS.
@@ -197,7 +197,7 @@ func (c CmdLPos) MaxLen(maxLen int64) CmdLPos {
 	return c
 }
 
-func (c CmdLPos) rawCmd() command {
+func (c CmdLPos) rawCmd() _Command {
 	args := make([]any, 0, 8)
 	args = append(args, c.key, c.element)
 	if c.hasRank {
@@ -209,15 +209,15 @@ func (c CmdLPos) rawCmd() command {
 	if c.hasMaxLen {
 		args = append(args, "MAXLEN", c.maxLen)
 	}
-	return command{cmd: "LPOS", args: args}
+	return _Command{cmd: "LPOS", args: args}
 }
 
 func (c CmdLPos) Exec(ex Executor) MGetRes {
-	return MGetRes{cmdReply{base: c.rawCmd().exec(baseCtx(), ex)}}
+	return MGetRes{_CmdReply{base: c.rawCmd().exec(baseCtx(), ex)}}
 }
 
 func (c CmdLPos) ExecWithCtx(ctx context.Context, ex Executor) MGetRes {
-	return MGetRes{cmdReply{base: c.rawCmd().exec(ctx, ex)}}
+	return MGetRes{_CmdReply{base: c.rawCmd().exec(ctx, ex)}}
 }
 
 func (c CmdLPos) Send(conn Conn) error {
@@ -225,38 +225,38 @@ func (c CmdLPos) Send(conn Conn) error {
 }
 
 // CmdLSet prepares LSET.
-type CmdLSet struct{ cmdSpec[OneRes] }
+type CmdLSet struct{ _AnyCmd[OneRes] }
 
 func (_CmdAPI) LSet(key string, index int64, value any) CmdLSet {
-	return CmdLSet{newCmd[OneRes]("LSET", key, index, value)}
+	return CmdLSet{newAnyCmd[OneRes]("LSET", key, index, value)}
 }
 
 // CmdLRem prepares LREM.
-type CmdLRem struct{ cmdSpec[OneRes] }
+type CmdLRem struct{ _AnyCmd[OneRes] }
 
 func (_CmdAPI) LRem(key string, count int64, value any) CmdLRem {
-	return CmdLRem{newCmd[OneRes]("LREM", key, count, value)}
+	return CmdLRem{newAnyCmd[OneRes]("LREM", key, count, value)}
 }
 
 // CmdLTrim prepares LTRIM.
-type CmdLTrim struct{ cmdSpec[OneRes] }
+type CmdLTrim struct{ _AnyCmd[OneRes] }
 
 func (_CmdAPI) LTrim(key string, start, stop int64) CmdLTrim {
-	return CmdLTrim{newCmd[OneRes]("LTRIM", key, start, stop)}
+	return CmdLTrim{newAnyCmd[OneRes]("LTRIM", key, start, stop)}
 }
 
 // CmdLMove prepares LMOVE.
-type CmdLMove struct{ cmdStrings[OneRes] }
+type CmdLMove struct{ _StrCmd[OneRes] }
 
 func (_CmdAPI) LMove(source, destination, from, to string) CmdLMove {
-	return CmdLMove{newKeyStringsCmd[OneRes]("LMOVE", source, destination, from, to)}
+	return CmdLMove{newKeyStrCmd[OneRes]("LMOVE", source, destination, from, to)}
 }
 
 // CmdBLMove prepares BLMOVE.
-type CmdBLMove struct{ cmdSpec[OneRes] }
+type CmdBLMove struct{ _AnyCmd[OneRes] }
 
 // BLMove waits for an element in source and moves it to destination.
 // A zero timeout waits indefinitely on the server.
 func (_CmdAPI) BLMove(source, destination, from, to string, timeout time.Duration) CmdBLMove {
-	return CmdBLMove{newCmd[OneRes]("BLMOVE", source, destination, from, to, timeout.Seconds())}
+	return CmdBLMove{newAnyCmd[OneRes]("BLMOVE", source, destination, from, to, timeout.Seconds())}
 }

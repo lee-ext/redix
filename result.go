@@ -14,15 +14,15 @@ var ErrResultRead = errors.New("redix: result already read")
 // exclusive ownership of the reply.
 // Use each result from one goroutine at a time.
 type BaseRes struct {
-	state resState
+	state _ResState
 	data  Value
 	err   error
 }
 
-type resState uint8
+type _ResState uint8
 
 const (
-	_ResUnset resState = iota
+	_ResUnset _ResState = iota
 	_ResPending
 	_ResRead
 )
@@ -308,17 +308,17 @@ func (v *Value) Take[T OwnedType]() (T, bool, error) {
 }
 
 // Null has no offsets. An empty array still has its initial offset.
-func (v Value) arrayReply() (arrayView, error) {
+func (v Value) arrayReply() (_ArrayView, error) {
 	array, err := v.asArray()
 	if err == ErrNil {
-		return arrayView{}, nil
+		return _ArrayView{}, nil
 	}
 	return array, err
 }
 
-func (v Value) flatArrayReply() (arrayView, error) {
+func (v Value) flatArrayReply() (_ArrayView, error) {
 	if v.Kind() == KindMap {
-		return arrayView{}, v.convErr(KindMap, "array")
+		return _ArrayView{}, v.convErr(KindMap, "array")
 	}
 	return v.arrayReply()
 }
@@ -330,7 +330,7 @@ var _MGetOffsets = sync.Pool{New: func() any { return new([]uint32) }}
 // MGet returns new slices of elements and presence flags. Null items have
 // their zero value. MGet[Value] keeps embedded errors for per-item decoding.
 func (v Value) MGet[T RedisType]() ([]T, []bool, error) {
-	var values arrayView
+	var values _ArrayView
 	var err error
 	// Array and set elements retain only reply bytes. Map rows can retain
 	// their offsets through Value.arrayOffsets, so index those independently.
@@ -502,7 +502,7 @@ func (v Value) MGetT2Flat[R0, R1 RedisType]() ([]T2[T2[R0, R1], [2]bool], error)
 	return result, nil
 }
 
-func getT2[R0, R1 RedisType](row arrayView, convert0 _ConvFunc[R0], convert1 _ConvFunc[R1]) (T2[R0, R1], [2]bool, error) {
+func getT2[R0, R1 RedisType](row _ArrayView, convert0 _ConvFunc[R0], convert1 _ConvFunc[R1]) (T2[R0, R1], [2]bool, error) {
 	var tuple T2[R0, R1]
 	var present [2]bool
 	if row.Len() != 2 {
@@ -581,7 +581,7 @@ func (v Value) MGetT3Flat[R0, R1, R2 RedisType]() ([]T2[T3[R0, R1, R2], [3]bool]
 	return result, nil
 }
 
-func getT3[R0, R1, R2 RedisType](row arrayView, convert0 _ConvFunc[R0], convert1 _ConvFunc[R1], convert2 _ConvFunc[R2]) (T3[R0, R1, R2], [3]bool, error) {
+func getT3[R0, R1, R2 RedisType](row _ArrayView, convert0 _ConvFunc[R0], convert1 _ConvFunc[R1], convert2 _ConvFunc[R2]) (T3[R0, R1, R2], [3]bool, error) {
 	var tuple T3[R0, R1, R2]
 	var present [3]bool
 	if row.Len() != 3 {
@@ -664,7 +664,7 @@ func (v Value) MGetT4Flat[R0, R1, R2, R3 RedisType]() ([]T2[T4[R0, R1, R2, R3], 
 }
 
 func getT4[R0, R1, R2, R3 RedisType](
-	row arrayView,
+	row _ArrayView,
 	convert0 _ConvFunc[R0],
 	convert1 _ConvFunc[R1],
 	convert2 _ConvFunc[R2],
@@ -755,7 +755,7 @@ func (v Value) MGetT5Flat[R0, R1, R2, R3, R4 RedisType]() ([]T2[T5[R0, R1, R2, R
 }
 
 func getT5[R0, R1, R2, R3, R4 RedisType](
-	row arrayView,
+	row _ArrayView,
 	convert0 _ConvFunc[R0],
 	convert1 _ConvFunc[R1],
 	convert2 _ConvFunc[R2],
@@ -851,7 +851,7 @@ func (v Value) MGetT6Flat[R0, R1, R2, R3, R4, R5 RedisType]() ([]T2[T6[R0, R1, R
 }
 
 func getT6[R0, R1, R2, R3, R4, R5 RedisType](
-	row arrayView,
+	row _ArrayView,
 	convert0 _ConvFunc[R0],
 	convert1 _ConvFunc[R1],
 	convert2 _ConvFunc[R2],
@@ -951,7 +951,7 @@ func (v Value) MGetT7Flat[R0, R1, R2, R3, R4, R5, R6 RedisType]() ([]T2[T7[R0, R
 }
 
 func getT7[R0, R1, R2, R3, R4, R5, R6 RedisType](
-	row arrayView,
+	row _ArrayView,
 	convert0 _ConvFunc[R0],
 	convert1 _ConvFunc[R1],
 	convert2 _ConvFunc[R2],
@@ -1055,7 +1055,7 @@ func (v Value) MGetT8Flat[R0, R1, R2, R3, R4, R5, R6, R7 RedisType]() ([]T2[T8[R
 }
 
 func getT8[R0, R1, R2, R3, R4, R5, R6, R7 RedisType](
-	row arrayView,
+	row _ArrayView,
 	convert0 _ConvFunc[R0],
 	convert1 _ConvFunc[R1],
 	convert2 _ConvFunc[R2],
