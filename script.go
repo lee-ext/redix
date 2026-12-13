@@ -19,6 +19,7 @@ import (
 	"crypto/sha1"
 	"encoding/hex"
 	"errors"
+	"slices"
 )
 
 type _ScriptAPI struct{}
@@ -43,13 +44,15 @@ func (_ScriptAPI) Lua(src string, keyCount int) *LuaScript {
 	return &LuaScript{keyCount: keyCount, src: src, hash: hex.EncodeToString(hash[:])}
 }
 
-func (s *LuaScript) args(spec string, keysAndArgs []any) []any {
+type _EvalCmd struct{ _AnyArgs }
+
+func (s *LuaScript) command(cmd, spec string, keysAndArgs []any) _EvalCmd {
 	args := make([]any, 1, len(keysAndArgs)+2)
 	args[0] = spec
 	if s.keyCount >= 0 {
 		args = append(args, s.keyCount)
 	}
-	return append(args, keysAndArgs...)
+	return _EvalCmd{newAnyArgs(cmd, append(args, keysAndArgs...))}
 }
 
 // Hash returns the script hash.
@@ -57,34 +60,41 @@ func (s *LuaScript) Hash() string {
 	return s.hash
 }
 
-// CmdEval prepares EVAL or EVALSHA. The argument list is copied shallowly.
-// Keep mutable values such as byte slices stable while the command is in use.
-type CmdEval struct{ _AnyArgs }
+// CmdEval prepares EVAL.
+type CmdEval struct{ _EvalCmd }
+
+// CmdEvalSHA prepares EVALSHA and retains the source for optional fallback.
+type CmdEvalSHA struct {
+	_EvalCmd
+	src string
+}
 
 // Eval prepares EVAL with the script source.
+// It copies the argument list shallowly. Keep mutable values stable during use.
 func (s *LuaScript) Eval(keysAndArgs ...any) CmdEval {
 	if s == nil {
 		return CmdEval{}
 	}
-	return CmdEval{newAnyArgs("EVAL", s.args(s.src, keysAndArgs))}
+	return CmdEval{s.command("EVAL", s.src, keysAndArgs)}
 }
 
 // EvalSHA prepares EVALSHA with the script hash. Redis returns NOSCRIPT if
-// the script is missing from the target server's cache.
-func (s *LuaScript) EvalSHA(keysAndArgs ...any) CmdEval {
+// the script is missing from the target server's cache. Use Fallback to
+// retry with EVAL. The argument list is copied shallowly as in Eval.
+func (s *LuaScript) EvalSHA(keysAndArgs ...any) CmdEvalSHA {
 	if s == nil {
-		return CmdEval{}
+		return CmdEvalSHA{}
 	}
-	return CmdEval{newAnyArgs("EVALSHA", s.args(s.hash, keysAndArgs))}
+	return CmdEvalSHA{s.command("EVALSHA", s.hash, keysAndArgs), s.src}
 }
 
 // Exec sends the prepared command and reads its reply.
-func (c CmdEval) Exec(ex Executor) BaseRes {
+func (c _EvalCmd) Exec(ex Executor) BaseRes {
 	return c.ExecWithCtx(baseCtx(), ex)
 }
 
 // ExecWithCtx executes the command with cancellation.
-func (c CmdEval) ExecWithCtx(ctx context.Context, ex Executor) BaseRes {
+func (c _EvalCmd) ExecWithCtx(ctx context.Context, ex Executor) BaseRes {
 	if c.cmd == "" {
 		return newBaseRes(Value{}, _ErrNilScript)
 	}
@@ -92,11 +102,88 @@ func (c CmdEval) ExecWithCtx(ctx context.Context, ex Executor) BaseRes {
 }
 
 // Send queues the prepared command without reading its reply.
-func (c CmdEval) Send(conn Conn) error {
+func (c _EvalCmd) Send(conn Conn) error {
 	if c.cmd == "" {
 		return _ErrNilScript
 	}
 	return c.rawCmd().Send(conn)
+}
+
+// Fallback retries EVALSHA once with EVAL only on a NOSCRIPT reply.
+// Reserve NOSCRIPT for cache misses. Returning that error from Lua can
+// cause the script to run twice.
+func (c CmdEvalSHA) Fallback() ScriptFallback {
+	return ScriptFallback{sha: c}
+}
+
+// ScriptFallback requires the EVALSHA reply before deciding whether to send
+// EVAL, so it supports direct execution only. Give each execution exclusive
+// use of its connection and keep mutable arguments stable.
+// Concurrent use is safe.
+type ScriptFallback struct{ sha CmdEvalSHA }
+
+// Exec runs EVALSHA with an optional EVAL retry.
+func (f ScriptFallback) Exec(ex Executor) BaseRes {
+	return f.ExecWithCtx(baseCtx(), ex)
+}
+
+// ExecWithCtx uses one borrow and one context for both commands. A borrowed
+// connection must have no pending replies or active MULTI or subscription.
+func (f ScriptFallback) ExecWithCtx(ctx context.Context, ex Executor) BaseRes {
+	if f.sha.cmd == "" {
+		return newBaseRes(Value{}, _ErrNilScript)
+	}
+	if ex == nil {
+		return newBaseRes(Value{}, _ErrNoConn)
+	}
+	if ctx == nil {
+		ctx = baseCtx()
+	}
+	if err := ctx.Err(); err != nil {
+		return newBaseRes(Value{}, err)
+	}
+	conn, release, err := ex.connForExec(ctx)
+	if err != nil {
+		return newBaseRes(Value{}, err)
+	}
+	if release {
+		defer conn.Close()
+	}
+
+	q := f.sha.rawCmd()
+	ac, _ := conn.(*_ActiveConn)
+	cluster, _ := conn.(*_ClusterConn)
+	slot, follow := -1, false
+	if cluster != nil {
+		// An ASK target can have a cold cache. Preserve the initial routing
+		// decision so EVAL can follow ASK again on a fresh connection.
+		slot = q.slot()
+		ac, follow, err = cluster.bind(ctx, slot)
+		if err != nil {
+			return newBaseRes(Value{}, err)
+		}
+	}
+	if err := ac.checkPending(); err != nil {
+		return newBaseRes(Value{}, err)
+	}
+	if ac.state&(_ConnMultiState|_ConnSubscribeState|_ConnShardSubscribeState) != 0 {
+		return newBaseRes(Value{}, errors.New("redix: script fallback requires a connection outside MULTI and Pub/Sub"))
+	}
+	run := func() (Value, error) {
+		if cluster != nil {
+			return cluster.doQueryAtSlot(ctx, slot, follow, &q)
+		}
+		return ac.exec(ctx, q)
+	}
+	reply, err := run()
+	if err == nil || !isRedisErr(err, "NOSCRIPT") {
+		return newBaseRes(reply, err)
+	}
+	// The hash and argument slice belong to the reusable EVALSHA builder.
+	args := slices.Clone(q.args)
+	args[0] = f.sha.src
+	q = rawCommand("EVAL", args...)
+	return newBaseRes(run())
 }
 
 // CmdScriptLoad prepares SCRIPT LOAD.

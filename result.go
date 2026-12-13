@@ -26,9 +26,9 @@ const (
 	_ResRead
 )
 
-// Err returns the command error without consuming the result.
-func (r *BaseRes) Err() error {
-	if r == nil || r.state == _ResUnset {
+// Err returns the original command error without consuming the result, even after Take.
+func (r BaseRes) Err() error {
+	if r.state == _ResUnset {
 		return _ErrNoConn
 	}
 	return r.err

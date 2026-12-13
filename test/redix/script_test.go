@@ -20,6 +20,7 @@ import (
 	"context"
 	"crypto/rand"
 	"fmt"
+	"io"
 	"testing"
 
 	"github.com/lee-ext/redix/test/check"
@@ -116,8 +117,34 @@ func TestEval(t *testing.T) {
 	check.Require.Equal(t, T2[string, int64]{V0: key, V1: 43}, tuple)
 
 	cancel()
+	check.Require.ErrorIs(t, byHash.Fallback().ExecWithCtx(ctx, conn).Err(), context.Canceled)
 	evalRes3 := script.Eval(1, key, "44").ExecWithCtx(ctx, conn)
 	_, _, err = evalRes3.GetT2[string, int64]()
 	check.Require.ErrorIs(t, err, context.Canceled)
 	check.Require.NoError(t, conn.Err())
+}
+
+func TestScriptFallbackErrors(t *testing.T) {
+	var script *LuaScript
+	check.Require.ErrorIs(t, script.EvalSHA().Fallback().Exec(&Pool{}).Err(), _ErrNilScript)
+	call := Script.Lua("return 1", 0).EvalSHA().Fallback()
+	check.Require.ErrorIs(t, call.Exec(nil).Err(), _ErrNoConn)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	raw := &_AskTestConn{do: func(cmd string) (Value, error) {
+		check.Require.Equal(t, "EVALSHA", cmd)
+		return Value{}, io.EOF
+	}}
+	conn := pooledTestConn(raw)
+	defer conn.Close()
+	check.Require.ErrorIs(t, call.Exec(conn).Err(), io.EOF)
+
+	// A cancellation between the two commands must prevent the EVAL write.
+	raw.do = func(cmd string) (Value, error) {
+		check.Require.Equal(t, "EVALSHA", cmd)
+		cancel()
+		return Value{}, Error("NOSCRIPT")
+	}
+	check.Require.ErrorIs(t, call.ExecWithCtx(ctx, conn).Err(), context.Canceled)
 }

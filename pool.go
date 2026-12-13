@@ -556,6 +556,26 @@ func (ac *_ActiveConn) Err() error {
 	return ac.pc.c.Err()
 }
 
+// checkPending protects operations that must interpret only their own replies.
+// A normal Exec also drains earlier replies and can return an earlier error.
+func (ac *_ActiveConn) checkPending() error {
+	if ac == nil {
+		return _ErrNoConn
+	}
+	if err := ac.Err(); err != nil {
+		return err
+	}
+	if raw, ok := ac.pc.c.(*_Conn); ok {
+		raw.mu.Lock()
+		busy := raw.pending.count != 0 || raw.failedClear
+		raw.mu.Unlock()
+		if busy {
+			return errors.New("redix: connection has pending replies or failed transaction cleanup")
+		}
+	}
+	return nil
+}
+
 func (ac *_ActiveConn) exec(ctx context.Context, q _Command) (Value, error) {
 	if ac.pc == nil {
 		return Value{}, ac.Err()

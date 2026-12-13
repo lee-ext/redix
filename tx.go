@@ -107,23 +107,12 @@ func (b TxBatch) prepareConn(ctx context.Context, conn Conn) error {
 			return err
 		}
 	}
-	if ac == nil {
-		return _ErrNoConn
-	}
-	if err := ac.Err(); err != nil {
+	if err := ac.checkPending(); err != nil {
 		return err
 	}
 	// A nested MULTI could cause our EXEC to commit the caller's transaction.
 	if ac.state&^_ConnWatchState != 0 {
 		return errors.New("redix: transaction requires an idle or watched connection")
-	}
-	if raw, ok := ac.pc.c.(*_Conn); ok {
-		raw.mu.Lock()
-		busy := raw.pending.count != 0 || raw.failedClear
-		raw.mu.Unlock()
-		if busy {
-			return errors.New("redix: connection has pending replies or failed transaction cleanup")
-		}
 	}
 	return nil
 }

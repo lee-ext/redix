@@ -50,7 +50,7 @@ func testSlotMigration(t *testing.T, ports []string) {
 	script := Script.Lua("return redis.call('GET', KEYS[1]) -- migrating slot", 1)
 	missing := script.EvalSHA(key).Exec(cluster)
 	check.Require.True(t, isRedisErr(missing.Err(), "NOSCRIPT"), "%v", missing.Err())
-	res := script.Eval(key).Exec(cluster)
+	res := script.EvalSHA(key).Fallback().Exec(cluster)
 	value, _, err := res.Get[string]()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, "42", value)
@@ -64,6 +64,8 @@ func testSlotMigration(t *testing.T, ports []string) {
 	check.Require.NoError(t, err)
 	defer conn.Close()
 	check.Require.NoError(t, conn.Bind(key))
+	// A caller's explicit binding must not follow ASK.
+	check.Require.True(t, isRedisErr(script.EvalSHA(key).Fallback().Exec(conn).Err(), "ASK"))
 	batch, err := Pipe.Batch(Cmd.Get(key), Cmd.Ping()).Send(conn)
 	check.Require.NoError(t, err)
 	check.Require.True(t, isRedisErr(batch.Receive().Err(), "ASK"))
@@ -85,6 +87,13 @@ func testSlotMigration(t *testing.T, ports []string) {
 	}
 	_, err = src.Do("GET", key)
 	check.Require.True(t, isRedisErr(err, "MOVED"), "%v", err)
+	// The stale mapping sends EVALSHA to the original owner. The new owner
+	// has never seen this source and must receive the EVAL retry.
+	cold := Script.Lua("return redis.call('GET', KEYS[1]) -- moved slot", 1)
+	moved := cold.EvalSHA(key).Fallback().ExecWithCtx(t.Context(), cluster)
+	value, _, err = moved.Get[string]()
+	check.Require.NoError(t, err)
+	check.Require.Equal(t, "42", value)
 	get := Cmd.Get(key).Exec(cluster)
 	value, _, err = get.Get[string]()
 	check.Require.NoError(t, err)

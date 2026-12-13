@@ -2,6 +2,7 @@ package test
 
 import (
 	"strconv"
+	"sync"
 	"testing"
 
 	"github.com/lee-ext/redix"
@@ -53,4 +54,61 @@ return {previous, current}
 			check.Require.Equal(t, []int64{9, 10, 10}, replies)
 		})
 	}
+}
+
+func TestScriptFallbackConn(t *testing.T) {
+	for _, protocol := range []redix.Protocol{redix.RESP2, redix.RESP3} {
+		t.Run("RESP"+strconv.Itoa(int(protocol)), func(t *testing.T) {
+			pool := integrationPool(t, protocol)
+			conn, err := pool.GetConn()
+			check.Require.NoError(t, err)
+			defer conn.Close()
+
+			key := integrationKey("fallback")
+			script := redix.Script.Lua("--"+key+"\nreturn {KEYS[1], ARGV[1]}", -1)
+			args := []any{1, key, "original"}
+			sha := script.EvalSHA(args...)
+			call := sha.Fallback()
+			args[2] = "changed"
+
+			// A previous NOSCRIPT belongs to its sender. It must remain unread.
+			check.Require.NoError(t, sha.Send(conn))
+			check.Require.ErrorContains(t, call.Exec(conn).Err(), "pending replies")
+			check.Require.NoError(t, conn.Flush())
+			check.Require.ErrorContains(t, conn.Receive().Err(), "NOSCRIPT")
+
+			check.Require.NoError(t, redix.Cmd.Multi().Exec(conn).Err())
+			check.Require.ErrorContains(t, call.Exec(conn).Err(), "MULTI")
+			check.Require.NoError(t, redix.Cmd.Discard().Exec(conn).Err())
+
+			check.Require.ErrorContains(t, sha.Exec(conn).Err(), "NOSCRIPT")
+			res := call.ExecWithCtx(t.Context(), conn)
+			got, _, err := res.MGet[string]()
+			check.Require.NoError(t, err)
+			check.Require.Equal(t, []string{key, "original"}, got)
+			check.Require.NoError(t, sha.Exec(conn).Err())
+			check.Require.NoError(t, script.Eval(1, key, "x").Exec(conn).Err())
+		})
+	}
+}
+
+func TestScriptFallbackConcurrent(t *testing.T) {
+	pool := integrationPool(t, redix.RESP3)
+	key := integrationKey("fallback")
+	t.Cleanup(func() { check.Require.NoError(t, redix.Cmd.Del(key).Exec(pool).Err()) })
+	script := redix.Script.Lua("--"+key+"\nreturn redis.call('INCR', KEYS[1])", 1)
+	call := script.EvalSHA(key).Fallback()
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			if err := call.ExecWithCtx(t.Context(), pool).Err(); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	res := redix.Cmd.Get(key).Exec(pool)
+	n, _, err := res.Get[int64]()
+	check.Require.NoError(t, err)
+	check.Require.Equal(t, int64(8), n)
 }

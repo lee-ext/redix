@@ -141,7 +141,7 @@ The handler runs synchronously and can be called concurrently. Keep it short and
 
 You can decode the same result repeatedly, even after a conversion error. Each call reads the saved reply without contacting Redis again. Read-only decoders can run concurrently.
 
-`result.Err()` reports command execution errors without decoding the reply. Conversion errors are returned by the decoder. For a conditional write such as `SET NX`, check the presence flag to determine whether Redis applied it.
+`result.Err()` reports command execution errors without decoding the reply. You can chain `.Err()` directly after `Exec` or `ExecWithCtx`, including on raw commands and Lua scripts. Conversion errors are returned by the decoder. For a conditional write such as `SET NX`, check the presence flag to determine whether Redis applied it.
 
 ```go
 if err := redix.Cmd.Set("count", "42").ExecWithCtx(ctx, pool).Err(); err != nil {
@@ -337,6 +337,17 @@ for _, row := range rows {
 | [EVALSHA](https://redis.io/docs/latest/commands/evalsha/) | `script.EvalSHA(keysAndArgs...).Exec(pool)` | Runs the cached script by hash. A cache miss returns `NOSCRIPT`. |
 
 Each builder sends the same Redis command when used with `ExecWithCtx`, `Send`, `redix.Pipe.Batch`, or `redix.Tx.Batch`. In a cluster, use a connection bound to the script's keys to load it on the correct node.
+
+For direct execution, opt into a single retry with the script source on `NOSCRIPT`. Both commands share the caller's context and one pool borrow.
+
+```go
+call := script.EvalSHA("orders:42:counts", "pending", 2).Fallback()
+if err := call.ExecWithCtx(ctx, pool).Err(); err != nil {
+	return err
+}
+```
+
+`Fallback()` exposes only `Exec` and `ExecWithCtx`. It needs the first reply to decide whether to run `EVAL`. Use `script.Eval(...)` in a pipeline or transaction when the cache may be cold. On a borrowed connection, read all pending replies first and stay outside `MULTI` and Pub/Sub. Reserve the `NOSCRIPT` error code for cache misses, since returning it from Lua can trigger a second execution.
 
 ## Streams
 

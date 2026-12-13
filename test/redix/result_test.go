@@ -12,6 +12,13 @@ import (
 	"github.com/lee-ext/redix/test/check"
 )
 
+func TestResultErr(t *testing.T) {
+	check.Require.ErrorIs(t, BaseRes{}.Err(), _ErrNoConn)
+	check.Require.NoError(t, Cmd.Raw("PING").Exec(hotPool(t, "+PONG\r\n")).Err())
+	pool := hotPool(t, "-ERR failed\r\n")
+	check.Require.ErrorIs(t, Cmd.Raw("FAIL").ExecWithCtx(t.Context(), pool).Err(), Error("ERR failed"))
+}
+
 func TestResultReadUntilTake(t *testing.T) {
 	result := receivedRes(Value{raw: []byte("$5\r\nhello\r\n")}, nil)
 	alias := result
@@ -136,6 +143,7 @@ func TestValueTakeNullAndError(t *testing.T) {
 	result := receivedRes(Value{}, Error("ERR failed"))
 	_, _, err = result.Take[string]()
 	check.Require.ErrorIs(t, err, Error("ERR failed"))
+	check.Require.ErrorIs(t, result.Err(), Error("ERR failed"))
 	_, _, err = result.Get[string]()
 	check.Require.ErrorIs(t, err, ErrResultRead)
 }

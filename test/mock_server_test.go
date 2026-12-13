@@ -91,6 +91,67 @@ func TestPoolExecutor(t *testing.T) {
 	check.Require.Zero(t, pool.IdleCount())
 }
 
+func TestScriptFallback(t *testing.T) {
+	const src = "return redis.call('INCRBY', KEYS[1], ARGV[1])"
+	script := redix.Script.Lua(src, 1)
+	call := script.EvalSHA("counter", 2).Fallback()
+	_, batchable := any(call).(redix.PipeCmd)
+	_, sendable := any(call).(interface{ Send(redix.Conn) error })
+	check.Require.False(t, batchable)
+	check.Require.False(t, sendable)
+
+	type step struct {
+		request []string
+		reply   any
+	}
+	steps := make(chan step, 2)
+	server := fixture.StartMockServer(t, func(cmd string, args ...string) any {
+		select {
+		case want := <-steps:
+			check.Assert.Equal(t, want.request, append([]string{cmd}, args...))
+			return want.reply
+		default:
+			t.Errorf("unexpected command %s %q", cmd, args)
+			return fixture.Error("ERR unexpected command")
+		}
+	})
+	defer server.Close()
+	pool, err := redix.DialPool("tcp", server.Addr, redix.DialProtocol(redix.RESP2), redix.DialPoolLimit(1, false))
+	check.Require.NoError(t, err)
+	defer func() { check.Require.NoError(t, pool.Close()) }()
+	borrows := 0
+	pool.TestOnBorrow = func(redix.Conn, time.Time) error {
+		borrows++
+		return nil
+	}
+
+	sha := []string{"EVALSHA", script.Hash(), "1", "counter", "2"}
+	eval := []string{"EVAL", src, "1", "counter", "2"}
+	const missing = fixture.Error("NOSCRIPT unknown script")
+	steps <- step{sha, missing}
+	steps <- step{eval, int64(2)}
+	result := call.ExecWithCtx(t.Context(), pool)
+	n, _, err := result.Get[int64]()
+	check.Require.NoError(t, err)
+	check.Require.Equal(t, int64(2), n)
+	check.Require.Equal(t, 1, borrows)
+
+	steps <- step{sha, int64(4)}
+	result = call.Exec(pool)
+	n, _, err = result.Get[int64]()
+	check.Require.NoError(t, err)
+	check.Require.Equal(t, int64(4), n)
+	check.Require.Equal(t, 2, borrows)
+
+	for _, msg := range []string{"ERR script failed", "NOSCRIPTxxx unknown script"} {
+		steps <- step{sha, fixture.Error(msg)}
+		check.Require.ErrorIs(t, call.Exec(pool).Err(), redix.Error(msg))
+	}
+	steps <- step{sha, missing}
+	steps <- step{eval, fixture.Error("NOSCRIPT script failed")}
+	check.Require.ErrorIs(t, call.Exec(pool).Err(), redix.Error("NOSCRIPT script failed"))
+}
+
 func TestExecutorRequiresConn(t *testing.T) {
 	for _, ex := range []redix.Executor{&redix.Pool{}, &redix.Cluster{}} {
 		for _, cmd := range []redix.CmdRaw{
