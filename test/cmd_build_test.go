@@ -264,12 +264,19 @@ func TestCommandBuilderWire(t *testing.T) {
 	checkCmd(t, conn, requests, redix.Cmd.SPublish("channel", "message").Exec, "SPUBLISH", "channel", "message")
 
 	script := redix.Script.Lua("return #KEYS", 2)
-	call := script.Eval("a", "b", "x")
-	checkCmd(t, conn, requests, call.Exec, "EVALSHA", script.Hash(), "2", "a", "b", "x")
-	recv, err := redix.Pipe.Batch(call).Send(conn)
+	checkCmd(t, conn, requests, script.Load().Exec, "SCRIPT", "LOAD", "return #KEYS")
+	eval := script.Eval("a", "b", "x")
+	evalSHA := script.EvalSHA("c", "d", "y")
+	wantEval := []string{"EVAL", "return #KEYS", "2", "a", "b", "x"}
+	wantEvalSHA := []string{"EVALSHA", script.Hash(), "2", "c", "d", "y"}
+	checkCmd(t, conn, requests, eval.Exec, wantEval...)
+	checkCmd(t, conn, requests, evalSHA.Exec, wantEvalSHA...)
+	recv, err := redix.Pipe.Batch(eval, evalSHA).Send(conn)
 	check.Require.NoError(t, err)
 	check.Require.NoError(t, recv.Receive().Err())
-	check.Require.Equal(t, []string{"EVAL", "return #KEYS", "2", "a", "b", "x"}, <-requests)
+	check.Require.NoError(t, recv.Receive().Err())
+	check.Require.Equal(t, wantEval, <-requests)
+	check.Require.Equal(t, wantEvalSHA, <-requests)
 }
 
 func TestCommandBuilderTimeSeries(t *testing.T) {

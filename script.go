@@ -19,7 +19,6 @@ import (
 	"crypto/sha1"
 	"encoding/hex"
 	"errors"
-	"slices"
 )
 
 type _ScriptAPI struct{}
@@ -28,6 +27,7 @@ type _ScriptAPI struct{}
 var Script _ScriptAPI
 
 // LuaScript holds the source, hash and key count of a Redis Lua script.
+// Concurrent use is safe.
 type LuaScript struct {
 	keyCount int
 	src      string
@@ -57,91 +57,52 @@ func (s *LuaScript) Hash() string {
 	return s.hash
 }
 
-// CmdEval holds a Lua script and its arguments.
-type CmdEval struct {
-	script *LuaScript
-	args   []any
-}
+// CmdEval prepares EVAL or EVALSHA. The argument list is copied shallowly.
+// Keep mutable values such as byte slices stable while the command is in use.
+type CmdEval struct{ _AnyArgs }
 
-// Eval prepares a command for direct execution, a pipeline, or a transaction.
-// It makes a shallow copy of keysAndArgs. Keep mutable values such as byte
-// slices stable while the command is in use.
+// Eval prepares EVAL with the script source.
 func (s *LuaScript) Eval(keysAndArgs ...any) CmdEval {
-	return CmdEval{script: s, args: slices.Clone(keysAndArgs)}
+	if s == nil {
+		return CmdEval{}
+	}
+	return CmdEval{newAnyArgs("EVAL", s.args(s.src, keysAndArgs))}
 }
 
-// Exec tries EVALSHA first and falls back to EVAL on a NOSCRIPT reply.
+// EvalSHA prepares EVALSHA with the script hash. Redis returns NOSCRIPT if
+// the script is missing from the target server's cache.
+func (s *LuaScript) EvalSHA(keysAndArgs ...any) CmdEval {
+	if s == nil {
+		return CmdEval{}
+	}
+	return CmdEval{newAnyArgs("EVALSHA", s.args(s.hash, keysAndArgs))}
+}
+
+// Exec sends the prepared command and reads its reply.
 func (c CmdEval) Exec(ex Executor) BaseRes {
 	return c.ExecWithCtx(baseCtx(), ex)
 }
 
-// ExecWithCtx keeps the same connection for EVALSHA and its EVAL fallback.
+// ExecWithCtx executes the command with cancellation.
 func (c CmdEval) ExecWithCtx(ctx context.Context, ex Executor) BaseRes {
-	if ex == nil {
-		return newBaseRes(Value{}, _ErrNoConn)
-	}
-	script := c.script
-	if script == nil {
+	if c.cmd == "" {
 		return newBaseRes(Value{}, _ErrNilScript)
 	}
-	if ctx == nil {
-		ctx = baseCtx()
-	}
-	conn, release, err := ex.connForExec(ctx)
-	if err != nil {
-		return newBaseRes(Value{}, err)
-	}
-	if release {
-		defer conn.Close()
-	}
-	args := script.args(script.hash, c.args)
-	cluster, clustered := conn.(*_ClusterConn)
-	followRedirects := clustered && cluster.unbound()
-	reply, err := conn.exec(ctx, rawCommand("EVALSHA", args...))
-	if err != nil && isRedisErr(err, "NOSCRIPT") {
-		if log := debugLogger(ctx); log != nil {
-			log.DebugContext(ctx, "redix: script fallback", "reason", "NOSCRIPT")
-		}
-		args[0] = script.src
-		q := rawCommand("EVAL", args...)
-		if followRedirects {
-			// An ASK target can lack the script. The binding still points at
-			// the source, so the fallback must be able to follow ASK again.
-			return newBaseRes(cluster.doQueryAtSlot(ctx, q.slot(), true, &q))
-		}
-		return newBaseRes(conn.exec(ctx, q))
-	}
-	return newBaseRes(reply, err)
+	return c.rawCmd().exec(ctx, ex)
 }
 
-// Send queues the script source for execution without reading its reply.
+// Send queues the prepared command without reading its reply.
 func (c CmdEval) Send(conn Conn) error {
-	if c.script == nil {
+	if c.cmd == "" {
 		return _ErrNilScript
 	}
 	return c.rawCmd().Send(conn)
 }
 
-func (c CmdEval) rawCmd() _Command {
-	if c.script == nil {
-		return _Command{}
-	}
-	return rawCommand("EVAL", c.script.args(c.script.src, c.args)...)
-}
+// CmdScriptLoad prepares SCRIPT LOAD.
+type CmdScriptLoad struct{ _AnyCmd[OneRes] }
 
-// SendHash queues EVALSHA without reading the reply. The script must already
-// be cached on the target server.
-func (s *LuaScript) SendHash(conn Conn, keysAndArgs ...any) error {
-	return rawCommand("EVALSHA", s.args(s.hash, keysAndArgs)...).Send(conn)
-}
-
-// Send evaluates the script without waiting for the reply.
-func (s *LuaScript) Send(conn Conn, keysAndArgs ...any) error {
-	return rawCommand("EVAL", s.args(s.src, keysAndArgs)...).Send(conn)
-}
-
-// Load loads the script without evaluating it.
-func (s *LuaScript) Load(ex Executor) error {
-	_, err := execCmd(baseCtx(), ex, "SCRIPT", "LOAD", s.src)
-	return err
+// Load prepares SCRIPT LOAD, which caches the source and returns its SHA1 hash.
+func (s *LuaScript) Load() CmdScriptLoad {
+	return CmdScriptLoad{newAnyCmd[OneRes]("SCRIPT", "LOAD", s.src)}
 }

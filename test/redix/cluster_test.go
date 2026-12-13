@@ -843,7 +843,7 @@ func runScriptCommands(t *testing.T, c *Cluster) {
 	check.Require.True(t, present)
 	check.Require.Equal(t, "y", value)
 
-	check.Require.NoError(t, script.SendHash(conn, key1, key2, "x", "y"))
+	check.Require.NoError(t, script.EvalSHA(key1, key2, "x", "y").Send(conn))
 	check.Require.NoError(t, conn.Flush())
 	result, present, err = conn.Receive().Get[int64]()
 	check.Require.NoError(t, err)

@@ -114,7 +114,7 @@ func TestTxBatchValidation(t *testing.T) {
 	for _, cmd := range []redix.PipeCmd{
 		nil, nilCmd, redix.Cmd.Raw(""), redix.Cmd.Raw("mUlTi"), redix.Cmd.TxExec(),
 		redix.Cmd.Watch("key"), redix.Cmd.Unwatch(), redix.Cmd.Discard(),
-		redix.Cmd.Select(1), redix.Cmd.Raw("SUBSCRIBE", "ch"), nilScript.Eval(),
+		redix.Cmd.Select(1), redix.Cmd.Raw("SUBSCRIBE", "ch"), nilScript.Eval(), nilScript.EvalSHA(),
 	} {
 		result := redix.Tx.Batch(redix.Cmd.Ping(), cmd).Exec(pool)
 		check.Require.ErrorContains(t, result.Err(), "tx command 2")

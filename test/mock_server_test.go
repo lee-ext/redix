@@ -64,18 +64,21 @@ func TestPoolExecutor(t *testing.T) {
 	}
 	const src = "return 42"
 	script := redix.Script.Lua(src, 0)
+	missing := script.EvalSHA().ExecWithCtx(t.Context(), pool)
+	check.Require.ErrorContains(t, missing.Err(), "NOSCRIPT")
+	check.Require.Equal(t, 1, borrows)
 	result := script.Eval().ExecWithCtx(t.Context(), pool)
 	got, _, err = result.Get[string]()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, src, got)
-	check.Require.Equal(t, 1, borrows)
+	check.Require.Equal(t, 2, borrows)
 	check.Require.Equal(t, 1, pool.IdleCount())
 
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	canceled := redix.Cmd.Raw("PING").ExecWithCtx(ctx, pool)
 	check.Require.ErrorIs(t, canceled.Err(), context.Canceled)
-	check.Require.Equal(t, 1, borrows)
+	check.Require.Equal(t, 2, borrows)
 
 	conn, err := pool.GetConn()
 	check.Require.NoError(t, err)

@@ -16,7 +16,7 @@
 - `Get[string]()` and `Get[[]byte]()` copy. `Take[string]()` and `Take[[]byte]()` consume the result or value even on error and can transfer bulk data without copying. Take requires exclusive ownership, including all parent views and aliases.
 - Stream a single bulk string with `n, present, err := redix.Cmd.Get(key).WriteTo(ex, w)` or `WriteToWithCtx(ctx, ex, w)`. Check `err` first, as `n` includes partial writes.
 - Use `redix.Pipe.Batch(cmds...).Send(conn)` and read each reply with the returned receiver.
-- Create a Lua script with `script := redix.Script.Lua(source, keyCount)`. Run `script.Eval(keysAndArgs...).Exec(pool)` or pass the command to `redix.Pipe.Batch` or `redix.Tx.Batch`.
+- Create a Lua script with `script := redix.Script.Lua(source, keyCount)`. Use `script.Eval(keysAndArgs...)` for EVAL, `script.Load()` for SCRIPT LOAD, and `script.EvalSHA(keysAndArgs...)` for EVALSHA. Each supports `Exec(pool)`, `redix.Pipe.Batch`, and `redix.Tx.Batch`. A cache miss returns NOSCRIPT to the caller.
 - A cluster connection selects a node on first use. Call `conn.Bind(keys...)` before a pipeline or manual transaction when the keys determine the node. `Tx.Batch` selects a node from the queued commands. All transaction keys must share a slot.
 - Debug events follow `slog.Default()`. Check `debugLogger(ctx)` before building fields and omit command data and credentials.
 - Cleanup and background errors default to `slog.Error`. Use `redix.SetErrHandler(fn)` to replace global reporting or pass `nil` to disable it. `Cluster.BgError` takes precedence for cluster background errors. Never report errors already returned to the caller.

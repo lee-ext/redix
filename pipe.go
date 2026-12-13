@@ -17,6 +17,7 @@ type PipeCmd = _CmdArgs
 
 // prepared marks builders that do not allocate when rawCmd is called again.
 func (CmdRaw) prepared()          {}
+func (CmdEval) prepared()         {}
 func (_TypedCmd[R, A]) prepared() {}
 func (CmdSet) prepared()          {}
 

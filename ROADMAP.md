@@ -18,5 +18,5 @@
 
 ## 已完成
 
-- [x] **补充集群槽迁移测试。** 在真实集群中验证 `ASK` 到 `MOVED` 的切换、Lua 脚本回退，以及已绑定的流水线和事务仍在选定节点执行。另用模拟回复验证取消 `TRYAGAIN` 重试等待。[重定向测试](test/redix/cluster_retry_test.go) · [集群测试](test/redix/cluster_test.go)
-- [x] **补齐集群键定位与重定向。** `FCALL` 和 `FCALL_RO` 按首个声明的键路由，零键调用使用无键路由。普通命令在首次绑定时可跟随重定向，显式 `Bind` 后仍固定在选定节点。`MOVED` 更新槽映射，`ASK` 只临时执行当前命令，并在取消导致交换未完成时丢弃可能残留 `ASKING` 状态的连接。Cmd、Lua、Stream 和 Pub/Sub 各自保留执行路径。[命令路由](cluster_conn.go) · [重定向](cluster_retry.go) · [拓扑刷新](cluster_topology.go)
+- [x] **补充集群槽迁移测试。** 在真实集群中验证 `ASK` 到 `MOVED` 的切换、目标节点未缓存脚本时 `EVALSHA` 返回 `NOSCRIPT`，以及已绑定的流水线和事务仍在选定节点执行。另用模拟回复验证取消 `TRYAGAIN` 重试等待。[重定向测试](test/redix/cluster_retry_test.go) · [集群测试](test/redix/cluster_test.go)
+- [x] **补齐集群键定位与重定向。** `FCALL` 和 `FCALL_RO` 按首个声明的键路由，零键调用使用无键路由。普通命令在首次绑定时可跟随重定向，显式 `Bind` 后仍固定在选定节点。`MOVED` 更新槽映射，`ASK` 只临时执行当前命令，并在取消导致交换未完成时丢弃可能残留 `ASKING` 状态的连接。Lua 脚本和普通命令共用执行路径。[命令路由](cluster_conn.go) · [重定向](cluster_retry.go) · [拓扑刷新](cluster_topology.go)

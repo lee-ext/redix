@@ -48,6 +48,8 @@ func testSlotMigration(t *testing.T, ports []string) {
 	// The missing key is created on the ASK target. Its script cache is cold.
 	check.Require.NoError(t, Cmd.Set(key, "42").Exec(cluster).Err())
 	script := Script.Lua("return redis.call('GET', KEYS[1]) -- migrating slot", 1)
+	missing := script.EvalSHA(key).Exec(cluster)
+	check.Require.True(t, isRedisErr(missing.Err(), "NOSCRIPT"), "%v", missing.Err())
 	res := script.Eval(key).Exec(cluster)
 	value, _, err := res.Get[string]()
 	check.Require.NoError(t, err)

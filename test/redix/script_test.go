@@ -62,12 +62,15 @@ func TestScript(t *testing.T) {
 	check.Require.Equal(t, want, values)
 	check.Require.Equal(t, []bool{true, true, true, true}, present)
 
-	check.Require.NoError(t, script.Load(conn))
-	check.Require.NoError(t, script.SendHash(conn, args...))
-	check.Require.NoError(t, script.Send(conn, args...))
+	load := script.Load().Exec(conn)
+	hash, ok, err := load.Get[string]()
+	check.Require.NoError(t, err)
+	check.Require.True(t, ok)
+	check.Require.Equal(t, script.Hash(), hash)
+	check.Require.NoError(t, script.EvalSHA(args...).Send(conn))
 	check.Require.NoError(t, call.Send(conn))
 	check.Require.NoError(t, conn.Flush())
-	for range 3 {
+	for range 2 {
 		values, present, err = conn.Receive().MGet[string]()
 		check.Require.NoError(t, err)
 		check.Require.Equal(t, want, values)
@@ -91,6 +94,10 @@ func TestEval(t *testing.T) {
 	check.Require.Equal(t, []bool{false}, hasScript)
 	check.Require.Equal(t, []bool{true}, present)
 
+	byHash := script.EvalSHA(1, key, "43")
+	missing := byHash.ExecWithCtx(ctx, conn)
+	check.Require.True(t, isRedisErr(missing.Err(), "NOSCRIPT"), "%v", missing.Err())
+
 	evalRes := script.Eval(1, key, "42").Exec(conn)
 	tuple, fields, err := evalRes.GetT2[string, int64]()
 	check.Require.NoError(t, err)
@@ -102,7 +109,7 @@ func TestEval(t *testing.T) {
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, []bool{true}, hasScript)
 
-	evalRes2 := script.Eval(1, key, "43").Exec(conn)
+	evalRes2 := byHash.Exec(conn)
 	tuple, fields, err = evalRes2.GetT2[string, int64]()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, [2]bool{true, true}, fields)

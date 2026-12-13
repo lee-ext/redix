@@ -96,6 +96,8 @@ func TestHotCommandsSlot(t *testing.T) {
 		{Cmd.TSQueryLabels("LABELS", "FILTER", "type=item"), -1},
 		{Cmd.FTInfo("idx"), -1},
 		{Script.Lua("return KEYS[1]", 1).Eval(key), Slot(key)},
+		{Script.Lua("return KEYS[1]", 1).EvalSHA(key), Slot(key)},
+		{Script.Lua("return 1", 0).Load(), -1},
 		{Cmd.MSetEx(key, 1), Slot(key)},
 	} {
 		q := tc.cmd.rawCmd()

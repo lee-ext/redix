@@ -121,7 +121,7 @@ The `Cmd.TS*` APIs are experimental and may change. They require a server with T
 
 ## Logging
 
-Debug events follow `slog.Default()` and its level. They cover connection creation and eviction, cluster refreshes, redirects, retries, and Lua script fallback. They omit keys, values, credentials, and script source.
+Debug events follow `slog.Default()` and its level. They cover connection creation and eviction, cluster refreshes, redirects, and retries. They omit keys, values, credentials, and script source.
 
 By default, redix calls `slog.Error` for cleanup and background failures that cannot be returned to the caller. Use `SetErrHandler` to handle these errors yourself. Errors already returned by a command are never reported twice.
 
@@ -330,9 +330,13 @@ for _, row := range rows {
 }
 ```
 
-`call := script.Eval(keysAndArgs...)` builds a reusable command. Both `call.Exec(pool)` and `call.ExecWithCtx(ctx, pool)` return a `BaseRes`. They try [EVALSHA](https://redis.io/docs/latest/commands/evalsha/) first and fall back to [EVAL](https://redis.io/docs/latest/commands/eval/) on `NOSCRIPT`.
+| Redis command | Go call | Behavior |
+| --- | --- | --- |
+| [EVAL](https://redis.io/docs/latest/commands/eval/) | `script.Eval(keysAndArgs...).Exec(pool)` | Runs the script source. |
+| [SCRIPT LOAD](https://redis.io/docs/latest/commands/script-load/) | `script.Load().Exec(pool)` | Caches the script on the target server and returns its SHA1 hash. |
+| [EVALSHA](https://redis.io/docs/latest/commands/evalsha/) | `script.EvalSHA(keysAndArgs...).Exec(pool)` | Runs the cached script by hash. A cache miss returns `NOSCRIPT`. |
 
-`redix.Pipe.Batch(call).Send(conn)`, `redix.Tx.Batch(call).Exec(pool)`, and `call.Send(conn)` queue the script source with `EVAL` so the server can run it without preloading.
+Each builder sends the same Redis command when used with `ExecWithCtx`, `Send`, `redix.Pipe.Batch`, or `redix.Tx.Batch`. In a cluster, use a connection bound to the script's keys to load it on the correct node.
 
 ## Streams
 
