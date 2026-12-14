@@ -1,6 +1,6 @@
 # redix AI guide
 
-`github.com/lee-ext/redix` is a Go 1.27+ Redis and Valkey client for standalone and cluster deployments. See [README.md](README.md) for examples and [ROADMAP.md](ROADMAP.md) for pending work.
+`github.com/lee-ext/redix` is a Go 1.27+ Redis and Valkey client for standalone and cluster deployments. See [README.md](README.md) for examples.
 
 ## Connections and commands
 
