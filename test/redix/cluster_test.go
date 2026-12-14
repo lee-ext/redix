@@ -113,6 +113,23 @@ func TestClusterRedis(t *testing.T) {
 	t.Run("slot migration", func(t *testing.T) { testSlotMigration(t, ports) })
 }
 
+func requireClusterPubSubMsg(t *testing.T, sub *PubSubReceiver, channel, pattern, payload string) {
+	t.Helper()
+	event, err := sub.Receive()
+	check.Require.NoError(t, err)
+	msg, ok := event.(PubSubMsg)
+	check.Require.True(t, ok, "expected PubSubMsg, got %T", event)
+	check.Require.Equal(t, "message", msg.PubSubKind())
+	check.Require.Equal(t, channel, msg.Channel)
+	check.Require.Equal(t, pattern, msg.Pattern)
+	got, err := msg.Get[string]()
+	check.Require.NoError(t, err)
+	check.Require.Equal(t, payload, got)
+	data, err := msg.Take[[]byte]()
+	check.Require.NoError(t, err)
+	check.Require.Equal(t, []byte(payload), data)
+}
+
 func testClusterShardPubSub(t *testing.T, ports []string) {
 	cluster, err := DialCluster(ports, DialConnectTimeout(2*time.Second), DialReadTimeout(2*time.Second))
 	check.Require.NoError(t, err)
@@ -140,22 +157,18 @@ func testClusterShardPubSub(t *testing.T, ports []string) {
 			subConn.Close()
 		}
 	}()
-	receive := func(want PubSubEvent) {
+	ack := func(action, channel string, count int) {
 		t.Helper()
 		event, err := sub.Receive()
 		check.Require.NoError(t, err)
-		check.Require.Equal(t, want, event)
-		check.Require.Equal(t, want.PubSubKind(), event.PubSubKind())
-	}
-	ack := func(action, channel string, count int) {
-		t.Helper()
-		receive(PubSubSubscription{Action: action, Channel: channel, Count: count})
+		check.Require.Equal(t, PubSubAck{Action: action, Channel: channel, Count: count}, event)
+		check.Require.Equal(t, action, event.PubSubKind())
 	}
 
 	ack("ssubscribe", first, 1)
 	ack("ssubscribe", second, 2)
 	publish(1)
-	receive(PubSubMsg{Channel: first, Data: []byte(payload)})
+	requireClusterPubSubMsg(t, sub, first, "", payload)
 	check.Require.NoError(t, sub.SUnsubscribe(second))
 	ack("sunsubscribe", second, 1)
 	check.Require.NoError(t, sub.SUnsubscribe())
@@ -757,23 +770,23 @@ func runPubSubCommands(t *testing.T, c *Cluster) {
 		check.Require.Equal(t, want, event)
 		check.Require.Equal(t, want.PubSubKind(), event.PubSubKind())
 	}
-	receive(PubSubSubscription{Action: "psubscribe", Channel: "ev*", Count: 1})
+	receive(PubSubAck{Action: "psubscribe", Channel: "ev*", Count: 1})
 	check.Require.NoError(t, sub.Subscribe("e1"))
-	receive(PubSubSubscription{Action: "subscribe", Channel: "e1", Count: 2})
+	receive(PubSubAck{Action: "subscribe", Channel: "e1", Count: 2})
 
 	_, err = cmdOnBorrowed(getConn(c), "PUBLISH", "ev1", "a")
 	check.Require.NoError(t, err)
-	receive(PubSubMsg{Channel: "ev1", Pattern: "ev*", Data: []byte("a")})
+	requireClusterPubSubMsg(t, sub, "ev1", "ev*", "a")
 	_, err = cmdOnBorrowed(getConn(c), "PUBLISH", "e1", "b")
 	check.Require.NoError(t, err)
-	receive(PubSubMsg{Channel: "e1", Data: []byte("b")})
+	requireClusterPubSubMsg(t, sub, "e1", "", "b")
 
 	check.Require.NoError(t, sub.Ping("ready"))
 	receive(PubSubPong{Data: "ready"})
 	check.Require.NoError(t, sub.Unsubscribe())
-	receive(PubSubSubscription{Action: "unsubscribe", Channel: "e1", Count: 1})
+	receive(PubSubAck{Action: "unsubscribe", Channel: "e1", Count: 1})
 	check.Require.NoError(t, sub.PUnsubscribe())
-	receive(PubSubSubscription{Action: "punsubscribe", Channel: "ev*", Count: 0})
+	receive(PubSubAck{Action: "punsubscribe", Channel: "ev*", Count: 0})
 }
 
 func runStreamCommands(t *testing.T, c *Cluster) {

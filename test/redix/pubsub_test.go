@@ -8,12 +8,13 @@ import (
 	"io"
 	"strconv"
 	"testing"
+	"unsafe"
 
 	"github.com/lee-ext/redix/test/check"
 )
 
 func TestPubSubPayloadConversions(t *testing.T) {
-	msg := PubSubMsg{Data: []byte(" 42 ")}
+	msg := PubSubMsg{data: []byte(" 42 ")}
 	integer, err := msg.Get[int32]()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, int32(42), integer)
@@ -34,8 +35,10 @@ func TestPubSubPayloadConversions(t *testing.T) {
 	frame, err := msg.Get[Value]()
 	check.Require.NoError(t, err)
 	body[0] = 'x'
-	check.Require.Equal(t, " 42 ", string(msg.Data))
-	msg.Data[0] = 'y'
+	owned, err := msg.Take[[]byte]()
+	check.Require.NoError(t, err)
+	check.Require.Equal(t, " 42 ", string(owned))
+	owned[0] = 'y'
 	check.Require.Equal(t, " 42 ", text)
 	check.Require.Equal(t, KindBulkStr, frame.Kind())
 	check.Require.Equal(t, " 42 ", string(frame.raw))
@@ -50,10 +53,45 @@ func TestPubSubPayloadConversions(t *testing.T) {
 	empty, err := (PubSubMsg{}).Get[[]byte]()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, []byte{}, empty)
-	_, err = (PubSubMsg{Data: []byte("2147483648")}).Get[int32]()
+	_, err = (PubSubMsg{data: []byte("2147483648")}).Get[int32]()
 	check.Require.ErrorIs(t, err, strconv.ErrRange)
-	_, err = (PubSubMsg{Data: []byte("4294967296")}).Get[uint32]()
+	_, err = (PubSubMsg{data: []byte("4294967296")}).Get[uint32]()
 	check.Require.ErrorIs(t, err, strconv.ErrRange)
+}
+
+func TestPubSubTake(t *testing.T) {
+	const prefix = "*3\r\n+message\r\n+orders\r\n$5\r\n"
+	for _, asString := range []bool{true, false} {
+		raw := []byte(prefix + "hello\r\n")
+		start := &raw[len(prefix)]
+		event, err := decodePubSubEvent(Value{raw: raw})
+		check.Require.NoError(t, err)
+		msg := event.(PubSubMsg)
+		if asString {
+			text, err := msg.Take[string]()
+			check.Require.NoError(t, err)
+			check.Require.Equal(t, "hello", text)
+			check.Require.True(t, unsafe.StringData(text) == start)
+		} else {
+			body, err := msg.Take[[]byte]()
+			check.Require.NoError(t, err)
+			check.Require.True(t, &body[0] == start)
+			check.Require.Equal(t, len(body), cap(body))
+		}
+		check.Require.Nil(t, msg.data)
+		check.Require.Equal(t, "orders", msg.Channel)
+		_, err = msg.Get[Value]()
+		check.Require.ErrorIs(t, err, ErrResultRead)
+		_, err = msg.Take[[]byte]()
+		check.Require.ErrorIs(t, err, ErrResultRead)
+	}
+
+	empty := PubSubMsg{}
+	body, err := empty.Take[[]byte]()
+	check.Require.NoError(t, err)
+	check.Require.Equal(t, []byte{}, body)
+	_, err = empty.Get[string]()
+	check.Require.ErrorIs(t, err, ErrResultRead)
 }
 
 func TestConnRejectsSubscriptionCommands(t *testing.T) {
@@ -129,7 +167,7 @@ func TestPubSubReceiveEvents(t *testing.T) {
 	check.Require.NoError(t, err)
 	event, err := sub.Receive()
 	check.Require.NoError(t, err)
-	check.Require.Equal(t, PubSubSubscription{Action: "subscribe", Channel: "orders", Count: 1}, event)
+	check.Require.Equal(t, PubSubAck{Action: "subscribe", Channel: "orders", Count: 1}, event)
 	check.Require.Equal(t, "subscribe", event.PubSubKind())
 
 	event, err = sub.Receive()
@@ -139,12 +177,12 @@ func TestPubSubReceiveEvents(t *testing.T) {
 
 	event, err = sub.Receive()
 	check.Require.NoError(t, err)
-	check.Require.Equal(t, PubSubMsg{Channel: "orders", Data: []byte("42")}, event)
+	check.Require.Equal(t, PubSubMsg{Channel: "orders", data: []byte("42")}, event)
 	check.Require.Equal(t, "message", event.PubSubKind())
 
 	event, err = sub.Receive()
 	check.Require.NoError(t, err)
-	check.Require.Equal(t, PubSubMsg{Data: []byte("43")}, event)
+	check.Require.Equal(t, PubSubMsg{data: []byte("43")}, event)
 	check.Require.Equal(t, "message", event.PubSubKind())
 
 	number, err := event.(PubSubMsg).Get[int64]()

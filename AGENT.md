@@ -23,7 +23,7 @@
 
 ## Pub/Sub and Streams
 
-- Use `redix.PubSub.SubscribeWithCtx(ctx, conn, channels...)` on a dedicated connection. The receiver returns `PubSubMsg`, `PubSubSubscription`, or `PubSubPong`. Publish from a separate connection.
+- Use `redix.PubSub.SubscribeWithCtx(ctx, conn, channels...)` on a dedicated connection. The receiver returns `PubSubMsg`, `PubSubAck`, or `PubSubPong`. Use `msg.Get[T]()` for repeated reads or `msg.Take[string]()` and `msg.Take[[]byte]()` for exclusive ownership. Publish from a separate connection.
 - Use `redix.Stream.ReadWithCtx(ctx, conn, count, block, cursors...)` or `Stream.ReadGroup` to create a receiver. Call `Receive()` to read and advance its cursors. `SetBlock` controls the server wait time for the next read. Acknowledge group messages with `Stream.Ack`.
 - Stream metadata and management methods accept an `Executor`. Decode entry fields with `msg.GetField[T](name)`.
 

@@ -76,30 +76,55 @@ type PubSubEvent interface {
 }
 
 // PubSubMsg is a published message. Pattern is empty for a direct subscription.
+// The payload remains valid after subsequent receives and connection close.
 type PubSubMsg struct {
 	Channel string
 	Pattern string
-	Data    []byte
+	data    []byte
+	taken   bool
 }
 
 // PubSubKind returns "message".
 func (PubSubMsg) PubSubKind() string { return "message" }
 
-// Get converts the message payload to T. Byte slices and strings are independent of Data.
+// Get decodes the payload without consuming it. Strings, byte slices and
+// Values are independent copies. Get returns ErrResultRead after Take.
+// Concurrent use is safe.
 func (m PubSubMsg) Get[T RedisType]() (T, error) {
-	return convertPayload[T](m.Data)
+	if m.taken {
+		return *new(T), ErrResultRead
+	}
+	return convertPayload[T](m.data)
 }
 
-// PubSubSubscription reports a subscription change and the remaining subscription count.
+// Take consumes the payload and transfers it as a string or writable byte
+// slice without copying. Stop using all other copies of the message first.
+// Later Get and Take calls on this message return ErrResultRead.
+// Concurrent use is unsafe.
+func (m *PubSubMsg) Take[T OwnedType]() (T, error) {
+	if m == nil || m.taken {
+		return *new(T), ErrResultRead
+	}
+	payload := m.data
+	m.data, m.taken = nil, true
+	if len(payload) == 0 {
+		payload = []byte{}
+	}
+	v := bulkData(payload)
+	result, _, err := v.Take[T]()
+	return result, err
+}
+
+// PubSubAck reports a subscription change and the remaining subscription count.
 // Channel holds the channel or pattern, or is empty for a null channel reply.
-type PubSubSubscription struct {
+type PubSubAck struct {
 	Action  string
 	Channel string
 	Count   int
 }
 
 // PubSubKind returns the subscription action.
-func (s PubSubSubscription) PubSubKind() string { return s.Action }
+func (s PubSubAck) PubSubKind() string { return s.Action }
 
 // PubSubPong is a response to Ping.
 type PubSubPong struct{ Data string }
@@ -207,8 +232,13 @@ func decodePubSubEvent(reply Value) (PubSubEvent, error) {
 		if err != nil {
 			return nil, err
 		}
-		msg.Data, err = pubSubField[[]byte](fields, channelIndex+1)
-		if err != nil {
+		field, ok := fields.Get(channelIndex + 1)
+		if !ok {
+			return nil, fmt.Errorf("redix: missing pubsub field %d", channelIndex+1)
+		}
+		// The reply owns its bytes. Keep the payload alive without copying it.
+		msg.data, err = field.toBytesView()
+		if err != nil && err != ErrNil {
 			return nil, err
 		}
 		return msg, nil
@@ -221,7 +251,7 @@ func decodePubSubEvent(reply Value) (PubSubEvent, error) {
 		if err != nil {
 			return nil, err
 		}
-		return PubSubSubscription{Action: kind, Channel: channel, Count: int(count)}, nil
+		return PubSubAck{Action: kind, Channel: channel, Count: int(count)}, nil
 	case "pong":
 		data, err := pubSubField[string](fields, 1)
 		if err != nil {

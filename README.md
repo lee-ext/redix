@@ -263,7 +263,9 @@ Use `tx.Exec(pool)` without a context. Each execution on a pool or cluster borro
 
 ## Pub/Sub
 
-Keep a dedicated connection for subscriptions and publish on a separate connection. Start with `redix.PubSub.Subscribe(conn, channels...)` or use `SubscribeWithCtx(ctx, conn, channels...)` to add cancellation. The receiver returns a `PubSubMsg`, `PubSubSubscription`, or `PubSubPong`. Direct, pattern, and shard messages all report `"message"` from `PubSubKind()`. Use `PubSubMsg.Get[T]()` to convert the payload, or read `Data` for the original bytes. [Redis Pub/Sub](https://redis.io/docs/latest/develop/pubsub/)
+Keep a dedicated connection for subscriptions and publish on a separate connection. Start with `redix.PubSub.Subscribe(conn, channels...)` or use `SubscribeWithCtx(ctx, conn, channels...)` to add cancellation. The receiver returns a `PubSubMsg`, a `PubSubAck` confirming a subscription change, or a `PubSubPong`. Direct, pattern, and shard messages all report `"message"` from `PubSubKind()`. [Redis Pub/Sub](https://redis.io/docs/latest/develop/pubsub/)
+
+Use `msg.Get[T]()` for repeated reads. Strings, byte slices and `Value` results are independent copies. For a single read, `msg.Take[string]()` or `msg.Take[[]byte]()` transfers the payload without copying. The returned bytes are writable. Give up all other copies of the message before calling `Take`. Further reads on that message return `redix.ErrResultRead`. The payload remains valid after the next `Receive` and after the connection closes.
 
 ```go
 conn, err := pool.GetConnWithCtx(ctx)
@@ -286,13 +288,13 @@ for {
 	}
 	switch event := event.(type) {
 	case redix.PubSubMsg:
-		payload, err := event.Get[string]()
+		payload, err := event.Take[string]()
 		if err != nil {
 			log.Print(err)
 			return
 		}
 		fmt.Println(event.Channel, payload)
-	case redix.PubSubSubscription:
+	case redix.PubSubAck:
 		fmt.Println(event.PubSubKind(), event.Channel)
 	case redix.PubSubPong:
 		fmt.Println(event.Data)
