@@ -6,7 +6,11 @@ The `redix` package also provides connection pooling, pipelining, transactions, 
 
 ## Quick start
 
-Use Go 1.27.0 or later. To install the package from the development branch, run `go get github.com/lee-ext/redix@master`.
+Use Go 1.27.0 or later. Install redix in your Go module with the following command.
+
+```sh
+go get github.com/lee-ext/redix@v0.1.7
+```
 
 ```go
 package main
@@ -263,9 +267,13 @@ Use `tx.Exec(pool)` without a context. Each execution on a pool or cluster borro
 
 ## Pub/Sub
 
-Keep a dedicated connection for subscriptions and publish on a separate connection. Start with `redix.PubSub.Subscribe(conn, channels...)` or use `SubscribeWithCtx(ctx, conn, channels...)` to add cancellation. The receiver returns a `PubSubMsg`, a `PubSubAck` confirming a subscription change, or a `PubSubPong`. Direct, pattern, and shard messages all report `"message"` from `PubSubKind()`. [Redis Pub/Sub](https://redis.io/docs/latest/develop/pubsub/)
+Keep a dedicated connection for subscriptions and publish on a separate connection. Start with `redix.PubSub.Subscribe(conn, channels...)` or use `SubscribeWithCtx(ctx, conn, channels...)` to add cancellation. Call `sub.Receive()` to read [Redis Pub/Sub](https://redis.io/docs/latest/develop/pubsub/) events.
 
-Use `msg.Get[T]()` for repeated reads. Strings, byte slices and `Value` results are independent copies. For a single read, `msg.Take[string]()` or `msg.Take[[]byte]()` transfers the payload without copying. The returned bytes are writable. Give up all other copies of the message before calling `Take`. Further reads on that message return `redix.ErrResultRead`. The payload remains valid after the next `Receive` and after the connection closes.
+- `PubSubAck` confirms a subscription change. `Action` identifies the operation, `Channel` holds the channel or pattern, and `Count` reports the remaining subscription count.
+- `PubSubMsg` carries a published message. Direct, pattern, and shard messages all report `"message"` from `PubSubKind()`.
+- `PubSubPong` carries the reply to `Ping` in `Data`.
+
+Use `msg.Get[T]()` for repeated or concurrent reads. Strings, byte slices, and `Value` results are independent copies. For a single read, `msg.Take[string]()` or `msg.Take[[]byte]()` transfers the payload without copying. The returned bytes are writable. Stop using all other copies of the message before calling `Take`. Later calls to `Get` or `Take` on that message return `redix.ErrResultRead`. The payload remains valid after the next `Receive` and after the connection closes.
 
 ```go
 conn, err := pool.GetConnWithCtx(ctx)
@@ -295,7 +303,7 @@ for {
 		}
 		fmt.Println(event.Channel, payload)
 	case redix.PubSubAck:
-		fmt.Println(event.PubSubKind(), event.Channel)
+		fmt.Println(event.Action, event.Channel, event.Count)
 	case redix.PubSubPong:
 		fmt.Println(event.Data)
 	}
