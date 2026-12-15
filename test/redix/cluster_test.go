@@ -22,7 +22,7 @@ func TestStandaloneRedis(t *testing.T) {
 
 	t.Run("refresh", func(t *testing.T) {
 		c := &Cluster{
-			StartupNodes: []string{port},
+			startupNodes: []string{port},
 		}
 		err := c.Refresh()
 		if check.Assert.Error(t, err, "Refresh") {
@@ -42,7 +42,7 @@ func TestClusterRedis(t *testing.T) {
 	t.Run("refresh", func(t *testing.T) { testClusterRefresh(t, ports) })
 	t.Run("typed queries", func(t *testing.T) { testClusterQueries(t, ports) })
 	t.Run("tx batch", func(t *testing.T) {
-		cluster, err := DialCluster(ports, DialReadTimeout(2*time.Second))
+		cluster, err := DialCluster(ports, WithReadTimeout(2*time.Second))
 		check.Require.NoError(t, err)
 		defer cluster.Close()
 		for _, key := range []string{"tx:{a}", "tx:{b}"} {
@@ -57,7 +57,7 @@ func TestClusterRedis(t *testing.T) {
 	})
 	t.Run("executor", func(t *testing.T) {
 		// A Cluster without a custom factory must use node pools too.
-		cluster := &Cluster{StartupNodes: ports}
+		cluster := &Cluster{startupNodes: ports}
 		defer cluster.Close()
 		check.Require.NoError(t, cluster.Refresh())
 		for _, key := range []string{"exec:{a}", "exec:{b}"} {
@@ -79,7 +79,7 @@ func TestClusterRedis(t *testing.T) {
 		}
 	})
 	t.Run("RESP3", func(t *testing.T) {
-		cluster, err := DialCluster(ports, DialReadTimeout(2*time.Second))
+		cluster, err := DialCluster(ports, WithReadTimeout(2*time.Second))
 		check.Require.NoError(t, err)
 		t.Cleanup(func() { check.Require.NoError(t, cluster.Close()) })
 		query, err := cluster.GetConnWithCtx(t.Context())
@@ -131,7 +131,7 @@ func requireClusterPubSubMsg(t *testing.T, sub *PubSubReceiver, channel, pattern
 }
 
 func testClusterShardPubSub(t *testing.T, ports []string) {
-	cluster, err := DialCluster(ports, DialConnectTimeout(2*time.Second), DialReadTimeout(2*time.Second))
+	cluster, err := DialCluster(ports, WithConnectTimeout(2*time.Second), WithReadTimeout(2*time.Second))
 	check.Require.NoError(t, err)
 	t.Cleanup(func() { check.Require.NoError(t, cluster.Close()) })
 	reply, err := cmdOnBorrowed(getConn(cluster), "COMMAND", "INFO", "SSUBSCRIBE")
@@ -199,7 +199,7 @@ func testClusterShardPubSub(t *testing.T, ports []string) {
 }
 
 func testClusterQueries(t *testing.T, ports []string) {
-	cluster, err := DialCluster(ports, DialConnectTimeout(2*time.Second), DialReadTimeout(2*time.Second))
+	cluster, err := DialCluster(ports, WithConnectTimeout(2*time.Second), WithReadTimeout(2*time.Second))
 	check.Require.NoError(t, err)
 	t.Cleanup(func() { check.Require.NoError(t, cluster.Close()) })
 
@@ -336,8 +336,8 @@ func assertMapping(t *testing.T, mapping [HashSlots][]string, masterPorts, repli
 func testLayoutRefreshWithReplica(t *testing.T, ports []string) {
 	var count int
 	c := &Cluster{
-		StartupNodes: []string{ports[0]},
-		LayoutRefresh: func(old, new [HashSlots][]string) {
+		startupNodes: []string{ports[0]},
+		layoutRefresh: func(old, new [HashSlots][]string) {
 			for slot, maps := range old {
 				check.Assert.Equal(t, 0, len(maps), "slot %d", slot)
 			}
@@ -358,8 +358,8 @@ func testLayoutMovedWithReplica(t *testing.T, ports []string) {
 	var count int64
 	done := make(chan bool, 1)
 	c := &Cluster{
-		StartupNodes: []string{ports[0]},
-		LayoutRefresh: func(old, new [HashSlots][]string) {
+		startupNodes: []string{ports[0]},
+		layoutRefresh: func(old, new [HashSlots][]string) {
 			for slot, maps := range old {
 				if slot == 15495 { // slot of key "a"
 					check.Assert.Equal(t, 1, len(maps), "slot %d", slot)
@@ -400,7 +400,7 @@ func testLayoutMovedWithReplica(t *testing.T, ports []string) {
 
 func testClusterRefresh(t *testing.T, ports []string) {
 	c := &Cluster{
-		StartupNodes: []string{ports[0]},
+		startupNodes: []string{ports[0]},
 	}
 	defer func() { _ = c.Close() }()
 
@@ -412,7 +412,7 @@ func testClusterRefresh(t *testing.T, ports []string) {
 
 func testClusterRefreshStartWithReplica(t *testing.T, ports []string) {
 	c := &Cluster{
-		StartupNodes: []string{ports[len(ports)-1]}, // last port is a replica
+		startupNodes: []string{ports[len(ports)-1]}, // last port is a replica
 	}
 	defer func() { _ = c.Close() }()
 
@@ -429,8 +429,8 @@ func TestClusterRefreshAllFail(t *testing.T) {
 	defer s.Close()
 
 	c := &Cluster{
-		StartupNodes: []string{s.Addr},
-		DialOpt:      []DialOption{DialProtocol(RESP2)},
+		startupNodes: []string{s.Addr},
+		opts:      []Option{WithProtocol(RESP2)},
 	}
 	defer func() { _ = c.Close() }()
 
@@ -443,7 +443,7 @@ func TestClusterRefreshAllFail(t *testing.T) {
 
 func TestClusterNoNode(t *testing.T) {
 	failed := make(chan error, 1)
-	c := &Cluster{BgError: func(_ BgErrorSrc, err error) { failed <- err }}
+	c := &Cluster{bgError: func(_ BgErrorSrc, err error) { failed <- err }}
 	defer func() { _ = c.Close() }()
 
 	conn := getConn(c).(*_ClusterConn)
@@ -467,7 +467,7 @@ func TestClusterNoNode(t *testing.T) {
 
 func testClusterNeedsRefresh(t *testing.T, ports []string) {
 	c := &Cluster{
-		StartupNodes: ports,
+		startupNodes: ports,
 	}
 	defer func() { _ = c.Close() }()
 
@@ -498,9 +498,9 @@ func testClusterNeedsRefresh(t *testing.T, ports []string) {
 
 func testClusterClose(t *testing.T, ports []string) {
 	c := &Cluster{
-		StartupNodes: []string{ports[0]},
-		DialOpt:      []DialOption{DialConnectTimeout(2 * time.Second)},
-		CreatePool:   createPool,
+		startupNodes: []string{ports[0]},
+		opts:      []Option{WithConnectTimeout(2 * time.Second)},
+		createPool:   createPool,
 	}
 	defer func() { _ = c.Close() }()
 
@@ -548,7 +548,7 @@ func testClusterClose(t *testing.T, ports []string) {
 }
 
 func testClusterClosedRefresh(t *testing.T, ports []string) {
-	c := &Cluster{StartupNodes: ports}
+	c := &Cluster{startupNodes: ports}
 	conn := getConn(c).(*_ClusterConn)
 	defer conn.Close()
 
@@ -570,9 +570,9 @@ func TestClusterPoolDiscardsBrokenConnection(t *testing.T) {
 			broken := newConn(client, RESP2, 0, 0)
 			check.Require.NoError(t, broken.Close())
 
-			pool := &Pool{MaxIdle: 1, dialFunc: func(context.Context) (_ConnWithCtx, error) { return broken, nil }}
+			pool := &Pool{maxIdle: 1, dialFunc: func(context.Context) (_ConnWithCtx, error) { return broken, nil }}
 			t.Cleanup(func() { check.Require.NoError(t, pool.Close()) })
-			c := &Cluster{PoolWaitTime: wait}
+			c := &Cluster{poolWaitTime: wait}
 			conn, err := c.getFromPool(baseCtx(), pool)
 			check.Require.ErrorIs(t, err, broken.Err())
 			check.Require.Nil(t, conn)
@@ -588,14 +588,14 @@ func TestGetPoolTimedOut(t *testing.T) {
 	defer s.Close()
 
 	p := &Pool{
-		MaxActive: 1,
+		maxActive: 1,
 		dialFunc: func(ctx context.Context) (_ConnWithCtx, error) {
-			return dialWithCtx(ctx, "tcp", s.Addr, DialProtocol(RESP2))
+			return dialWithCtx(ctx, "tcp", s.Addr, WithProtocol(RESP2))
 		},
-		Wait: true,
+		wait: true,
 	}
 	c := Cluster{
-		PoolWaitTime: 100 * time.Millisecond,
+		poolWaitTime: 100 * time.Millisecond,
 	}
 	defer func() { _ = c.Close() }()
 
@@ -627,14 +627,14 @@ func TestGetPoolWaitOnFull(t *testing.T) {
 	)
 
 	p := &Pool{
-		MaxActive: 1,
+		maxActive: 1,
 		dialFunc: func(ctx context.Context) (_ConnWithCtx, error) {
-			return dialWithCtx(ctx, "tcp", s.Addr, DialProtocol(RESP2))
+			return dialWithCtx(ctx, "tcp", s.Addr, WithProtocol(RESP2))
 		},
-		Wait: true,
+		wait: true,
 	}
 	c := Cluster{
-		PoolWaitTime: waitTime,
+		poolWaitTime: waitTime,
 	}
 	defer func() { _ = c.Close() }()
 
@@ -663,15 +663,15 @@ func TestGetPoolWaitOnFull(t *testing.T) {
 	conn2.Close()
 }
 
-func createPool(addr string, opts ...DialOption) (*Pool, error) {
+func createPool(addr string, opts ...Option) (*Pool, error) {
 	return &Pool{
-		MaxIdle:     5,
-		MaxActive:   10,
-		IdleTimeout: time.Minute,
+		maxIdle:     5,
+		maxActive:   10,
+		idleTimeout: time.Minute,
 		dialFunc: func(ctx context.Context) (_ConnWithCtx, error) {
 			return dialWithCtx(ctx, "tcp", addr, opts...)
 		},
-		TestOnBorrow: func(c Conn, _ time.Time) error {
+		testOnBorrow: func(_ context.Context, c Conn, _ time.Time) error {
 			pingRes := Cmd.Raw("PING").Exec(c)
 			return pingRes.Err()
 		},
@@ -704,9 +704,9 @@ func TestClusterCommands(t *testing.T) {
 		ports[i] = ":" + p
 	}
 	c := &Cluster{
-		StartupNodes: ports,
-		DialOpt:      []DialOption{DialConnectTimeout(2 * time.Second)},
-		CreatePool:   createPool,
+		startupNodes: ports,
+		opts:      []Option{WithConnectTimeout(2 * time.Second)},
+		createPool:   createPool,
 	}
 	defer func() { _ = c.Close() }()
 
@@ -749,7 +749,7 @@ func runTransactionsCommands(t *testing.T, c *Cluster) {
 
 	reply, err := conn.doOnce("MGET", "tr{a}1", "tr{a}2")
 	check.Require.NoError(t, err, "MGET")
-	values, present, err := receivedRes(reply, nil).MGet[string]()
+	values, present, err := newBaseRes(reply, nil).MGet[string]()
 	check.Require.NoError(t, err, "MGET")
 	check.Require.Equal(t, []string{"a", "b"}, values)
 	check.Require.Equal(t, []bool{true, true}, present)

@@ -205,18 +205,18 @@ func DefaultServerAddr() (string, error) {
 
 // DialDefaultServer starts the test server if not already started and dials a
 // connection to the server.
-func DialDefaultServer(options ...DialOption) (_ConnWithCtx, error) {
+func DialDefaultServer(options ...Option) (_ConnWithCtx, error) {
 	return DialDefaultServerWithCtx(baseCtx(), options...)
 }
 
 // DialDefaultServerWithCtx starts the test server if not already started and
 // dials a connection to the server with the given context.
-func DialDefaultServerWithCtx(ctx context.Context, options ...DialOption) (_ConnWithCtx, error) {
+func DialDefaultServerWithCtx(ctx context.Context, options ...Option) (_ConnWithCtx, error) {
 	addr, err := DefaultServerAddr()
 	if err != nil {
 		return nil, err
 	}
-	c, err := dialWithCtx(ctx, "tcp", addr, append([]DialOption{DialReadTimeout(1 * time.Second), DialWriteTimeout(1 * time.Second)}, options...)...)
+	c, err := dialWithCtx(ctx, "tcp", addr, append([]Option{WithReadTimeout(1 * time.Second), WithWriteTimeout(1 * time.Second)}, options...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -248,17 +248,17 @@ func TestMain(m *testing.M) {
 	}())
 }
 
-func dial(network, address string, options ...DialOption) (_ConnWithCtx, error) {
+func dial(network, address string, options ...Option) (_ConnWithCtx, error) {
 	return dialWithCtx(baseCtx(), network, address, options...)
 }
 
-func dialWithCtx(ctx context.Context, network, address string, options ...DialOption) (_ConnWithCtx, error) {
-	return dialOpt(options).dial(ctx, network, address)
+func dialWithCtx(ctx context.Context, network, address string, options ...Option) (_ConnWithCtx, error) {
+	return buildOptions(options).dial(ctx, network, address)
 }
 
-func borrowTestConn(ctx context.Context, network, address string, options ...DialOption) (Conn, error) {
-	p := newDialPool(network, address, options...)
-	p.MaxIdle = 0
+func borrowTestConn(ctx context.Context, network, address string, options ...Option) (Conn, error) {
+	p := newDialPool(address, append([]Option{WithNetwork(network)}, options...)...)
+	p.maxIdle = 0
 	return p.GetConnWithCtx(ctx)
 }
 
@@ -268,7 +268,7 @@ func pooledTestConn(raw _ConnWithCtx) *_ActiveConn {
 }
 
 func dialTimeout(network, address string, connectTimeout, readTimeout, writeTimeout time.Duration) (_ConnWithCtx, error) {
-	return dial(network, address, DialConnectTimeout(connectTimeout), DialReadTimeout(readTimeout), DialWriteTimeout(writeTimeout))
+	return dial(network, address, WithConnectTimeout(connectTimeout), WithReadTimeout(readTimeout), WithWriteTimeout(writeTimeout))
 }
 
 func getConn(cluster *Cluster) Conn {

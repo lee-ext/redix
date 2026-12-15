@@ -7,10 +7,11 @@ import (
 	"reflect"
 )
 
-type _PipeAPI struct{}
+// PipeAPI builds command batches.
+type PipeAPI struct{}
 
 // Pipe builds command batches.
-var Pipe _PipeAPI
+var Pipe PipeAPI
 
 // PipeCmd is a command builder accepted by Pipe.Batch and Tx.Batch.
 type PipeCmd = _CmdArgs
@@ -30,7 +31,7 @@ type Pipeline struct {
 
 // Batch captures the commands and options. Keep mutable argument values stable
 // while the batch is sent.
-func (_PipeAPI) Batch(cmds ...PipeCmd) Pipeline {
+func (PipeAPI) Batch(cmds ...PipeCmd) Pipeline {
 	return newPipeline(cmds, false)
 }
 
@@ -80,6 +81,9 @@ func (p Pipeline) Send(conn Conn) (*PipeReceiver, error) {
 // A send error may leave earlier commands executed by the server. An interrupted
 // batch discards its connection once commands have been buffered.
 func (p Pipeline) SendWithCtx(ctx context.Context, conn Conn) (*PipeReceiver, error) {
+	if ctx == nil {
+		ctx = baseCtx()
+	}
 	if p.err != nil {
 		return nil, p.err
 	}
@@ -135,9 +139,8 @@ func (p *PipeReceiver) Remaining() int { return p.remaining }
 
 // Receive returns the next reply. Redis errors still consume one reply.
 // A transport error terminates the batch. An exhausted batch returns io.EOF.
-func (p *PipeReceiver) Receive() *BaseRes {
-	reply := p.receive()
-	return &reply
+func (p *PipeReceiver) Receive() BaseRes {
+	return p.receive()
 }
 
 // Return by value so the intermediate QUEUED replies can stay on the stack.

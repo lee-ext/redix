@@ -18,8 +18,8 @@ func TestConcurrentExecutors(t *testing.T) {
 		return args[0]
 	})
 	defer server.Close()
-	pool := newDialPool("tcp", server.Addr, DialProtocol(RESP2))
-	pool.MaxActive, pool.Wait = 2, true
+	pool := newDialPool(server.Addr, WithProtocol(RESP2))
+	pool.maxActive, pool.wait = 2, true
 	cluster := &Cluster{pools: map[string]*Pool{server.Addr: pool}}
 	cluster.mapping[Slot("key")] = []string{server.Addr}
 	defer cluster.Close()
@@ -43,7 +43,7 @@ func TestConcurrentExecutors(t *testing.T) {
 	}
 	wg.Wait()
 	stats := pool.Stats()
-	check.Require.True(t, stats.ActiveCount > 0 && stats.ActiveCount <= pool.MaxActive)
+	check.Require.True(t, stats.ActiveCount > 0 && stats.ActiveCount <= pool.maxActive)
 	check.Require.Equal(t, stats.ActiveCount, stats.IdleCount)
 }
 
@@ -55,7 +55,7 @@ func (_ExecutorBenchConn) doCommand(context.Context, _Command) (Value, error) { 
 func (_ExecutorBenchConn) Do(string, ...any) (Value, error) { return _NullData, nil }
 
 func TestPoolExecAllocs(t *testing.T) {
-	pool := newDialPool("tcp", "")
+	pool := newDialPool("")
 	pool.dialFunc = func(context.Context) (_ConnWithCtx, error) { return _ExecutorBenchConn{}, nil }
 	defer pool.Close()
 
@@ -71,7 +71,7 @@ func TestPoolExecAllocs(t *testing.T) {
 }
 
 func TestDefaultPoolReuse(t *testing.T) {
-	pool := newDialPool("tcp", "")
+	pool := newDialPool("")
 	defer pool.Close()
 	dials := 0
 	pool.dialFunc = func(context.Context) (_ConnWithCtx, error) {
@@ -95,12 +95,12 @@ func TestDefaultPoolReuse(t *testing.T) {
 
 func BenchmarkExecutor(b *testing.B) {
 	pool := &Pool{
-		MaxIdle: 2,
+		maxIdle: 2,
 		dialFunc: func(context.Context) (_ConnWithCtx, error) {
 			return _ExecutorBenchConn{}, nil
 		},
 	}
-	cluster := &Cluster{StartupNodes: []string{"node"}, pools: map[string]*Pool{"node": pool}}
+	cluster := &Cluster{startupNodes: []string{"node"}, pools: map[string]*Pool{"node": pool}}
 	cluster.mapping[Slot("key")] = []string{"node"}
 	defer cluster.Close()
 

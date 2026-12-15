@@ -59,7 +59,7 @@ func TestRESP3Values(t *testing.T) {
 	check.Require.NoError(t, err)
 	check.Require.True(t, math.IsNaN(double))
 
-	set := receivedRes(readRESP3(bufio.NewReader(strings.NewReader("~2\r\n:1\r\n:2\r\n"))))
+	set := newBaseRes(readRESP3(bufio.NewReader(strings.NewReader("~2\r\n:1\r\n:2\r\n"))))
 	items, present, err := set.MGet[int64]()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, []int64{1, 2}, items)
@@ -86,7 +86,7 @@ func TestRESP3ScalarFrames(t *testing.T) {
 }
 
 func TestRESP3DataFromServer(t *testing.T) {
-	connection, err := DialDefaultServer(DialReadTimeout(3 * time.Second))
+	connection, err := DialDefaultServer(WithReadTimeout(3 * time.Second))
 	check.Require.NoError(t, err)
 	t.Cleanup(func() { check.Require.NoError(t, connection.Close()) })
 
@@ -101,18 +101,19 @@ func TestRESP3DataFromServer(t *testing.T) {
 
 	_, err = connection.Receive()
 	check.Require.NoError(t, err)
-	result := receivedRes(connection.ReceiveWithCtx(t.Context()))
+	result := newBaseRes(connection.ReceiveWithCtx(t.Context()))
 	data, present, err := result.Get[Value]()
 	check.Require.NoError(t, err)
 	check.Require.True(t, present)
 	check.Require.Equal(t, KindMap, data.Kind())
-	fields, err := receivedRes(data, nil).GetMap[string, string]()
+	fields, err := newBaseRes(data, nil).GetMap[string, string]()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, map[string]string{"name": "Lee"}, fields)
-	pairs, err := receivedRes(data, nil).MGetT2[string, string]()
+	pairs, pairFlags, err := newBaseRes(data, nil).MGetT2[string, string]()
 	check.Require.NoError(t, err)
-	check.Require.Equal(t, []T2[T2[string, string], [2]bool]{
-		{V0: T2[string, string]{V0: "name", V1: "Lee"}, V1: [2]bool{true, true}},
+	check.Require.Equal(t, [][2]bool{{true, true}}, pairFlags)
+	check.Require.Equal(t, []T2[string, string]{
+		{V0: "name", V1: "Lee"},
 	}, pairs)
 }
 
@@ -120,7 +121,7 @@ func TestDialRESP3Handshake(t *testing.T) {
 	const hello = "%1\r\n+proto\r\n:3\r\n"
 	var written bytes.Buffer
 	query, err := borrowTestConn(baseCtx(), "tcp", "", dialTestConn(hello+"+OK\r\n", &written),
-		DialPassword("test"), DialClientName("redix"), DialDatabase(2))
+		WithPassword("test"), WithClientName("redix"), WithDatabase(2))
 	check.Require.NoError(t, err)
 	t.Cleanup(query.Close)
 	check.Require.Equal(t,
@@ -128,11 +129,11 @@ func TestDialRESP3Handshake(t *testing.T) {
 			"*2\r\n$6\r\nSELECT\r\n$1\r\n2\r\n",
 		written.String())
 
-	_, err = borrowTestConn(baseCtx(), "tcp", "", dialTestConn("-WRONGPASS invalid credentials\r\n", io.Discard), DialProtocol(RESP3))
+	_, err = borrowTestConn(baseCtx(), "tcp", "", dialTestConn("-WRONGPASS invalid credentials\r\n", io.Discard), WithProtocol(RESP3))
 	check.Require.ErrorIs(t, err, Error("WRONGPASS invalid credentials"))
 	_, err = borrowTestConn(baseCtx(), "tcp", "", dialTestConn("+OK\r\n", io.Discard))
 	check.Require.ErrorContains(t, err, "HELLO 3 did not return a map")
-	_, err = borrowTestConn(baseCtx(), "tcp", "", dialTestConn("%1\r\n+proto\r\n:2\r\n", io.Discard), DialProtocol(RESP3))
+	_, err = borrowTestConn(baseCtx(), "tcp", "", dialTestConn("%1\r\n+proto\r\n:2\r\n", io.Discard), WithProtocol(RESP3))
 	check.Require.ErrorContains(t, err, "HELLO did not negotiate RESP3")
 }
 
@@ -140,7 +141,7 @@ func TestRESP3CommandRepliesAndPushes(t *testing.T) {
 	const hello = "%1\r\n+proto\r\n:3\r\n"
 	const push = ">2\r\n+invalidate\r\n*1\r\n+key\r\n"
 	const attributed = "|1\r\n+source\r\n+server\r\n:42\r\n"
-	query, err := borrowTestConn(t.Context(), "tcp", "", dialTestConn(hello+push+attributed+push+":7\r\n"+push+":8\r\n", io.Discard), DialProtocol(RESP3))
+	query, err := borrowTestConn(t.Context(), "tcp", "", dialTestConn(hello+push+attributed+push+":7\r\n"+push+":8\r\n", io.Discard), WithProtocol(RESP3))
 	check.Require.NoError(t, err)
 	t.Cleanup(query.Close)
 	incrRes := Cmd.Raw("INCR", "key").Exec(query)
@@ -156,7 +157,7 @@ func TestRESP3CommandRepliesAndPushes(t *testing.T) {
 	check.Require.NoError(t, err)
 	check.Require.True(t, present)
 	check.Require.Equal(t, KindPush, event.Kind())
-	values, flags, err := receivedRes(query.exec(baseCtx(), rawCommand(""))).MGet[int64]()
+	values, flags, err := newBaseRes(query.exec(baseCtx(), rawCommand(""))).MGet[int64]()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, []int64{7, 8}, values)
 	check.Require.Equal(t, []bool{true, true}, flags)
@@ -175,7 +176,7 @@ func TestRESP3PendingBulkReplies(t *testing.T) {
 
 func TestRESP3MapResult(t *testing.T) {
 	reader := bufio.NewReader(strings.NewReader("%2\r\n$4\r\nname\r\n$3\r\nLee\r\n$3\r\nage\r\n$2\r\n42\r\n"))
-	result := receivedRes(readRESP3(reader))
+	result := newBaseRes(readRESP3(reader))
 	data, present, err := result.Get[Value]()
 	check.Require.NoError(t, err)
 	check.Require.True(t, present)
@@ -201,35 +202,37 @@ func TestRESP3MapResult(t *testing.T) {
 		}
 	}
 
-	fields, err := receivedRes(data, nil).GetMap[string, string]()
+	fields, err := newBaseRes(data, nil).GetMap[string, string]()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, map[string]string{"name": "Lee", "age": "42"}, fields)
-	pairs, err := receivedRes(data, nil).MGetT2[string, string]()
+	pairs, pairFlags, err := newBaseRes(data, nil).MGetT2[string, string]()
 	check.Require.NoError(t, err)
-	check.Require.Equal(t, []T2[T2[string, string], [2]bool]{
-		{V0: T2[string, string]{V0: "name", V1: "Lee"}, V1: [2]bool{true, true}},
-		{V0: T2[string, string]{V0: "age", V1: "42"}, V1: [2]bool{true, true}},
+	check.Require.Equal(t, [][2]bool{{true, true}, {true, true}}, pairFlags)
+	check.Require.Equal(t, []T2[string, string]{
+		{V0: "name", V1: "Lee"},
+		{V0: "age", V1: "42"},
 	}, pairs)
 
-	_, err = receivedRes(data, nil).GetMapFlat[string, string]()
+	_, err = newBaseRes(data, nil).GetMapFlat[string, string]()
 	check.Require.ErrorContains(t, err, "cannot convert Map to array")
-	_, err = receivedRes(data, nil).MGetT2Flat[string, string]()
+	_, _, err = newBaseRes(data, nil).MGetT2Flat[string, string]()
 	check.Require.ErrorContains(t, err, "cannot convert Map to array")
-	_, err = receivedRes(data, nil).MGetT3[string, string, string]()
+	_, _, err = newBaseRes(data, nil).MGetT3[string, string, string]()
 	check.Require.ErrorContains(t, err, "expected 3 tuple fields, got 2")
-	entries, flags, err := receivedRes(data, nil).MGet[Value]()
+	entries, flags, err := newBaseRes(data, nil).MGet[Value]()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, []bool{true, true}, flags)
 	check.Require.Equal(t, KindArray, entries[0].Kind())
 
 	nested, err := readRESP3(bufio.NewReader(strings.NewReader("*2\r\n*2\r\n+name\r\n+Lee\r\n*2\r\n+age\r\n+42\r\n")))
 	check.Require.NoError(t, err)
-	nestedFields, err := receivedRes(nested, nil).GetMap[string, string]()
+	nestedFields, err := newBaseRes(nested, nil).GetMap[string, string]()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, fields, nestedFields)
-	nestedPairs, err := receivedRes(nested, nil).MGetT2[string, string]()
+	nestedPairs, nestedFlags, err := newBaseRes(nested, nil).MGetT2[string, string]()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, pairs, nestedPairs)
+	check.Require.Equal(t, pairFlags, nestedFlags)
 }
 
 func TestRESP3MapConversions(t *testing.T) {
@@ -238,7 +241,7 @@ func TestRESP3MapConversions(t *testing.T) {
 	const wire = header + payload + "+missing\r\n_\r\n.\r\n"
 	reply, err := readRESP3(bufio.NewReader(strings.NewReader(wire)))
 	check.Require.NoError(t, err)
-	values, err := receivedRes(reply, nil).GetMap[string, Value]()
+	values, err := newBaseRes(reply, nil).GetMap[string, Value]()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, 1, len(values))
 	check.Require.Equal(t, payload, string(values["payload"].raw))
@@ -246,12 +249,12 @@ func TestRESP3MapConversions(t *testing.T) {
 	_, found := values["missing"]
 	check.Require.False(t, found, "unexpected missing key in %v", values)
 
-	badFields := receivedRes(readRESP3(bufio.NewReader(strings.NewReader("%1\r\n+key\r\n+value\r\n"))))
+	badFields := newBaseRes(readRESP3(bufio.NewReader(strings.NewReader("%1\r\n+key\r\n+value\r\n"))))
 	_, err = badFields.GetMap[int64, float64]()
 	check.Require.ErrorContains(t, err, "tuple field 0")
 	check.Require.ErrorContains(t, err, "tuple field 1")
 
-	nullKey := receivedRes(readRESP3(bufio.NewReader(strings.NewReader("%1\r\n_\r\n:1\r\n"))))
+	nullKey := newBaseRes(readRESP3(bufio.NewReader(strings.NewReader("%1\r\n_\r\n:1\r\n"))))
 	fields, err := nullKey.GetMap[string, int64]()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, map[string]int64{}, fields)
@@ -259,13 +262,13 @@ func TestRESP3MapConversions(t *testing.T) {
 
 func TestRESP3MapTuplesWithData(t *testing.T) {
 	const wire = "%1\r\n*1\r\n:42\r\n_\r\n"
-	result := receivedRes(readRESP3(bufio.NewReader(strings.NewReader(wire))))
-	pairs, err := result.MGetT2[Value, Value]()
+	result := newBaseRes(readRESP3(bufio.NewReader(strings.NewReader(wire))))
+	pairs, pairFlags, err := result.MGetT2[Value, Value]()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, 1, len(pairs))
-	check.Require.Equal(t, [2]bool{true, false}, pairs[0].V1)
-	check.Require.Equal(t, KindArray, pairs[0].V0.V0.Kind())
-	check.Require.Equal(t, KindInvalid, pairs[0].V0.V1.Kind())
+	check.Require.Equal(t, [2]bool{true, false}, pairFlags[0])
+	check.Require.Equal(t, KindArray, pairs[0].V0.Kind())
+	check.Require.Equal(t, KindInvalid, pairs[0].V1.Kind())
 }
 
 func TestRESP3Malformed(t *testing.T) {

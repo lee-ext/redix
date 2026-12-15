@@ -2,6 +2,7 @@ package redix
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"slices"
@@ -9,10 +10,11 @@ import (
 	"time"
 )
 
-type _StreamAPI struct{}
+// StreamAPI builds stream receivers and provides structured stream operations.
+type StreamAPI struct{}
 
 // Stream builds stream receivers and provides structured stream operations.
-var Stream _StreamAPI
+var Stream StreamAPI
 
 // StreamReceiver reads successive batches on a borrowed connection.
 // Use Receive from one goroutine and close the original Conn after use.
@@ -39,12 +41,12 @@ type StreamCursor struct {
 
 // Add appends alternating fields and values and returns the new entry ID.
 // Pass "*" to let the server generate the ID.
-func (s _StreamAPI) Add(ex Executor, key, id string, pairs ...any) (string, error) {
+func (s StreamAPI) Add(ex Executor, key, id string, pairs ...any) (string, error) {
 	return s.AddWithCtx(baseCtx(), ex, key, id, pairs...)
 }
 
 // AddWithCtx is like Add with cancellation.
-func (s _StreamAPI) AddWithCtx(ctx context.Context, ex Executor, key, id string, pairs ...any) (string, error) {
+func (StreamAPI) AddWithCtx(ctx context.Context, ex Executor, key, id string, pairs ...any) (string, error) {
 	reply, err := execCmd(ctx, ex, "XADD", append([]any{key, id}, pairs...)...)
 	if err != nil {
 		return "", err
@@ -54,12 +56,12 @@ func (s _StreamAPI) AddWithCtx(ctx context.Context, ex Executor, key, id string,
 
 // Range returns messages in ascending ID order between start and end.
 // Use "-" and "+" for the full range and zero count for no limit.
-func (s _StreamAPI) Range(ex Executor, key, start, end string, count int) ([]StreamMsg, error) {
+func (s StreamAPI) Range(ex Executor, key, start, end string, count int) ([]StreamMsg, error) {
 	return s.RangeWithCtx(baseCtx(), ex, key, start, end, count)
 }
 
 // RangeWithCtx is like Range with cancellation.
-func (s _StreamAPI) RangeWithCtx(ctx context.Context, ex Executor, key, start, end string, count int) ([]StreamMsg, error) {
+func (StreamAPI) RangeWithCtx(ctx context.Context, ex Executor, key, start, end string, count int) ([]StreamMsg, error) {
 	args := []any{key, start, end}
 	if count > 0 {
 		args = append(args, "COUNT", count)
@@ -77,12 +79,12 @@ func (s _StreamAPI) RangeWithCtx(ctx context.Context, ex Executor, key, start, e
 
 // CreateGroup creates a consumer group starting at id. Set mkStream to create
 // an empty stream if the key does not exist.
-func (s _StreamAPI) CreateGroup(ex Executor, key, group, id string, mkStream bool) error {
+func (s StreamAPI) CreateGroup(ex Executor, key, group, id string, mkStream bool) error {
 	return s.CreateGroupWithCtx(baseCtx(), ex, key, group, id, mkStream)
 }
 
 // CreateGroupWithCtx is like CreateGroup with cancellation.
-func (s _StreamAPI) CreateGroupWithCtx(ctx context.Context, ex Executor, key, group, id string, mkStream bool) error {
+func (StreamAPI) CreateGroupWithCtx(ctx context.Context, ex Executor, key, group, id string, mkStream bool) error {
 	args := []any{"CREATE", key, group, id}
 	if mkStream {
 		args = append(args, "MKSTREAM")
@@ -93,36 +95,42 @@ func (s _StreamAPI) CreateGroupWithCtx(ctx context.Context, ex Executor, key, gr
 
 // Read prepares a receiver that reads after each supplied cursor. The receiver
 // copies the cursors and advances its own copy after a successful reply.
-func (s _StreamAPI) Read(conn Conn, count int, block time.Duration, cursors ...StreamCursor) *StreamReceiver {
+func (s StreamAPI) Read(conn Conn, count int, block time.Duration, cursors ...StreamCursor) *StreamReceiver {
 	return s.ReadWithCtx(baseCtx(), conn, count, block, cursors...)
 }
 
 // ReadWithCtx uses ctx for all reads from the receiver.
-func (_StreamAPI) ReadWithCtx(ctx context.Context, conn Conn, count int, block time.Duration, cursors ...StreamCursor) *StreamReceiver {
+func (StreamAPI) ReadWithCtx(ctx context.Context, conn Conn, count int, block time.Duration, cursors ...StreamCursor) *StreamReceiver {
+	if ctx == nil {
+		ctx = baseCtx()
+	}
 	s := &StreamReceiver{conn: conn, ctx: ctx, cmd: "XREAD", count: count, cursors: slices.Clone(cursors)}
 	s.SetBlock(block)
 	return s
 }
 
 // ReadGroup prepares a consumer group receiver. Use ">" to read new entries.
-func (s _StreamAPI) ReadGroup(conn Conn, group, consumer string, count int, block time.Duration, cursors ...StreamCursor) *StreamReceiver {
+func (s StreamAPI) ReadGroup(conn Conn, group, consumer string, count int, block time.Duration, cursors ...StreamCursor) *StreamReceiver {
 	return s.ReadGroupWithCtx(baseCtx(), conn, group, consumer, count, block, cursors...)
 }
 
 // ReadGroupWithCtx uses ctx for all reads from the receiver.
-func (_StreamAPI) ReadGroupWithCtx(ctx context.Context, conn Conn, group, consumer string, count int, block time.Duration, cursors ...StreamCursor) *StreamReceiver {
+func (StreamAPI) ReadGroupWithCtx(ctx context.Context, conn Conn, group, consumer string, count int, block time.Duration, cursors ...StreamCursor) *StreamReceiver {
+	if ctx == nil {
+		ctx = baseCtx()
+	}
 	s := &StreamReceiver{conn: conn, ctx: ctx, cmd: "XREADGROUP", group: group, consumer: consumer, count: count, cursors: slices.Clone(cursors)}
 	s.SetBlock(block)
 	return s
 }
 
 // Ack acknowledges entries and returns the number removed from the pending list.
-func (s _StreamAPI) Ack(ex Executor, key, group string, ids ...string) (int64, error) {
+func (s StreamAPI) Ack(ex Executor, key, group string, ids ...string) (int64, error) {
 	return s.AckWithCtx(baseCtx(), ex, key, group, ids...)
 }
 
 // AckWithCtx is like Ack with cancellation.
-func (s _StreamAPI) AckWithCtx(ctx context.Context, ex Executor, key, group string, ids ...string) (int64, error) {
+func (StreamAPI) AckWithCtx(ctx context.Context, ex Executor, key, group string, ids ...string) (int64, error) {
 	reply, err := Cmd.XAck(key, group, ids...).rawCmd().run(ctx, ex)
 	if err != nil {
 		return 0, err
@@ -131,13 +139,13 @@ func (s _StreamAPI) AckWithCtx(ctx context.Context, ex Executor, key, group stri
 }
 
 // Pending returns the group's pending count, ID range, and per-consumer counts.
-func (s _StreamAPI) Pending(ex Executor, key, group string) (StreamPending, error) {
+func (s StreamAPI) Pending(ex Executor, key, group string) (StreamPending, error) {
 	return s.PendingWithCtx(baseCtx(), ex, key, group)
 }
 
 // PendingWithCtx is like Pending with cancellation.
-func (s _StreamAPI) PendingWithCtx(ctx context.Context, ex Executor, key, group string) (StreamPending, error) {
-	reply := receivedRes(execCmd(ctx, ex, "XPENDING", key, group))
+func (StreamAPI) PendingWithCtx(ctx context.Context, ex Executor, key, group string) (StreamPending, error) {
+	reply := newBaseRes(execCmd(ctx, ex, "XPENDING", key, group))
 	summary, present, err := reply.GetT4[int64, string, string, Value]()
 	if err != nil {
 		return StreamPending{}, err
@@ -154,7 +162,7 @@ func (s _StreamAPI) PendingWithCtx(ctx context.Context, ex Executor, key, group 
 		return StreamPending{}, err
 	}
 	result.Consumers, err = decodeStreamItems(items, "pending consumer", func(value Value) (T2[string, int64], error) {
-		pair, present, err := receivedRes(value, nil).GetT2[string, int64]()
+		pair, present, err := value.GetT2[string, int64]()
 		if err == nil && present != [2]bool{true, true} {
 			err = _ProtocolError("missing pending consumer field")
 		}
@@ -168,12 +176,12 @@ func (s _StreamAPI) PendingWithCtx(ctx context.Context, ex Executor, key, group 
 
 // PendingEntries lists up to count pending entries. Use "-" and "+" for the
 // full range. An empty consumer or nonpositive minIdle omits that filter.
-func (s _StreamAPI) PendingEntries(ex Executor, key, group, start, end string, count int, minIdle time.Duration, consumer string) ([]StreamPendingEntry, error) {
+func (s StreamAPI) PendingEntries(ex Executor, key, group, start, end string, count int, minIdle time.Duration, consumer string) ([]StreamPendingEntry, error) {
 	return s.PendingEntriesWithCtx(baseCtx(), ex, key, group, start, end, count, minIdle, consumer)
 }
 
 // PendingEntriesWithCtx is like PendingEntries with cancellation.
-func (s _StreamAPI) PendingEntriesWithCtx(ctx context.Context, ex Executor, key, group, start, end string, count int, minIdle time.Duration, consumer string) ([]StreamPendingEntry, error) {
+func (StreamAPI) PendingEntriesWithCtx(ctx context.Context, ex Executor, key, group, start, end string, count int, minIdle time.Duration, consumer string) ([]StreamPendingEntry, error) {
 	args := []any{key, group}
 	if minIdle > 0 {
 		args = append(args, "IDLE", streamMillis(minIdle))
@@ -191,7 +199,7 @@ func (s _StreamAPI) PendingEntriesWithCtx(ctx context.Context, ex Executor, key,
 		return nil, err
 	}
 	return decodeStreamItems(items, "pending entry", func(value Value) (StreamPendingEntry, error) {
-		entry, present, err := receivedRes(value, nil).GetT4[string, string, int64, int64]()
+		entry, present, err := value.GetT4[string, string, int64, int64]()
 		if err == nil && present != [4]bool{true, true, true, true} {
 			err = _ProtocolError("missing pending entry field")
 		}
@@ -201,12 +209,12 @@ func (s _StreamAPI) PendingEntriesWithCtx(ctx context.Context, ex Executor, key,
 
 // AutoClaim transfers sufficiently idle messages to consumer. Start at "0-0"
 // and pass NextID to continue. A zero count uses the server default.
-func (s _StreamAPI) AutoClaim(ex Executor, key, group, consumer string, minIdle time.Duration, start string, count int) (StreamAutoClaim, error) {
+func (s StreamAPI) AutoClaim(ex Executor, key, group, consumer string, minIdle time.Duration, start string, count int) (StreamAutoClaim, error) {
 	return s.AutoClaimWithCtx(baseCtx(), ex, key, group, consumer, minIdle, start, count)
 }
 
 // AutoClaimWithCtx is like AutoClaim with cancellation.
-func (s _StreamAPI) AutoClaimWithCtx(ctx context.Context, ex Executor, key, group, consumer string, minIdle time.Duration, start string, count int) (StreamAutoClaim, error) {
+func (s StreamAPI) AutoClaimWithCtx(ctx context.Context, ex Executor, key, group, consumer string, minIdle time.Duration, start string, count int) (StreamAutoClaim, error) {
 	next, items, deleted, err := s.autoClaim(ctx, ex, key, group, consumer, minIdle, start, count, false)
 	if err != nil {
 		return StreamAutoClaim{}, err
@@ -220,12 +228,12 @@ func (s _StreamAPI) AutoClaimWithCtx(ctx context.Context, ex Executor, key, grou
 
 // AutoClaimIDs is like AutoClaim with JUSTID. It returns IDs and leaves each
 // claimed message's delivery count unchanged.
-func (s _StreamAPI) AutoClaimIDs(ex Executor, key, group, consumer string, minIdle time.Duration, start string, count int) (StreamAutoClaimIDs, error) {
+func (s StreamAPI) AutoClaimIDs(ex Executor, key, group, consumer string, minIdle time.Duration, start string, count int) (StreamAutoClaimIDs, error) {
 	return s.AutoClaimIDsWithCtx(baseCtx(), ex, key, group, consumer, minIdle, start, count)
 }
 
 // AutoClaimIDsWithCtx is like AutoClaimIDs with cancellation.
-func (s _StreamAPI) AutoClaimIDsWithCtx(ctx context.Context, ex Executor, key, group, consumer string, minIdle time.Duration, start string, count int) (StreamAutoClaimIDs, error) {
+func (s StreamAPI) AutoClaimIDsWithCtx(ctx context.Context, ex Executor, key, group, consumer string, minIdle time.Duration, start string, count int) (StreamAutoClaimIDs, error) {
 	next, items, deleted, err := s.autoClaim(ctx, ex, key, group, consumer, minIdle, start, count, true)
 	if err != nil {
 		return StreamAutoClaimIDs{}, err
@@ -237,7 +245,7 @@ func (s _StreamAPI) AutoClaimIDsWithCtx(ctx context.Context, ex Executor, key, g
 	return StreamAutoClaimIDs{NextID: next, Entries: entries, DeletedIDs: deleted}, nil
 }
 
-func (s _StreamAPI) autoClaim(ctx context.Context, ex Executor, key, group, consumer string, minIdle time.Duration, start string, count int, justID bool) (string, _ArrayView, []string, error) {
+func (StreamAPI) autoClaim(ctx context.Context, ex Executor, key, group, consumer string, minIdle time.Duration, start string, count int, justID bool) (string, _ArrayView, []string, error) {
 	args := []any{key, group, consumer, streamMillis(minIdle), start}
 	if count != 0 {
 		args = append(args, "COUNT", count)
@@ -281,12 +289,12 @@ func streamMillis(duration time.Duration) int64 {
 }
 
 // Info returns the stream's metadata and its first and last entries.
-func (s _StreamAPI) Info(ex Executor, key string) (StreamInfo, error) {
+func (s StreamAPI) Info(ex Executor, key string) (StreamInfo, error) {
 	return s.InfoWithCtx(baseCtx(), ex, key)
 }
 
 // InfoWithCtx is like Info with cancellation.
-func (s _StreamAPI) InfoWithCtx(ctx context.Context, ex Executor, key string) (StreamInfo, error) {
+func (StreamAPI) InfoWithCtx(ctx context.Context, ex Executor, key string) (StreamInfo, error) {
 	reply, err := execCmd(ctx, ex, "XINFO", "STREAM", key)
 	if err != nil {
 		return StreamInfo{}, err
@@ -315,12 +323,12 @@ func (s _StreamAPI) InfoWithCtx(ctx context.Context, ex Executor, key string) (S
 }
 
 // Groups returns metadata for the stream's consumer groups.
-func (s _StreamAPI) Groups(ex Executor, key string) ([]StreamGroupInfo, error) {
+func (s StreamAPI) Groups(ex Executor, key string) ([]StreamGroupInfo, error) {
 	return s.GroupsWithCtx(baseCtx(), ex, key)
 }
 
 // GroupsWithCtx is like Groups with cancellation.
-func (s _StreamAPI) GroupsWithCtx(ctx context.Context, ex Executor, key string) ([]StreamGroupInfo, error) {
+func (StreamAPI) GroupsWithCtx(ctx context.Context, ex Executor, key string) ([]StreamGroupInfo, error) {
 	reply, err := execCmd(ctx, ex, "XINFO", "GROUPS", key)
 	if err != nil {
 		return nil, err
@@ -348,12 +356,12 @@ func (s _StreamAPI) GroupsWithCtx(ctx context.Context, ex Executor, key string) 
 }
 
 // Consumers returns metadata for the consumers in a group.
-func (s _StreamAPI) Consumers(ex Executor, key, group string) ([]StreamConsumerInfo, error) {
+func (s StreamAPI) Consumers(ex Executor, key, group string) ([]StreamConsumerInfo, error) {
 	return s.ConsumersWithCtx(baseCtx(), ex, key, group)
 }
 
 // ConsumersWithCtx is like Consumers with cancellation.
-func (s _StreamAPI) ConsumersWithCtx(ctx context.Context, ex Executor, key, group string) ([]StreamConsumerInfo, error) {
+func (StreamAPI) ConsumersWithCtx(ctx context.Context, ex Executor, key, group string) ([]StreamConsumerInfo, error) {
 	reply, err := execCmd(ctx, ex, "XINFO", "CONSUMERS", key, group)
 	if err != nil {
 		return nil, err
@@ -380,9 +388,9 @@ func (s _StreamAPI) ConsumersWithCtx(ctx context.Context, ex Executor, key, grou
 
 func streamInfoFields(reply Value) (map[string]Value, error) {
 	if reply.Kind() == KindMap {
-		return receivedRes(reply, nil).GetMap[string, Value]()
+		return reply.GetMap[string, Value]()
 	}
-	return receivedRes(reply, nil).GetMapFlat[string, Value]()
+	return reply.GetMapFlat[string, Value]()
 }
 
 func streamInfoField[T any](fields map[string]Value, name string, dst *T, decode _ConvFunc[T]) error {
@@ -458,13 +466,13 @@ func (s *StreamReceiver) Receive() ([]StreamBatch, error) {
 			if err != nil {
 				return nil, err
 			}
-			rows, err := data.MGetT2[string, Value]()
+			rows, _, err := data.MGetT2[string, Value]()
 			if err != nil {
 				return nil, err
 			}
 			cursor.ID = "0-0"
 			if len(rows) > 0 {
-				cursor.ID = rows[0].V0.V0
+				cursor.ID = rows[0].V0
 			}
 		}
 	}
@@ -497,7 +505,7 @@ func (s *StreamReceiver) Receive() ([]StreamBatch, error) {
 		return nil, err
 	}
 	items, err := reply.asArray()
-	if err == ErrNil {
+	if err == _ErrNil {
 		return nil, nil
 	}
 	if err != nil {
@@ -553,6 +561,25 @@ func (m StreamMsg) GetField[T RedisType](name string) (T, bool, error) {
 		return value, true, nil
 	}
 	return zero, false, nil
+}
+
+// GetFieldJSON decodes the first JSON field with the given name into T using
+// encoding/json/v2. A missing field or null value returns (zero, false, nil).
+func (m StreamMsg) GetFieldJSON[T any](name string, opts ...json.Options) (T, bool, error) {
+	var result T
+	for _, field := range m.Fields {
+		if field.V0 != name {
+			continue
+		}
+		if field.V1 == nil {
+			break
+		}
+		if err := json.Unmarshal(field.V1, &result, opts...); err != nil {
+			return *new(T), false, fmt.Errorf("redix: stream field %q: decode JSON: %w", name, err)
+		}
+		return result, true, nil
+	}
+	return result, false, nil
 }
 
 // StreamPending summarizes a consumer group's pending entries.
@@ -668,7 +695,7 @@ func decodeStreamMsg(reply Value) (StreamMsg, error) {
 	fields, err := values.at(1).asArray()
 	switch err {
 	case nil:
-	case ErrNil:
+	case _ErrNil:
 		return StreamMsg{ID: id}, nil
 	default:
 		return StreamMsg{}, fmt.Errorf("redix: stream message data: %w", err)
@@ -684,7 +711,7 @@ func decodeStreamMsg(reply Value) (StreamMsg, error) {
 			return StreamMsg{}, fmt.Errorf("redix: stream message field %d name: %w", i, err)
 		}
 		value, err := fields.at(2*i + 1).toBytes()
-		if err != nil && err != ErrNil {
+		if err != nil && err != _ErrNil {
 			return StreamMsg{}, fmt.Errorf("redix: stream message field %d value: %w", i, err)
 		}
 		pairs[i] = Field{V0: name, V1: value}

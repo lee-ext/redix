@@ -116,7 +116,7 @@ func TestClusterExecWithCtxCancelsNodeDial(t *testing.T) {
 	defer cancel()
 	const key = "orders"
 	cluster := &Cluster{
-		DialOpt: []DialOption{DialFuncWithCtx(func(dialCtx context.Context, _, _ string) (net.Conn, error) {
+		opts: []Option{WithDialFunc(func(dialCtx context.Context, _, _ string) (net.Conn, error) {
 			cancel()
 			check.Require.ErrorIs(t, dialCtx.Err(), context.Canceled)
 			return nil, dialCtx.Err()
@@ -140,13 +140,13 @@ func testConnReadOnlyWithReplicas(t *testing.T, ports []string) {
 	})
 
 	t.Run("bind empty slot", func(t *testing.T) {
-		c := &Cluster{StartupNodes: []string{ports[0]}}
+		c := &Cluster{startupNodes: []string{ports[0]}}
 		defer func() { _ = c.Close() }()
 		testWithReplicaBindEmptySlot(t, c)
 	})
 
 	t.Run("with refresh", func(t *testing.T) {
-		c := &Cluster{StartupNodes: []string{ports[0]}}
+		c := &Cluster{startupNodes: []string{ports[0]}}
 		defer func() { _ = c.Close() }()
 		testWithReplicaClusterRefresh(t, c, ports)
 
@@ -317,7 +317,7 @@ func testWithReplicaClusterRefresh(t *testing.T, c *Cluster, ports []string) {
 
 func testConnReadOnlyNoReplica(t *testing.T, ports []string) {
 	c := &Cluster{
-		StartupNodes: []string{ports[0]},
+		startupNodes: []string{ports[0]},
 	}
 	defer func() { _ = c.Close() }()
 	check.Require.NoError(t, c.Refresh(), "Refresh")
@@ -346,8 +346,8 @@ func testConnReadOnlyNoReplica(t *testing.T, ports []string) {
 
 func testConnBind(t *testing.T, ports []string) {
 	c := &Cluster{
-		StartupNodes: ports,
-		DialOpt:      []DialOption{DialConnectTimeout(2 * time.Second)},
+		startupNodes: ports,
+		opts:      []Option{WithConnectTimeout(2 * time.Second)},
 	}
 	defer func() { _ = c.Close() }()
 	check.Require.NoError(t, c.Refresh(), "Refresh")
@@ -371,8 +371,8 @@ func testConnBind(t *testing.T, ports []string) {
 
 func testConnBlankDo(t *testing.T, ports []string) {
 	c := &Cluster{
-		StartupNodes: ports,
-		DialOpt:      []DialOption{DialConnectTimeout(2 * time.Second)},
+		startupNodes: ports,
+		opts:      []Option{WithConnectTimeout(2 * time.Second)},
 	}
 	defer func() { _ = c.Close() }()
 	check.Require.NoError(t, c.Refresh(), "Refresh")
@@ -392,10 +392,10 @@ func testConnBlankDo(t *testing.T, ports []string) {
 
 func testClusterReadTimeout(t *testing.T, ports []string) {
 	cluster := &Cluster{
-		StartupNodes: []string{ports[0]},
-		DialOpt: []DialOption{
-			DialConnectTimeout(2 * time.Second),
-			DialReadTimeout(time.Second),
+		startupNodes: []string{ports[0]},
+		opts: []Option{
+			WithConnectTimeout(2 * time.Second),
+			WithReadTimeout(time.Second),
 		},
 	}
 	defer func() { _ = cluster.Close() }()
@@ -427,7 +427,7 @@ func testClusterReadTimeout(t *testing.T, ports []string) {
 
 func TestConnClose(t *testing.T) {
 	c := &Cluster{
-		StartupNodes: []string{":6379"},
+		startupNodes: []string{":6379"},
 	}
 	defer func() { _ = c.Close() }()
 

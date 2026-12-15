@@ -13,7 +13,7 @@ type ListPopRes struct{ _CmdReply }
 
 // GetT2 returns the key, the element, and their presence flags.
 // A server timeout leaves both flags false.
-func (r *ListPopRes) GetT2[R0, R1 RedisType]() (T2[R0, R1], [2]bool, error) {
+func (r ListPopRes) GetT2[R0, R1 RedisType]() (T2[R0, R1], [2]bool, error) {
 	return r.base.GetT2[R0, R1]()
 }
 
@@ -21,13 +21,13 @@ func (r *ListPopRes) GetT2[R0, R1 RedisType]() (T2[R0, R1], [2]bool, error) {
 type ListMPopRes struct{ _CmdReply }
 
 // GetT2 returns the key and the nested reply. Use Value for the elements.
-func (r *ListMPopRes) GetT2[R0, R1 RedisType]() (T2[R0, R1], [2]bool, error) {
+func (r ListMPopRes) GetT2[R0, R1 RedisType]() (T2[R0, R1], [2]bool, error) {
 	return r.base.GetT2[R0, R1]()
 }
 
 // GetKeyValues returns the key and a new slice of decoded elements, with one presence
 // flag per element. When all lists are empty, it returns a zero tuple and nil flags.
-func (r *ListMPopRes) GetKeyValues[T RedisType]() (T2[string, []T], []bool, error) {
+func (r ListMPopRes) GetKeyValues[T RedisType]() (T2[string, []T], []bool, error) {
 	type R = T2[string, []T]
 	row, present, err := r.base.GetT2[string, Value]()
 	if err != nil || !present[0] || !present[1] {
@@ -43,28 +43,28 @@ func (r *ListMPopRes) GetKeyValues[T RedisType]() (T2[string, []T], []bool, erro
 // CmdLPush prepares LPUSH.
 type CmdLPush struct{ _AnyCmd[OneRes] }
 
-func (_CmdAPI) LPush(key string, values ...any) CmdLPush {
+func (CmdAPI) LPush(key string, values ...any) CmdLPush {
 	return CmdLPush{newAnyCmd[OneRes]("LPUSH", concatArgs([]any{key}, values)...)}
 }
 
 // CmdRPush prepares RPUSH.
 type CmdRPush struct{ _AnyCmd[OneRes] }
 
-func (_CmdAPI) RPush(key string, values ...any) CmdRPush {
+func (CmdAPI) RPush(key string, values ...any) CmdRPush {
 	return CmdRPush{newAnyCmd[OneRes]("RPUSH", concatArgs([]any{key}, values)...)}
 }
 
 // CmdLPop prepares LPOP.
 type CmdLPop struct{ _AnyCmd[MGetRes] }
 
-func (_CmdAPI) LPop(key string, count ...int64) CmdLPop {
+func (CmdAPI) LPop(key string, count ...int64) CmdLPop {
 	return CmdLPop{newAnyCmd[MGetRes]("LPOP", concatArgs([]any{key}, count)...)}
 }
 
 // CmdRPop prepares RPOP.
 type CmdRPop struct{ _AnyCmd[MGetRes] }
 
-func (_CmdAPI) RPop(key string, count ...int64) CmdRPop {
+func (CmdAPI) RPop(key string, count ...int64) CmdRPop {
 	return CmdRPop{newAnyCmd[MGetRes]("RPOP", concatArgs([]any{key}, count)...)}
 }
 
@@ -80,7 +80,7 @@ type CmdBLPop struct{ _MixedCmd[ListPopRes] }
 
 // BLPop waits for an element at the head of the first nonempty list.
 // A zero timeout waits indefinitely on the server.
-func (_CmdAPI) BLPop(timeout time.Duration, keys ...string) CmdBLPop {
+func (CmdAPI) BLPop(timeout time.Duration, keys ...string) CmdBLPop {
 	return CmdBLPop{newPopCmd("BLPOP", keys, timeout)}
 }
 
@@ -89,7 +89,7 @@ type CmdBRPop struct{ _MixedCmd[ListPopRes] }
 
 // BRPop waits for an element at the tail of the first nonempty list.
 // A zero timeout waits indefinitely on the server.
-func (_CmdAPI) BRPop(timeout time.Duration, keys ...string) CmdBRPop {
+func (CmdAPI) BRPop(timeout time.Duration, keys ...string) CmdBRPop {
 	return CmdBRPop{newPopCmd("BRPOP", keys, timeout)}
 }
 
@@ -102,7 +102,7 @@ type CmdLMPop struct {
 }
 
 // LMPop prepares a pop from the first nonempty list, using LEFT or RIGHT.
-func (_CmdAPI) LMPop(side string, keys ...string) CmdLMPop {
+func (CmdAPI) LMPop(side string, keys ...string) CmdLMPop {
 	return CmdLMPop{side: side, keys: slices.Clone(keys)}
 }
 
@@ -136,21 +136,21 @@ func (c CmdLMPop) Send(conn Conn) error {
 // CmdLRange prepares LRANGE.
 type CmdLRange struct{ _AnyCmd[MGetRes] }
 
-func (_CmdAPI) LRange(key string, start, stop int64) CmdLRange {
+func (CmdAPI) LRange(key string, start, stop int64) CmdLRange {
 	return CmdLRange{newAnyCmd[MGetRes]("LRANGE", key, start, stop)}
 }
 
 // CmdLLen prepares LLEN.
 type CmdLLen struct{ _KeyCmd[OneRes] }
 
-func (_CmdAPI) LLen(key string) CmdLLen {
+func (CmdAPI) LLen(key string) CmdLLen {
 	return CmdLLen{newKeyCmd[OneRes]("LLEN", key)}
 }
 
 // CmdLIndex prepares LINDEX.
 type CmdLIndex struct{ _AnyCmd[OneRes] }
 
-func (_CmdAPI) LIndex(key string, index int64) CmdLIndex {
+func (CmdAPI) LIndex(key string, index int64) CmdLIndex {
 	return CmdLIndex{newAnyCmd[OneRes]("LINDEX", key, index)}
 }
 
@@ -158,7 +158,7 @@ func (_CmdAPI) LIndex(key string, index int64) CmdLIndex {
 type CmdLInsert struct{ _AnyCmd[OneRes] }
 
 // LInsert inserts value BEFORE or AFTER the first occurrence of pivot.
-func (_CmdAPI) LInsert(key, where string, pivot, value any) CmdLInsert {
+func (CmdAPI) LInsert(key, where string, pivot, value any) CmdLInsert {
 	return CmdLInsert{newAnyCmd[OneRes]("LINSERT", key, where, pivot, value)}
 }
 
@@ -175,7 +175,7 @@ type CmdLPos struct {
 }
 
 // LPos prepares a search for the index of element in a list.
-func (_CmdAPI) LPos(key string, element any) CmdLPos {
+func (CmdAPI) LPos(key string, element any) CmdLPos {
 	return CmdLPos{key: key, element: element}
 }
 
@@ -227,28 +227,28 @@ func (c CmdLPos) Send(conn Conn) error {
 // CmdLSet prepares LSET.
 type CmdLSet struct{ _AnyCmd[OneRes] }
 
-func (_CmdAPI) LSet(key string, index int64, value any) CmdLSet {
+func (CmdAPI) LSet(key string, index int64, value any) CmdLSet {
 	return CmdLSet{newAnyCmd[OneRes]("LSET", key, index, value)}
 }
 
 // CmdLRem prepares LREM.
 type CmdLRem struct{ _AnyCmd[OneRes] }
 
-func (_CmdAPI) LRem(key string, count int64, value any) CmdLRem {
+func (CmdAPI) LRem(key string, count int64, value any) CmdLRem {
 	return CmdLRem{newAnyCmd[OneRes]("LREM", key, count, value)}
 }
 
 // CmdLTrim prepares LTRIM.
 type CmdLTrim struct{ _AnyCmd[OneRes] }
 
-func (_CmdAPI) LTrim(key string, start, stop int64) CmdLTrim {
+func (CmdAPI) LTrim(key string, start, stop int64) CmdLTrim {
 	return CmdLTrim{newAnyCmd[OneRes]("LTRIM", key, start, stop)}
 }
 
 // CmdLMove prepares LMOVE.
 type CmdLMove struct{ _StrCmd[OneRes] }
 
-func (_CmdAPI) LMove(source, destination, from, to string) CmdLMove {
+func (CmdAPI) LMove(source, destination, from, to string) CmdLMove {
 	return CmdLMove{newKeyStrCmd[OneRes]("LMOVE", source, destination, from, to)}
 }
 
@@ -257,6 +257,6 @@ type CmdBLMove struct{ _AnyCmd[OneRes] }
 
 // BLMove waits for an element in source and moves it to destination.
 // A zero timeout waits indefinitely on the server.
-func (_CmdAPI) BLMove(source, destination, from, to string, timeout time.Duration) CmdBLMove {
+func (CmdAPI) BLMove(source, destination, from, to string, timeout time.Duration) CmdBLMove {
 	return CmdBLMove{newAnyCmd[OneRes]("BLMOVE", source, destination, from, to, timeout.Seconds())}
 }

@@ -28,40 +28,16 @@ const (
 )
 
 // Cluster routes commands through a pool per Redis node.
-// Set all fields before use and leave them unchanged afterwards.
 // Concurrent use is safe.
 type Cluster struct {
-	// StartupNodes is the list of initial nodes that make up the cluster. The
-	// values are expected as "address:port" (e.g.: "127.0.0.1:6379").
-	StartupNodes []string
-
-	// DialOpt is the list of options to set on each new connection.
-	DialOpt []DialOption
-
-	// CreatePool is the function to call to create a Pool for the
-	// specified TCP address, using the provided options as set in DialOpt.
-	// When nil, nodes use the default DialPool settings.
-	CreatePool func(address string, options ...DialOption) (*Pool, error)
-
-	// PoolWaitTime is the time to wait when getting a connection from a pool
-	// configured with MaxActive > 0 and Wait set to true, and MaxActive
-	// connections are already in use.
-	//
-	// If <= 0, there is no wait timeout, it will wait
-	// indefinitely if Pool.Wait is true.
-	PoolWaitTime time.Duration
-
-	// BgError receives this cluster's background errors instead of the global
-	// error handler. Calls may run concurrently.
-	BgError func(BgErrorSrc, error)
-
-	// LayoutRefresh is an optional function that is called each time a cluster
-	// refresh is successfully executed, either by an explicit call to
-	// Cluster.Refresh or e.g.  as required following a MOVED error. Note that
-	// even though it is unlikely, the old and new mappings could be identical.
-	// The function may be called in a separate goroutine, it should not access
-	// shared values that are not meant to be used concurrently.
-	LayoutRefresh func(old, new [HashSlots][]string)
+	startupNodes  []string
+	opts          []Option
+	createPool    func(address string, options ...Option) (*Pool, error)
+	poolWaitTime  time.Duration
+	bgError       func(BgErrorSrc, error)
+	layoutRefresh func(old, new [HashSlots][]string)
+	errHandler    func(error)
+	errHandlerSet bool
 
 	mu         sync.RWMutex        // protects following fields
 	err        error               // closed cluster error
@@ -74,24 +50,52 @@ type Cluster struct {
 
 // DialCluster discovers the cluster using the supplied startup nodes and
 // creates connection pools on demand. Close the returned client after use.
-func DialCluster(startupNodes []string, options ...DialOption) (*Cluster, error) {
-	cluster := &Cluster{
-		StartupNodes: slices.Clone(startupNodes),
-		DialOpt:      slices.Clone(options),
+func DialCluster(startupNodes []string, options ...Option) (*Cluster, error) {
+	return DialClusterWithCtx(baseCtx(), startupNodes, options...)
+}
+
+// DialClusterWithCtx is like DialCluster with a context for initial discovery.
+func DialClusterWithCtx(ctx context.Context, startupNodes []string, options ...Option) (*Cluster, error) {
+	if ctx == nil {
+		ctx = baseCtx()
 	}
-	if err := cluster.Refresh(); err != nil {
+	o := buildOptions(options)
+	cluster := &Cluster{
+		startupNodes:  slices.Clone(startupNodes),
+		opts:          slices.Clone(options),
+		createPool:    o.createPool,
+		poolWaitTime:  o.poolWaitTime,
+		bgError:       o.bgError,
+		layoutRefresh: o.layoutRefresh,
+		errHandler:    o.errHandler,
+		errHandlerSet: o.errHandlerSet,
+	}
+	if err := cluster.RefreshWithCtx(ctx); err != nil {
 		_ = cluster.Close()
 		return nil, err
 	}
 	return cluster, nil
 }
 
+func (c *Cluster) reportErr(err error) {
+	if err == nil {
+		return
+	}
+	if c != nil && c.errHandlerSet {
+		if c.errHandler != nil {
+			c.errHandler(err)
+		}
+		return
+	}
+	reportErr(err)
+}
+
 func (c *Cluster) reportBackgroundError(source BgErrorSrc, err error) {
 	if err == nil {
 		return
 	}
-	if c.BgError != nil {
-		c.BgError(source, err)
+	if c.bgError != nil {
+		c.bgError(source, err)
 		return
 	}
 	if source == ClusterRefresh {
@@ -99,9 +103,9 @@ func (c *Cluster) reportBackgroundError(source BgErrorSrc, err error) {
 		if errors.Is(err, _ErrClusterClosed) {
 			return
 		}
-		reportErr(fmt.Errorf("redix: cluster refresh failed: %w", err))
+		c.reportErr(fmt.Errorf("redix: cluster refresh failed: %w", err))
 	} else {
-		reportErr(fmt.Errorf("redix: cluster retry cleanup failed: %w", err))
+		c.reportErr(fmt.Errorf("redix: cluster retry cleanup failed: %w", err))
 	}
 }
 
@@ -117,10 +121,10 @@ func (c *Cluster) getConnForAddr(ctx context.Context, addr string) (*_ActiveConn
 	}
 
 	var pool *Pool
-	if c.CreatePool == nil {
-		pool = newDialPool("tcp", addr, c.DialOpt...)
+	if c.createPool == nil {
+		pool = newDialPool(addr, c.opts...)
 	} else {
-		pool, err = c.CreatePool(addr, c.DialOpt...)
+		pool, err = c.createPool(addr, c.opts...)
 		if err != nil {
 			return nil, err
 		}
@@ -150,10 +154,10 @@ func (c *Cluster) getConnForAddr(ctx context.Context, addr string) (*_ActiveConn
 }
 
 func (c *Cluster) getFromPool(ctx context.Context, p *Pool) (*_ActiveConn, error) {
-	if c.PoolWaitTime <= 0 {
+	if c.poolWaitTime <= 0 {
 		return p.acquire(ctx)
 	}
-	ctx, cancel := context.WithTimeout(ctx, c.PoolWaitTime)
+	ctx, cancel := context.WithTimeout(ctx, c.poolWaitTime)
 	defer cancel()
 	return p.acquire(ctx)
 }
@@ -249,7 +253,7 @@ func (c *Cluster) getNodeAddrs(preferReplicas bool) []string {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	if c.masters == nil {
-		return slices.Clone(c.StartupNodes)
+		return slices.Clone(c.startupNodes)
 	}
 	from := c.masters
 	if preferReplicas && len(c.replicas) > 0 {
@@ -271,13 +275,19 @@ func (c *Cluster) GetConn() (Conn, error) {
 // GetConnWithCtx checks ctx when borrowing. The connection selects its node
 // on first use. Close it after use to release the node connection.
 func (c *Cluster) GetConnWithCtx(ctx context.Context) (Conn, error) {
+	if ctx == nil {
+		ctx = baseCtx()
+	}
 	c.mu.RLock()
 	err := c.err
 	c.mu.RUnlock()
 	if err == nil {
 		err = ctx.Err()
 	}
-	return &_ClusterConn{cluster: c, err: err}, err
+	if err != nil {
+		return nil, err
+	}
+	return &_ClusterConn{cluster: c}, nil
 }
 
 func (c *Cluster) connForExec(ctx context.Context) (Conn, bool, error) {

@@ -28,7 +28,7 @@ import (
 
 func ExampleScript() {
 	script := Script.Lua(`return redis.call('get', KEYS[1])`, 1)
-	pool, err := DialPool("tcp", "127.0.0.1:6379")
+	pool, err := DialPool("127.0.0.1:6379")
 	if err != nil {
 		fmt.Println(err)
 		return

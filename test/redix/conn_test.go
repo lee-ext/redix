@@ -26,6 +26,7 @@ import (
 	"math"
 	"net"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -54,8 +55,8 @@ func (c *_TestConn) SetDeadline(t time.Time) error {
 func (c *_TestConn) SetReadDeadline(t time.Time) error  { c.readDeadline = t; return nil }
 func (c *_TestConn) SetWriteDeadline(t time.Time) error { c.writeDeadline = t; return nil }
 
-func dialTestConn(r string, w io.Writer) DialOption {
-	return DialFunc(func(network, addr string) (net.Conn, error) {
+func dialTestConn(r string, w io.Writer) Option {
+	return WithDialFunc(func(_ context.Context, _, _ string) (net.Conn, error) {
 		return &_TestConn{Reader: strings.NewReader(r), Writer: w}, nil
 	})
 }
@@ -64,7 +65,7 @@ func TestResultReplies(t *testing.T) {
 	_, _, err := (&BaseRes{}).Get[string]()
 	check.Require.ErrorContains(t, err, "redix: no connection")
 
-	raw, err := dial("tcp", "", DialProtocol(RESP2), dialTestConn("+OK\r\n$-1\r\n-ERR invalid command\r\n", io.Discard))
+	raw, err := dial("tcp", "", WithProtocol(RESP2), dialTestConn("+OK\r\n$-1\r\n-ERR invalid command\r\n", io.Discard))
 	check.Require.NoError(t, err)
 	conn := pooledTestConn(raw)
 	t.Cleanup(conn.Close)
@@ -93,7 +94,7 @@ func TestRawCommandExec(t *testing.T) {
 	var wire bytes.Buffer
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	conn, err := borrowTestConn(ctx, "tcp", "", DialProtocol(RESP2), dialTestConn("+first\r\n+second\r\n", &wire))
+	conn, err := borrowTestConn(ctx, "tcp", "", WithProtocol(RESP2), dialTestConn("+first\r\n+second\r\n", &wire))
 	check.Require.NoError(t, err)
 	defer conn.Close()
 
@@ -129,7 +130,7 @@ func TestRawCommandExec(t *testing.T) {
 func TestTakeBulkBytes(t *testing.T) {
 	const payload = "a\r\n\x00\xff"
 	const bulk = "$5\r\n" + payload + "\r\n"
-	conn, err := borrowTestConn(baseCtx(), "tcp", "", DialProtocol(RESP2), dialTestConn(bulk+bulk+bulk+"$0\r\n\r\n$-1\r\n+PONG\r\n"+bulk+bulk, io.Discard))
+	conn, err := borrowTestConn(baseCtx(), "tcp", "", WithProtocol(RESP2), dialTestConn(bulk+bulk+bulk+"$0\r\n\r\n$-1\r\n+PONG\r\n"+bulk+bulk, io.Discard))
 	check.Require.NoError(t, err)
 	t.Cleanup(conn.Close)
 
@@ -241,7 +242,7 @@ func TestTakeBulkString(t *testing.T) {
 
 func TestPreparedCommandExecution(t *testing.T) {
 	var wire bytes.Buffer
-	conn, err := borrowTestConn(baseCtx(), "tcp", "", DialProtocol(RESP2), dialTestConn("+OK\r\n+old\r\n*2\r\n$5\r\nvalue\r\n$-1\r\n+PONG\r\n", &wire))
+	conn, err := borrowTestConn(baseCtx(), "tcp", "", WithProtocol(RESP2), dialTestConn("+OK\r\n+old\r\n*2\r\n$5\r\nvalue\r\n$-1\r\n+PONG\r\n", &wire))
 	check.Require.NoError(t, err)
 	t.Cleanup(conn.Close)
 
@@ -249,7 +250,7 @@ func TestPreparedCommandExecution(t *testing.T) {
 	other := set.XX().EX(20).Get()
 	check.Require.Equal(t, 0, len(wire.String()))
 	ctx, cancel := context.WithCancel(t.Context())
-	canceled, err := borrowTestConn(ctx, "tcp", "", DialProtocol(RESP2), dialTestConn("", &wire))
+	canceled, err := borrowTestConn(ctx, "tcp", "", WithProtocol(RESP2), dialTestConn("", &wire))
 	check.Require.NoError(t, err)
 	t.Cleanup(canceled.Close)
 	cancel()
@@ -302,8 +303,8 @@ func (c *_TLSTestConn) Close() error {
 	return nil
 }
 
-func dialTestConnTLS(r string, w io.Writer) DialOption {
-	return DialFunc(func(network, addr string) (net.Conn, error) {
+func dialTestConnTLS(r string, w io.Writer) Option {
+	return WithDialFunc(func(_ context.Context, _, _ string) (net.Conn, error) {
 		client, server := net.Pipe()
 		tlsServer := tls.Server(server, &_ServerTLSConfig)
 		go io.Copy(tlsServer, strings.NewReader(r)) // nolint: errcheck
@@ -320,13 +321,15 @@ type _DurationArg struct {
 	time.Duration
 }
 
-func (t _DurationArg) RedisArg() any {
-	return t.Seconds()
+func (t _DurationArg) AppendRedisArg(dst []byte) ([]byte, error) {
+	return strconv.AppendFloat(dst, t.Seconds(), 'g', -1, 64), nil
 }
 
 type _RecursiveArg int
 
-func (v _RecursiveArg) RedisArg() any { return v }
+func (v _RecursiveArg) AppendRedisArg(dst []byte) ([]byte, error) {
+	return strconv.AppendInt(dst, int64(v), 10), nil
+}
 
 var _WriteTests = []struct {
 	args     []any
@@ -377,7 +380,7 @@ var _WriteTests = []struct {
 func TestWrite(t *testing.T) {
 	for _, tt := range _WriteTests {
 		var buf bytes.Buffer
-		c, _ := dial("", "", DialProtocol(RESP2), dialTestConn("", &buf))
+		c, _ := dial("", "", WithProtocol(RESP2), dialTestConn("", &buf))
 		err := c.Send(tt.args[0].(string), tt.args[1:]...)
 		if err != nil {
 			t.Errorf("Send(%v) returned error %v", tt.args, err)
@@ -490,7 +493,7 @@ var _ReadTests = []struct {
 
 func TestRead(t *testing.T) {
 	for _, tt := range _ReadTests {
-		c, _ := dial("", "", DialProtocol(RESP2), dialTestConn(tt.reply, nil))
+		c, _ := dial("", "", WithProtocol(RESP2), dialTestConn(tt.reply, nil))
 		actual, err := decodedTestReply(c.Receive())
 		if tt.expected == _ErrorSentinel {
 			if err == nil {
@@ -523,7 +526,7 @@ func TestReadString(t *testing.T) {
 
 	for _, r := range testRanges {
 		for i := r[0]; i < r[1]; i++ {
-			c, _ := dial("", "", DialProtocol(RESP2), dialTestConn("+"+s[:i]+"\r\n", nil))
+			c, _ := dial("", "", WithProtocol(RESP2), dialTestConn("+"+s[:i]+"\r\n", nil))
 			actual, err := decodedTestReply(c.Receive())
 			if err != nil || actual != s[:i] {
 				t.Fatalf("Receive(string len %d) -> err=%v, equal=%v", i, err, actual != s[:i])
@@ -761,7 +764,7 @@ func TestReadTimeout(t *testing.T) {
 
 	// Do
 
-	c1, err := dial(l.Addr().Network(), l.Addr().String(), DialProtocol(RESP2), DialReadTimeout(time.Millisecond))
+	c1, err := dial(l.Addr().Network(), l.Addr().String(), WithProtocol(RESP2), WithReadTimeout(time.Millisecond))
 	if err != nil {
 		t.Fatalf("Dial returned %v", err)
 	}
@@ -777,7 +780,7 @@ func TestReadTimeout(t *testing.T) {
 
 	// Send/Flush/Receive
 
-	c2, err := dial(l.Addr().Network(), l.Addr().String(), DialProtocol(RESP2), DialReadTimeout(time.Millisecond))
+	c2, err := dial(l.Addr().Network(), l.Addr().String(), WithProtocol(RESP2), WithReadTimeout(time.Millisecond))
 	if err != nil {
 		t.Fatalf("Dial returned %v", err)
 	}
@@ -794,14 +797,14 @@ func TestReadTimeout(t *testing.T) {
 	}
 }
 
-func TestDialFuncWithCtx(t *testing.T) {
+func TestWithDialFunc(t *testing.T) {
 	var isPassed bool
 	f := func(ctx context.Context, network, addr string) (net.Conn, error) {
 		isPassed = true
 		return &_TestConn{}, nil
 	}
 
-	_, err := dialWithCtx(baseCtx(), "", "", DialProtocol(RESP2), DialFuncWithCtx(f))
+	_, err := dialWithCtx(baseCtx(), "", "", WithProtocol(RESP2), WithDialFunc(f))
 	if err != nil {
 		t.Fatalf("dialWithCtx returned %v", err)
 	}
@@ -847,23 +850,22 @@ const _PingResponse = "+PONG\r\n"
 func TestDialUseTLS(t *testing.T) {
 	var buf bytes.Buffer
 	c, err := dial("tcp", "example.com:6379",
-		DialTLSConfig(&_ClientTLSConfig),
-		DialProtocol(RESP2),
-		dialTestConnTLS(_PingResponse, &buf),
-		DialUseTLS(true))
+		WithTLSConfig(&_ClientTLSConfig),
+		WithProtocol(RESP2),
+		dialTestConnTLS(_PingResponse, &buf))
 	if err != nil {
 		t.Fatal("dial error:", err)
 	}
 	checkPingPong(t, &buf, c)
 }
 
-func TestDialTLSHandshakeTimeout(t *testing.T) {
+func TestWithTLSHandshakeTimeout(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		client, peer := net.Pipe()
 		defer peer.Close()
-		_, err := borrowTestConn(baseCtx(), "tcp", "example.com:6379", DialUseTLS(true),
-			DialTLSHandshakeTimeout(time.Millisecond),
-			DialFunc(func(_, _ string) (net.Conn, error) { return client, nil }))
+		_, err := borrowTestConn(baseCtx(), "tcp", "example.com:6379", WithTLSConfig(&tls.Config{}),
+			WithTLSHandshakeTimeout(time.Millisecond),
+			WithDialFunc(func(_ context.Context, _, _ string) (net.Conn, error) { return client, nil }))
 		check.Require.ErrorIs(t, err, _TLSHandshakeTimeoutError{})
 	})
 }
@@ -874,9 +876,9 @@ func TestDialTLSHandshakeContextDeadline(t *testing.T) {
 		defer peer.Close()
 		ctx, cancel := context.WithTimeout(t.Context(), time.Millisecond)
 		defer cancel()
-		_, err := borrowTestConn(ctx, "tcp", "example.com:6379", DialUseTLS(true),
-			DialTLSHandshakeTimeout(time.Minute),
-			DialFunc(func(_, _ string) (net.Conn, error) { return client, nil }))
+		_, err := borrowTestConn(ctx, "tcp", "example.com:6379", WithTLSConfig(&tls.Config{}),
+			WithTLSHandshakeTimeout(time.Minute),
+			WithDialFunc(func(_ context.Context, _, _ string) (net.Conn, error) { return client, nil }))
 		check.Require.ErrorIs(t, err, context.DeadlineExceeded)
 	})
 }
@@ -886,10 +888,10 @@ type _BlockedRedisArgument struct {
 	release chan struct{}
 }
 
-func (a _BlockedRedisArgument) RedisArg() any {
+func (a _BlockedRedisArgument) AppendRedisArg(dst []byte) ([]byte, error) {
 	close(a.started)
 	<-a.release
-	return "value"
+	return append(dst, "value"...), nil
 }
 
 func TestExecWithCtxWaitsForArgumentOnCancel(t *testing.T) {
@@ -923,10 +925,9 @@ func TestExecWithCtxWaitsForArgumentOnCancel(t *testing.T) {
 func TestDialTLSSkipVerify(t *testing.T) {
 	var buf bytes.Buffer
 	c, err := dial("tcp", "example.com:6379",
-		DialProtocol(RESP2),
+		WithProtocol(RESP2),
 		dialTestConnTLS(_PingResponse, &buf),
-		DialTLSSkipVerify(true),
-		DialUseTLS(true))
+		WithTLSConfig(&tls.Config{InsecureSkipVerify: true}))
 	if err != nil {
 		t.Fatal("dial error:", err)
 	}
@@ -936,9 +937,9 @@ func TestDialTLSSkipVerify(t *testing.T) {
 func TestDialUseACL(t *testing.T) {
 	var buf bytes.Buffer
 	_, err := dial("tcp", "localhost:6379",
-		DialUsername("user"),
-		DialPassword("password"),
-		DialProtocol(RESP2), dialTestConn(_PingResponse, &buf))
+		WithUsername("user"),
+		WithPassword("password"),
+		WithProtocol(RESP2), dialTestConn(_PingResponse, &buf))
 	if err != nil {
 		t.Fatal("dial error:", err)
 	}
@@ -950,9 +951,9 @@ func TestDialUseACL(t *testing.T) {
 
 // Connect to an Redis instance using the Redis ACL system
 func ExampleDialPool_acl() {
-	c, err := DialPool("tcp", "localhost:6379",
-		DialUsername("username"),
-		DialPassword("password"),
+	c, err := DialPool("localhost:6379",
+		WithUsername("username"),
+		WithPassword("password"),
 	)
 	if err != nil {
 		// handle error
@@ -960,11 +961,11 @@ func ExampleDialPool_acl() {
 	defer c.Close()
 }
 
-func TestDialClientName(t *testing.T) {
+func TestWithClientName(t *testing.T) {
 	var buf bytes.Buffer
 	_, err := dial("tcp", ":6379",
-		DialProtocol(RESP2), dialTestConn(_PingResponse, &buf),
-		DialClientName("redis-connection"),
+		WithProtocol(RESP2), dialTestConn(_PingResponse, &buf),
+		WithClientName("redis-connection"),
 	)
 	if err != nil {
 		t.Fatal("dial error:", err)
@@ -976,7 +977,7 @@ func TestDialClientName(t *testing.T) {
 
 	// testing against a real server
 	connectionName := "test-connection"
-	c, err := DialDefaultServer(DialClientName(connectionName))
+	c, err := DialDefaultServer(WithClientName(connectionName))
 	if err != nil {
 		t.Fatalf("error connection to database, %v", err)
 	}
@@ -1179,8 +1180,8 @@ func TestReadDeadline(t *testing.T) {
 					ctx, cancel = context.WithTimeout(t.Context(), tc.ctxTimeout)
 					defer cancel()
 				}
-				conn, err := borrowTestConn(ctx, "tcp", "", DialReadTimeout(tc.dialTimeout),
-					DialFunc(func(string, string) (net.Conn, error) { return raw, nil }))
+				conn, err := borrowTestConn(ctx, "tcp", "", WithReadTimeout(tc.dialTimeout),
+					WithDialFunc(func(context.Context, string, string) (net.Conn, error) { return raw, nil }))
 				check.Require.NoError(t, err)
 				t.Cleanup(conn.Close)
 

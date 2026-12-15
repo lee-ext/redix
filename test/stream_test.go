@@ -49,7 +49,7 @@ func TestStream(t *testing.T) {
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, redix.KindArray, byID[id].Kind())
 	xInfoRes := redix.Cmd.XInfo("STREAM", key).Exec(query)
-	metadata, err := xInfoRes.MGetT2[string, redix.Value]()
+	metadata, _, err := xInfoRes.MGetT2[string, redix.Value]()
 	check.Require.NoError(t, err)
 	check.Require.True(t, len(metadata) > 0)
 

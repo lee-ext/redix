@@ -30,7 +30,7 @@ func TestTxBatch(t *testing.T) {
 			check.Require.NoError(t, first.Err())
 			check.Require.Equal(t, 1, pool.IdleCount())
 			second := tx.ExecWithCtx(t.Context(), pool)
-			for i, res := range []*redix.BaseRes{first, second} {
+			for i, res := range []redix.BaseRes{first, second} {
 				values, present, err := res.MGet[int64]()
 				check.Require.NoError(t, err)
 				check.Require.Equal(t, []int64{int64(i + 1), 1}, values)

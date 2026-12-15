@@ -62,7 +62,7 @@ func TestStreamGetField(t *testing.T) {
 }
 
 func TestRESP3StreamReply(t *testing.T) {
-	connection, err := DialDefaultServer(DialProtocol(RESP3), DialReadTimeout(3*time.Second))
+	connection, err := DialDefaultServer(WithProtocol(RESP3), WithReadTimeout(3*time.Second))
 	check.Require.NoError(t, err)
 	t.Cleanup(func() { check.Require.NoError(t, connection.Close()) })
 
@@ -91,7 +91,7 @@ func TestStreamManagement(t *testing.T) {
 		version Protocol
 	}{{"RESP2", RESP2}, {"RESP3", RESP3}} {
 		t.Run(protocol.name, func(t *testing.T) {
-			raw, err := DialDefaultServer(DialProtocol(protocol.version), DialReadTimeout(3*time.Second))
+			raw, err := DialDefaultServer(WithProtocol(protocol.version), WithReadTimeout(3*time.Second))
 			check.Require.NoError(t, err)
 			t.Cleanup(func() { check.Require.NoError(t, raw.Close()) })
 			stream := pooledTestConn(raw)

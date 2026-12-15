@@ -218,6 +218,9 @@ func (c *_ClusterConn) Bind(keys ...string) error {
 
 // BindWithCtx requires an unbound connection and keys from a single slot.
 func (c *_ClusterConn) BindWithCtx(ctx context.Context, keys ...string) error {
+	if ctx == nil {
+		ctx = baseCtx()
+	}
 	slot := -1
 	for _, k := range keys {
 		ks := Slot(k)
@@ -293,12 +296,15 @@ func (c *_ClusterConn) sendWithCtx(ctx context.Context, q _Command) error {
 	return rc.sendWithCtx(ctx, q)
 }
 
-func (c *_ClusterConn) Receive() *BaseRes {
+func (c *_ClusterConn) Receive() BaseRes {
 	return c.ReceiveWithCtx(baseCtx())
 }
 
-func (c *_ClusterConn) ReceiveWithCtx(ctx context.Context) *BaseRes {
-	return receivedRes(c.receiveWithCtx(ctx))
+func (c *_ClusterConn) ReceiveWithCtx(ctx context.Context) BaseRes {
+	if ctx == nil {
+		ctx = baseCtx()
+	}
+	return newBaseRes(c.receiveWithCtx(ctx))
 }
 
 func (c *_ClusterConn) receiveWithCtx(ctx context.Context) (Value, error) {
@@ -369,7 +375,7 @@ func (c *_ClusterConn) abort(err error) {
 	}
 }
 
-func (c *_ClusterConn) Close() { reportErr(c.close()) }
+func (c *_ClusterConn) Close() { c.cluster.reportErr(c.close()) }
 
 func (c *_ClusterConn) close() error {
 	c.mu.Lock()

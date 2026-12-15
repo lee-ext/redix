@@ -21,7 +21,7 @@ func TestTxWire(t *testing.T) {
 		writes = append(writes, string(p))
 		return len(p), nil
 	})
-	pool, err := DialPool("tcp", "", dialTestConn(wire, writer))
+	pool, err := DialPool("", dialTestConn(wire, writer))
 	check.Require.NoError(t, err)
 	defer pool.Close()
 	writes = nil // Ignore HELLO.
@@ -43,7 +43,7 @@ func TestTxRejectsUnexpectedReplies(t *testing.T) {
 		{"+OK\r\n+QUEUED\r\n", "EOF"},
 	} {
 		t.Run(tc.want, func(t *testing.T) {
-			p, err := DialPool("tcp", "", DialProtocol(RESP2), dialTestConn(tc.reply, io.Discard))
+			p, err := DialPool("", WithProtocol(RESP2), dialTestConn(tc.reply, io.Discard))
 			check.Require.NoError(t, err)
 			defer p.Close()
 			check.Require.ErrorContains(t, Tx.Batch(Cmd.Ping()).Exec(p).Err(), tc.want)
@@ -54,7 +54,7 @@ func TestTxRejectsUnexpectedReplies(t *testing.T) {
 
 func TestTxSendFailure(t *testing.T) {
 	writer := _WriteFunc(func([]byte) (int, error) { return 0, io.ErrClosedPipe })
-	p, err := DialPool("tcp", "", DialProtocol(RESP2), dialTestConn("", writer))
+	p, err := DialPool("", WithProtocol(RESP2), dialTestConn("", writer))
 	check.Require.NoError(t, err)
 	defer p.Close()
 	// Force the buffered writer to fail while sending the second command.

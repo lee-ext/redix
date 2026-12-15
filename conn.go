@@ -41,7 +41,7 @@ type Executor interface {
 type Conn interface {
 	Executor
 	// Close drains pending replies and returns the connection to its pool.
-	// Cleanup errors go to the global error handler. See SetErrHandler.
+	// Cleanup errors go to the pool's error handler or the global error handler.
 	Close()
 	// Err reports why the connection is unusable.
 	Err() error
@@ -49,8 +49,8 @@ type Conn interface {
 	Send(cmd string, args ...any) error
 	Flush() error
 	// Receive reads the next reply for typed decoding.
-	Receive() *BaseRes
-	ReceiveWithCtx(ctx context.Context) *BaseRes
+	Receive() BaseRes
+	ReceiveWithCtx(ctx context.Context) BaseRes
 
 	// Bind selects a cluster node for a pipeline or transaction.
 	Bind(keys ...string) error
@@ -97,9 +97,9 @@ type _Conn struct {
 	numScratch [40]byte
 }
 
-// DialOption specifies an option for dialing a Redis server.
-type DialOption struct {
-	f func(*_DialOpt)
+// Option configures a Pool or Cluster created by DialPool or DialCluster.
+type Option struct {
+	f func(*_Options)
 }
 
 // Protocol is the Redis wire protocol version.
@@ -110,9 +110,8 @@ const (
 	RESP3 Protocol = 3
 )
 
-type _DialOpt struct {
-	maxActive           int
-	wait                bool
+type _Options struct {
+	network             string
 	protocol            Protocol
 	readTimeout         time.Duration
 	writeTimeout        time.Duration
@@ -123,149 +122,219 @@ type _DialOpt struct {
 	username            string
 	password            string
 	clientName          string
-	useTLS              bool
-	skipVerify          bool
 	tlsConfig           *tls.Config
+
+	// Pool options
+	maxIdle         int
+	maxIdleSet      bool
+	maxActive       int
+	wait            bool
+	idleTimeout     time.Duration
+	idleTimeoutSet  bool
+	maxConnLifetime time.Duration
+	testOnBorrow    func(ctx context.Context, c Conn, lastUsed time.Time) error
+	errHandler      func(error)
+	errHandlerSet   bool
+
+	// Cluster options
+	createPool    func(address string, options ...Option) (*Pool, error)
+	poolWaitTime  time.Duration
+	bgError       func(BgErrorSrc, error)
+	layoutRefresh func(old, new [HashSlots][]string)
 }
 
-// DialPoolLimit sets MaxActive and Wait on each pool, including cluster node
-// pools. Zero leaves the size unlimited. Negative limits are invalid.
-// When the pool is full, wait=false returns ErrPoolExhausted. With wait=true,
-// use a context deadline to bound the time spent waiting for a connection.
-func DialPoolLimit(maxActive int, wait bool) DialOption {
-	return DialOption{func(do *_DialOpt) {
-		do.maxActive, do.wait = maxActive, wait
+// WithNetwork sets the network type for DialPool (default "tcp").
+func WithNetwork(network string) Option {
+	return Option{func(o *_Options) {
+		o.network = network
 	}}
 }
 
-// DialProtocol selects the protocol version. The default is RESP3.
+// WithMaxActive sets the active connection limit and wait behavior on each pool,
+// including cluster node pools. Zero leaves the size unlimited. Negative limits
+// are invalid. When the pool is full, wait=false returns ErrPoolExhausted.
+// With wait=true, use a context deadline to bound the wait time.
+func WithMaxActive(maxActive int, wait bool) Option {
+	return Option{func(o *_Options) {
+		o.maxActive, o.wait = maxActive, wait
+	}}
+}
+
+// WithMaxIdle sets the maximum number of idle connections retained per pool.
+// Defaults to min(4 * GOMAXPROCS, 32).
+func WithMaxIdle(n int) Option {
+	return Option{func(o *_Options) {
+		o.maxIdle, o.maxIdleSet = n, true
+	}}
+}
+
+// WithIdleTimeout closes connections after remaining idle for d. Zero disables
+// idle expiration. Defaults to 1 minute.
+func WithIdleTimeout(d time.Duration) Option {
+	return Option{func(o *_Options) {
+		o.idleTimeout, o.idleTimeoutSet = d, true
+	}}
+}
+
+// WithMaxConnLifetime closes connections older than d. Zero disables age-based
+// expiration.
+func WithMaxConnLifetime(d time.Duration) Option {
+	return Option{func(o *_Options) {
+		o.maxConnLifetime = d
+	}}
+}
+
+// WithTestOnBorrow checks the health of an idle connection before reuse.
+// Returning a non-nil error discards the connection. Do not retain or close c.
+func WithTestOnBorrow(fn func(ctx context.Context, c Conn, lastUsed time.Time) error) Option {
+	return Option{func(o *_Options) {
+		o.testOnBorrow = fn
+	}}
+}
+
+// WithErrHandler sets the cleanup error handler for this pool or cluster,
+// overriding the global SetErrHandler for its connections. Pass nil to disable.
+func WithErrHandler(fn func(error)) Option {
+	return Option{func(o *_Options) {
+		o.errHandler, o.errHandlerSet = fn, true
+	}}
+}
+
+// WithCreatePool customizes per-node pool creation in a Cluster.
+func WithCreatePool(fn func(address string, options ...Option) (*Pool, error)) Option {
+	return Option{func(o *_Options) {
+		o.createPool = fn
+	}}
+}
+
+// WithPoolWaitTime bounds each node pool acquisition in a Cluster, including
+// background topology refreshes.
+func WithPoolWaitTime(d time.Duration) Option {
+	return Option{func(o *_Options) {
+		o.poolWaitTime = d
+	}}
+}
+
+// WithBgError receives a Cluster's background errors instead of the global
+// error handler. Calls may run concurrently.
+func WithBgError(fn func(BgErrorSrc, error)) Option {
+	return Option{func(o *_Options) {
+		o.bgError = fn
+	}}
+}
+
+// WithLayoutRefresh is called after each successful Cluster topology refresh.
+func WithLayoutRefresh(fn func(old, new [HashSlots][]string)) Option {
+	return Option{func(o *_Options) {
+		o.layoutRefresh = fn
+	}}
+}
+
+// WithProtocol selects the protocol version. The default is RESP3.
 // RESP3 is negotiated with HELLO 3 when the connection opens.
-func DialProtocol(protocol Protocol) DialOption {
-	return DialOption{func(do *_DialOpt) {
-		do.protocol = protocol
+func WithProtocol(protocol Protocol) Option {
+	return Option{func(o *_Options) {
+		o.protocol = protocol
 	}}
 }
 
-// DialTLSHandshakeTimeout limits a TLS handshake to d. Zero uses only the
+// WithTLSHandshakeTimeout limits a TLS handshake to d. Zero uses only the
 // caller's context. The default is 10 seconds.
-func DialTLSHandshakeTimeout(d time.Duration) DialOption {
-	return DialOption{func(do *_DialOpt) {
-		do.tlsHandshakeTimeout = d
+func WithTLSHandshakeTimeout(d time.Duration) Option {
+	return Option{func(o *_Options) {
+		o.tlsHandshakeTimeout = d
 	}}
 }
 
-// DialReadTimeout specifies the timeout for reading a single command reply.
-func DialReadTimeout(d time.Duration) DialOption {
-	return DialOption{func(do *_DialOpt) {
-		do.readTimeout = d
+// WithReadTimeout specifies the timeout for reading a single command reply.
+func WithReadTimeout(d time.Duration) Option {
+	return Option{func(o *_Options) {
+		o.readTimeout = d
 	}}
 }
 
-// DialWriteTimeout specifies the timeout for writing a single command.
-func DialWriteTimeout(d time.Duration) DialOption {
-	return DialOption{func(do *_DialOpt) {
-		do.writeTimeout = d
+// WithWriteTimeout specifies the timeout for writing a single command.
+func WithWriteTimeout(d time.Duration) Option {
+	return Option{func(o *_Options) {
+		o.writeTimeout = d
 	}}
 }
 
-// DialConnectTimeout sets the default dialer's connection timeout.
+// WithConnectTimeout sets the default dialer's connection timeout.
 // The default is 30 seconds.
-func DialConnectTimeout(d time.Duration) DialOption {
-	return DialOption{func(do *_DialOpt) {
-		do.dialer.Timeout = d
+func WithConnectTimeout(d time.Duration) Option {
+	return Option{func(o *_Options) {
+		o.dialer.Timeout = d
 	}}
 }
 
-// DialKeepAlive sets the default dialer's TCP keep-alive period.
+// WithKeepAlive sets the default dialer's TCP keep-alive period.
 // The default is 5 minutes.
-func DialKeepAlive(d time.Duration) DialOption {
-	return DialOption{func(do *_DialOpt) {
-		do.dialer.KeepAlive = d
+func WithKeepAlive(d time.Duration) Option {
+	return Option{func(o *_Options) {
+		o.dialer.KeepAlive = d
 	}}
 }
 
-// DialFunc uses dial to open connections. It overrides DialConnectTimeout
-// and DialKeepAlive.
-func DialFunc(dial func(network, addr string) (net.Conn, error)) DialOption {
-	return DialOption{func(do *_DialOpt) {
-		do.dialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {
-			return dial(network, addr)
-		}
+// WithDialFunc passes the caller's context to dial when opening connections.
+// It overrides WithConnectTimeout and WithKeepAlive.
+func WithDialFunc(dial func(ctx context.Context, network, addr string) (net.Conn, error)) Option {
+	return Option{func(o *_Options) {
+		o.dialFunc = dial
 	}}
 }
 
-// DialFuncWithCtx passes the caller's context to dial when opening connections.
-// It overrides DialConnectTimeout and DialKeepAlive.
-func DialFuncWithCtx(dial func(ctx context.Context, network, addr string) (net.Conn, error)) DialOption {
-	return DialOption{func(do *_DialOpt) {
-		do.dialFunc = dial
+// WithDatabase specifies the database to select when dialing a connection.
+func WithDatabase(db int) Option {
+	return Option{func(o *_Options) {
+		o.db = db
 	}}
 }
 
-// DialDatabase specifies the database to select when dialing a connection.
-func DialDatabase(db int) DialOption {
-	return DialOption{func(do *_DialOpt) {
-		do.db = db
+// WithPassword specifies the password to use when connecting to the server.
+func WithPassword(password string) Option {
+	return Option{func(o *_Options) {
+		o.password = password
 	}}
 }
 
-// DialPassword specifies the password to use when connecting to
-// the Redis server.
-func DialPassword(password string) DialOption {
-	return DialOption{func(do *_DialOpt) {
-		do.password = password
+// WithUsername specifies the ACL username. WithPassword must also be set.
+func WithUsername(username string) Option {
+	return Option{func(o *_Options) {
+		o.username = username
 	}}
 }
 
-// DialUsername specifies the username to use when connecting to
-// the Redis server when Redis ACLs are used.
-// A DialPassword must also be passed otherwise this option will have no effect.
-func DialUsername(username string) DialOption {
-	return DialOption{func(do *_DialOpt) {
-		do.username = username
+// WithAuth specifies the ACL username and password.
+func WithAuth(username, password string) Option {
+	return Option{func(o *_Options) {
+		o.username, o.password = username, password
 	}}
 }
 
-// DialClientName specifies a client name to be used
-// by the Redis server connection.
-func DialClientName(name string) DialOption {
-	return DialOption{func(do *_DialOpt) {
-		do.clientName = name
+// WithClientName specifies the client name set on new connections.
+func WithClientName(name string) Option {
+	return Option{func(o *_Options) {
+		o.clientName = name
 	}}
 }
 
-// DialTLSConfig specifies the config to use when a TLS connection is dialed.
-// Has no effect when not dialing a TLS connection.
-func DialTLSConfig(c *tls.Config) DialOption {
-	return DialOption{func(do *_DialOpt) {
-		do.tlsConfig = c
-	}}
-}
-
-// DialTLSSkipVerify disables server name verification when connecting over
-// TLS. Has no effect when not dialing a TLS connection.
-func DialTLSSkipVerify(skip bool) DialOption {
-	return DialOption{func(do *_DialOpt) {
-		do.skipVerify = skip
-	}}
-}
-
-// DialUseTLS specifies whether TLS should be used when connecting to the
-// server.
-func DialUseTLS(useTLS bool) DialOption {
-	return DialOption{func(do *_DialOpt) {
-		do.useTLS = useTLS
+// WithTLSConfig enables TLS using c. Passing a non-nil config automatically
+// enables TLS; pass &tls.Config{} for default system roots.
+func WithTLSConfig(c *tls.Config) Option {
+	return Option{func(o *_Options) {
+		o.tlsConfig = c
 	}}
 }
 
 type _TLSHandshakeTimeoutError struct{}
 
-func (_TLSHandshakeTimeoutError) Timeout() bool   { return true }
-func (_TLSHandshakeTimeoutError) Temporary() bool { return true }
-func (_TLSHandshakeTimeoutError) Error() string   { return "TLS handshake timeout" }
+func (_TLSHandshakeTimeoutError) Timeout() bool { return true }
+func (_TLSHandshakeTimeoutError) Error() string { return "TLS handshake timeout" }
 
-func dialOpt(options []DialOption) _DialOpt {
-	do := _DialOpt{
+func buildOptions(options []Option) _Options {
+	o := _Options{
+		network:  "tcp",
 		protocol: RESP3,
 		dialer: &net.Dialer{
 			Timeout:   time.Second * 30,
@@ -274,17 +343,22 @@ func dialOpt(options []DialOption) _DialOpt {
 		tlsHandshakeTimeout: time.Second * 10,
 	}
 	for _, option := range options {
-		option.f(&do)
+		if option.f != nil {
+			option.f(&o)
+		}
 	}
-	return do
+	return o
 }
 
-func (do _DialOpt) dial(ctx context.Context, network, address string) (_ConnWithCtx, error) {
+func (do _Options) dial(ctx context.Context, network, address string) (_ConnWithCtx, error) {
 	if do.maxActive < 0 {
 		return nil, errors.New("redix: negative pool limit")
 	}
 	if do.protocol != RESP2 && do.protocol != RESP3 {
 		return nil, fmt.Errorf("redix: invalid RESP version %d", do.protocol)
+	}
+	if network == "" {
+		network = do.network
 	}
 	if do.dialFunc == nil {
 		do.dialFunc = do.dialer.DialContext
@@ -295,13 +369,8 @@ func (do _DialOpt) dial(ctx context.Context, network, address string) (_ConnWith
 		return nil, err
 	}
 
-	if do.useTLS {
-		var tlsConfig *tls.Config
-		if do.tlsConfig == nil {
-			tlsConfig = &tls.Config{InsecureSkipVerify: do.skipVerify}
-		} else {
-			tlsConfig = do.tlsConfig.Clone()
-		}
+	if do.tlsConfig != nil {
+		tlsConfig := do.tlsConfig.Clone()
 		if tlsConfig.ServerName == "" {
 			host, _, err := net.SplitHostPort(address)
 			if err != nil {
@@ -383,7 +452,7 @@ func (c *_Conn) hello(ctx context.Context, username, password, clientName string
 	if reply.Kind() != KindMap {
 		return _ProtocolError("HELLO 3 did not return a map")
 	}
-	fields, err := receivedRes(reply, nil).GetMap[string, Value]()
+	fields, err := reply.GetMap[string, Value]()
 	if err != nil {
 		return fmt.Errorf("redix: invalid HELLO 3 reply: %w", err)
 	}
@@ -565,7 +634,11 @@ func (c *_Conn) writeArg(arg any, argumentTypeOK bool) (err error) {
 		return c.writeString("")
 	case Argument:
 		if argumentTypeOK {
-			return c.writeArg(arg.RedisArg(), false)
+			encoded, err := arg.AppendRedisArg(nil)
+			if err != nil {
+				return err
+			}
+			return c.writeBytes(encoded)
 		}
 	}
 	return c.writeBytes(fmt.Append(nil, arg))

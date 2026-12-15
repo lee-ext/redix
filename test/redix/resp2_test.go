@@ -5,6 +5,7 @@ package redix
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"math"
@@ -16,16 +17,16 @@ import (
 	"github.com/lee-ext/redix/test/check"
 )
 
-func TestDialProtocol(t *testing.T) {
+func TestWithProtocol(t *testing.T) {
 	const ping = "*1\r\n$4\r\nPING\r\n"
 	for _, tc := range []struct {
 		name    string
-		options []DialOption
+		options []Option
 		replies string
 		want    string
 	}{
 		{"default RESP3", nil, "%1\r\n+proto\r\n:3\r\n+PONG\r\n", "*2\r\n$5\r\nHELLO\r\n$1\r\n3\r\n" + ping},
-		{"explicit RESP2", []DialOption{DialProtocol(RESP2)}, "+PONG\r\n", ping},
+		{"explicit RESP2", []Option{WithProtocol(RESP2)}, "+PONG\r\n", ping},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var written bytes.Buffer
@@ -42,11 +43,11 @@ func TestDialProtocol(t *testing.T) {
 	}
 
 	called := false
-	dial := DialFunc(func(_, _ string) (net.Conn, error) {
+	dial := WithDialFunc(func(context.Context, string, string) (net.Conn, error) {
 		called = true
 		return nil, errors.New("unexpected network dial")
 	})
-	_, err := borrowTestConn(baseCtx(), "tcp", "", dial, DialProtocol(4))
+	_, err := borrowTestConn(baseCtx(), "tcp", "", dial, WithProtocol(4))
 	check.Require.ErrorContains(t, err, "invalid RESP version 4")
 	check.Require.False(t, called)
 }
@@ -72,7 +73,7 @@ func TestRESP2Bounds(t *testing.T) {
 		check.Require.Equal(t, want, number)
 	}
 	for _, wantErr := range []error{strconv.ErrRange, strconv.ErrSyntax} {
-		result := receivedRes(readRESP2(reader))
+		result := newBaseRes(readRESP2(reader))
 		check.Require.NoError(t, result.Err())
 		_, _, err := result.Get[int64]()
 		check.Require.ErrorIs(t, err, wantErr)
@@ -91,7 +92,7 @@ func TestRESP2Bounds(t *testing.T) {
 
 func TestRESP2ResultPreservesWireBytes(t *testing.T) {
 	const first = "*3\r\n:00042\r\n$5\r\na\r\nbc\r\n$-1\r\n"
-	c, err := borrowTestConn(baseCtx(), "tcp", "", DialProtocol(RESP2), dialTestConn(first+"+PONG\r\n", io.Discard))
+	c, err := borrowTestConn(baseCtx(), "tcp", "", WithProtocol(RESP2), dialTestConn(first+"+PONG\r\n", io.Discard))
 	check.Require.NoError(t, err)
 	t.Cleanup(c.Close)
 	result := Cmd.Raw("MGET", "x", "y", "z").Exec(c)

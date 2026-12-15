@@ -16,7 +16,7 @@ func TestMockServer(t *testing.T) {
 	})
 	defer s.Close()
 
-	c, err := redix.DialPool("tcp", s.Addr, redix.DialProtocol(redix.RESP2))
+	c, err := redix.DialPool(s.Addr, redix.WithProtocol(redix.RESP2))
 	check.Require.NoError(t, err, "DialPool")
 
 	defer func() { check.Require.NoError(t, c.Close()) }()
@@ -42,10 +42,18 @@ func TestPoolExecutor(t *testing.T) {
 		return fixture.Error("ERR unexpected command")
 	})
 	defer server.Close()
-	pool, err := redix.DialPool("tcp", server.Addr, redix.DialProtocol(redix.RESP2))
+	borrows := 0
+	pool, err := redix.DialPool(
+		server.Addr,
+		redix.WithProtocol(redix.RESP2),
+		redix.WithMaxActive(1, false),
+		redix.WithTestOnBorrow(func(context.Context, redix.Conn, time.Time) error {
+			borrows++
+			return nil
+		}),
+	)
 	check.Require.NoError(t, err)
 	defer func() { check.Require.NoError(t, pool.Close()) }()
-	pool.MaxActive = 1
 
 	first := redix.Cmd.Echo("first").Exec(pool)
 	check.Require.Equal(t, 1, pool.IdleCount())
@@ -57,11 +65,7 @@ func TestPoolExecutor(t *testing.T) {
 	check.Require.True(t, present)
 	check.Require.Equal(t, "first", got)
 
-	borrows := 0
-	pool.TestOnBorrow = func(redix.Conn, time.Time) error {
-		borrows++
-		return nil
-	}
+	borrows = 0
 	const src = "return 42"
 	script := redix.Script.Lua(src, 0)
 	missing := script.EvalSHA().ExecWithCtx(t.Context(), pool)
@@ -116,14 +120,18 @@ func TestScriptFallback(t *testing.T) {
 		}
 	})
 	defer server.Close()
-	pool, err := redix.DialPool("tcp", server.Addr, redix.DialProtocol(redix.RESP2), redix.DialPoolLimit(1, false))
+	borrows := 0
+	pool, err := redix.DialPool(
+		server.Addr,
+		redix.WithProtocol(redix.RESP2),
+		redix.WithMaxActive(1, false),
+		redix.WithTestOnBorrow(func(context.Context, redix.Conn, time.Time) error {
+			borrows++
+			return nil
+		}),
+	)
 	check.Require.NoError(t, err)
 	defer func() { check.Require.NoError(t, pool.Close()) }()
-	borrows := 0
-	pool.TestOnBorrow = func(redix.Conn, time.Time) error {
-		borrows++
-		return nil
-	}
 
 	sha := []string{"EVALSHA", script.Hash(), "1", "counter", "2"}
 	eval := []string{"EVAL", src, "1", "counter", "2"}
@@ -180,7 +188,7 @@ func TestTypedResults(t *testing.T) {
 		}
 	})
 	defer server.Close()
-	pool, err := redix.DialPool("tcp", server.Addr, redix.DialProtocol(redix.RESP2))
+	pool, err := redix.DialPool(server.Addr, redix.WithProtocol(redix.RESP2))
 	check.Require.NoError(t, err)
 	defer func() { check.Require.NoError(t, pool.Close()) }()
 
@@ -205,7 +213,7 @@ func TestTypedResults(t *testing.T) {
 	fields, err := hash.GetMap[string, int64]()
 	check.Require.NoError(t, err)
 	fields["a"] = 9
-	rows, err := hash.MGetT2[string, int64]()
+	rows, _, err := hash.MGetT2[string, int64]()
 	check.Require.NoError(t, err)
-	check.Require.Equal(t, int64(1), rows[0].V0.V1)
+	check.Require.Equal(t, int64(1), rows[0].V1)
 }

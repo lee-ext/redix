@@ -16,8 +16,8 @@ package redix
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
-	"time"
 )
 
 // Error represents an error returned in a command reply.
@@ -92,56 +92,30 @@ func receiveConn(ctx context.Context, c _ConnWithCtx) (Value, error) {
 	return c.ReceiveWithCtx(ctx)
 }
 
-// Argument is the interface implemented by an object which wants to control how
-// the object is converted to Redis bulk strings.
+// Argument is implemented by values that customize how they are encoded as a
+// Redis bulk string argument.
 type Argument interface {
-	// RedisArg returns a value to be encoded as a bulk string per the
-	// conversions listed in the section 'Executing Commands'.
-	// Implementations should typically return a []byte or string.
-	RedisArg() any
+	// AppendRedisArg appends the bulk string bytes to dst and returns the
+	// extended slice, or an error if encoding fails.
+	AppendRedisArg(dst []byte) ([]byte, error)
 }
 
-// SlowLog represents a redis SlowLog
-type SlowLog struct {
-	// ID is a unique progressive identifier for every slow log entry.
-	ID int64
-
-	// Time is the unix timestamp at which the logged command was processed.
-	Time time.Time
-
-	// ExecutionTime is the amount of time needed for the command execution.
-	ExecutionTime time.Duration
-
-	// Args is the command name and arguments
-	Args []string
-
-	// ClientAddr is the client IP address (4.0 only).
-	ClientAddr string
-
-	// ClientName is the name set via the CLIENT SETNAME command (4.0 only).
-	ClientName string
+type _JSONArg struct {
+	value any
+	opts  []json.Options
 }
 
-// Latency represents a redis LATENCY LATEST.
-type Latency struct {
-	// Name of the latest latency spike event.
-	Name string
-
-	// Time of the latest latency spike for the event.
-	Time time.Time
-
-	// Latest is the latest recorded latency for the named event.
-	Latest time.Duration
-
-	// Max is the maximum latency for the named event.
-	Max time.Duration
+func (a _JSONArg) AppendRedisArg(dst []byte) ([]byte, error) {
+	data, err := json.Marshal(a.value, a.opts...)
+	if err != nil {
+		return nil, err
+	}
+	return append(dst, data...), nil
 }
 
-// LatencyHistory represents a redis LATENCY HISTORY.
-type LatencyHistory struct {
-	// Time is the unix timestamp at which the event was processed.
-	Time time.Time
-
-	// ExecutionTime is the amount of time needed for the command execution.
-	ExecutionTime time.Duration
+// JSON wraps a Go value for encoding as a JSON bulk string using encoding/json/v2.
+// Pass it anywhere a command accepts a value argument, such as Cmd.Set, Cmd.HSet,
+// Cmd.Publish, or Cmd.JSONSet.
+func JSON(value any, opts ...json.Options) Argument {
+	return _JSONArg{value: value, opts: opts}
 }

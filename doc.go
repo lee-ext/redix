@@ -12,31 +12,30 @@
 // License for the specific language governing permissions and limitations
 // under the License.
 
-// Package redix provides typed Redis and Valkey queries, pooling, and cluster
-// support. Create a shared client with DialPool or DialCluster. Pass it to
-// Exec or ExecWithCtx for independent commands. Borrow a Conn with GetConn
-// for WATCH, a manual transaction, a pipeline or a subscription and close it
-// after use.
+// Package redix provides typed Redis and Valkey queries, encoding/json/v2
+// codecs, pooling, and cluster support. Create a shared client with DialPool
+// or DialCluster using redix.Option values. Pass it to Exec or ExecWithCtx for
+// independent commands. Borrow a Conn with GetConn or GetConnWithCtx for WATCH,
+// a manual transaction, a pipeline or a subscription and close it after use.
 //
 // # Commands and pipelines
 //
-// Cmd.Raw prepares a command whose Exec method returns a BaseRes. Convert its reply with
-// Get, MGet, GetMap, GetMapFlat, or a tuple method. All command results offer Err
-// to check execution errors without decoding the reply.
+// Cmd.Raw prepares a command whose Exec method returns a BaseRes. Convert its
+// reply with Get, MGet, GetJSON, MGetJSON, GetMap, GetMapFlat, or a tuple
+// method. All read-only decoders use value receivers and can be chained
+// directly after Exec or ExecWithCtx.
 //
-//	result := Cmd.Get("user:42:name").Exec(pool)
-//	value, present, err := result.Get[string]()
+//	value, present, err := Cmd.Get("user:42:name").Exec(pool).Get[string]()
 //
 // Read-only decoders can run repeatedly and concurrently, even after a conversion
 // error. Get[string] and Get[[]byte] copy the data. Get[Value] returns a read-only
 // view for nested decoding. Take[string] and Take[[]byte] require exclusive
-// ownership and consume the result even on error.
+// ownership on an addressable variable and consume the result even on error.
 //
 // Use Pipe.Batch to send and flush a batch, then receive each reply in order.
 // Use Tx.Batch for a MULTI/EXEC transaction on one connection.
 //
-//	result := Tx.Batch(Cmd.Incr("count"), Cmd.Expire("count", 60)).Exec(pool)
-//	values, present, err := result.MGet[int64]()
+//	values, present, err := Tx.Batch(Cmd.Incr("count"), Cmd.Expire("count", 60)).Exec(pool).MGet[int64]()
 //
 // # Pub/Sub and Streams
 //

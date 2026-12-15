@@ -8,7 +8,7 @@ import (
 // CmdGetBit prepares GETBIT.
 type CmdGetBit struct{ _AnyCmd[OneRes] }
 
-func (_CmdAPI) GetBit(key string, offset int64) CmdGetBit {
+func (CmdAPI) GetBit(key string, offset int64) CmdGetBit {
 	return CmdGetBit{newAnyCmd[OneRes]("GETBIT", key, offset)}
 }
 
@@ -16,7 +16,7 @@ func (_CmdAPI) GetBit(key string, offset int64) CmdGetBit {
 type CmdSetBit struct{ _AnyCmd[OneRes] }
 
 // SetBit prepares SETBIT. The result is the previous bit at the offset.
-func (_CmdAPI) SetBit(key string, offset, bit int64) CmdSetBit {
+func (CmdAPI) SetBit(key string, offset, bit int64) CmdSetBit {
 	return CmdSetBit{newAnyCmd[OneRes]("SETBIT", key, offset, bit)}
 }
 
@@ -24,7 +24,7 @@ func (_CmdAPI) SetBit(key string, offset, bit int64) CmdSetBit {
 type CmdBitCount struct{ _AnyCmd[OneRes] }
 
 // BitCount accepts an optional start, end, and unit (BYTE or BIT).
-func (_CmdAPI) BitCount(key string, options ...any) CmdBitCount {
+func (CmdAPI) BitCount(key string, options ...any) CmdBitCount {
 	return CmdBitCount{newAnyCmd[OneRes]("BITCOUNT", concatArgs([]any{key}, options)...)}
 }
 
@@ -32,14 +32,14 @@ func (_CmdAPI) BitCount(key string, options ...any) CmdBitCount {
 type CmdBitPos struct{ _AnyCmd[OneRes] }
 
 // BitPos accepts an optional start, end, and unit (BYTE or BIT).
-func (_CmdAPI) BitPos(key string, bit int64, options ...any) CmdBitPos {
+func (CmdAPI) BitPos(key string, bit int64, options ...any) CmdBitPos {
 	return CmdBitPos{newAnyCmd[OneRes]("BITPOS", concatArgs([]any{key, bit}, options)...)}
 }
 
 // CmdBitOp prepares BITOP.
 type CmdBitOp struct{ _StrCmd[OneRes] }
 
-func (_CmdAPI) BitOp(operation, destination string, sources ...string) CmdBitOp {
+func (CmdAPI) BitOp(operation, destination string, sources ...string) CmdBitOp {
 	q := newStrArgs("BITOP")
 	q.words = slices.Concat([]string{operation, destination}, sources)
 	return CmdBitOp{_StrCmd[OneRes]{args: q}}
@@ -51,7 +51,7 @@ type CmdBitField struct {
 	ops []any
 }
 
-func (_CmdAPI) BitField(key string) CmdBitField {
+func (CmdAPI) BitField(key string) CmdBitField {
 	return CmdBitField{key: key}
 }
 
@@ -103,7 +103,7 @@ type CmdBitFieldRO struct {
 	ops []any
 }
 
-func (_CmdAPI) BitFieldRO(key string) CmdBitFieldRO {
+func (CmdAPI) BitFieldRO(key string) CmdBitFieldRO {
 	return CmdBitFieldRO{key: key}
 }
 

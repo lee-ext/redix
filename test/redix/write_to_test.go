@@ -73,7 +73,7 @@ func TestWriteToIncremental(t *testing.T) {
 
 func TestWriteToPendingError(t *testing.T) {
 	const wire = "-ERR earlier\r\n$4\r\nskip\r\n$2\r\nok\r\n"
-	conn, err := borrowTestConn(t.Context(), "tcp", "", DialProtocol(RESP2), dialTestConn(wire, io.Discard))
+	conn, err := borrowTestConn(t.Context(), "tcp", "", WithProtocol(RESP2), dialTestConn(wire, io.Discard))
 	check.Require.NoError(t, err)
 	defer conn.Close()
 	check.Require.NoError(t, conn.Send("BAD"))
@@ -97,7 +97,7 @@ func TestWriteToInterrupted(t *testing.T) {
 		{"$4\r\nABCD\r\n", _WriteFunc(func([]byte) (int, error) { return 1, io.ErrClosedPipe }), 1, io.ErrClosedPipe},
 		{"$4\r\nABCD\r\n", _WriteFunc(func([]byte) (int, error) { return 2, nil }), 2, io.ErrShortWrite},
 	} {
-		pool := newDialPool("tcp", "", DialProtocol(RESP2), dialTestConn(tc.wire, io.Discard))
+		pool := newDialPool("", WithProtocol(RESP2), dialTestConn(tc.wire, io.Discard))
 		t.Cleanup(func() { check.Require.NoError(t, pool.Close()) })
 		n, present, err := Cmd.Get("k").WriteTo(pool, tc.w)
 		check.Require.ErrorIs(t, err, tc.err)

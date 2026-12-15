@@ -47,11 +47,11 @@ func appendTestData(raw []byte, reply any) []byte {
 	}
 }
 
-func resultFromTestReply(reply any, err error) *BaseRes {
+func resultFromTestReply(reply any, err error) BaseRes {
 	if err != nil {
-		return receivedRes(Value{}, err)
+		return newBaseRes(Value{}, err)
 	}
-	return receivedRes(testData(reply), nil)
+	return newBaseRes(testData(reply), nil)
 }
 
 func decodedTestReply(reply Value, err error) (any, error) {
@@ -81,7 +81,7 @@ func valuesReply(reply any) ([]any, error) {
 	case []any:
 		return value, nil
 	case nil:
-		return nil, ErrNil
+		return nil, _ErrNil
 	case Error:
 		return nil, value
 	default:

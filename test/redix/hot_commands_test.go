@@ -3,6 +3,7 @@
 package redix
 
 import (
+	"context"
 	"io"
 	"math"
 	"net"
@@ -21,7 +22,7 @@ func TestHotCommandsReuse(t *testing.T) {
 		return cmd + "|" + strings.Join(args, "|")
 	})
 	defer server.Close()
-	pool, err := DialPool("tcp", server.Addr, DialProtocol(RESP2))
+	pool, err := DialPool(server.Addr, WithProtocol(RESP2))
 	check.Require.NoError(t, err)
 	cluster := &Cluster{pools: map[string]*Pool{server.Addr: pool}}
 	defer cluster.Close()
@@ -156,7 +157,7 @@ func TestExpiryOverflow(t *testing.T) {
 		maxSeconds = math.MaxInt64 / 1000
 	)
 	var wire strings.Builder
-	pool := newDialPool("tcp", "", DialProtocol(RESP2), dialTestConn("", &wire))
+	pool := newDialPool("", WithProtocol(RESP2), dialTestConn("", &wire))
 	defer pool.Close()
 
 	set := Cmd.Set("k", "v").EX(maxSeconds + 1).NX()
@@ -207,7 +208,7 @@ func (r _HotReply) Read(p []byte) (int, error) {
 
 func hotPool(t testing.TB, reply string) *Pool {
 	t.Helper()
-	p, err := DialPool("tcp", "", DialProtocol(RESP2), DialFunc(func(_, _ string) (net.Conn, error) {
+	p, err := DialPool("", WithProtocol(RESP2), WithDialFunc(func(context.Context, string, string) (net.Conn, error) {
 		return &_TestConn{Reader: _HotReply(reply), Writer: io.Discard}, nil
 	}))
 	check.Require.NoError(t, err)

@@ -22,7 +22,7 @@ func TestPipeRejectsTypedNilCommand(t *testing.T) {
 func TestPipeSkipsRESP3Push(t *testing.T) {
 	const wire = "%1\r\n+proto\r\n:3\r\n" +
 		">2\r\n+invalidate\r\n*1\r\n+key\r\n+PONG\r\n"
-	conn, err := borrowTestConn(baseCtx(), "tcp", "", DialProtocol(RESP3), dialTestConn(wire, io.Discard))
+	conn, err := borrowTestConn(baseCtx(), "tcp", "", WithProtocol(RESP3), dialTestConn(wire, io.Discard))
 	check.Require.NoError(t, err)
 	defer conn.Close()
 

@@ -10,91 +10,91 @@ import (
 // CmdHSet prepares HSET.
 type CmdHSet struct{ _AnyCmd[OneRes] }
 
-func (_CmdAPI) HSet(key string, pairs ...any) CmdHSet {
+func (CmdAPI) HSet(key string, pairs ...any) CmdHSet {
 	return CmdHSet{newAnyCmd[OneRes]("HSET", concatArgs([]any{key}, pairs)...)}
 }
 
 // CmdHSetNX prepares HSETNX.
 type CmdHSetNX struct{ _AnyCmd[OneRes] }
 
-func (_CmdAPI) HSetNX(key, field string, value any) CmdHSetNX {
+func (CmdAPI) HSetNX(key, field string, value any) CmdHSetNX {
 	return CmdHSetNX{newAnyCmd[OneRes]("HSETNX", key, field, value)}
 }
 
 // CmdHGet prepares HGET.
 type CmdHGet struct{ _BulkCmd[OneRes, _StrArgs] }
 
-func (_CmdAPI) HGet(key, field string) CmdHGet {
+func (CmdAPI) HGet(key, field string) CmdHGet {
 	return CmdHGet{withWriteTo(newKeyStrCmd[OneRes]("HGET", key, field))}
 }
 
 // CmdHMGet prepares HMGET.
 type CmdHMGet struct{ _StrCmd[MGetRes] }
 
-func (_CmdAPI) HMGet(key string, fields ...string) CmdHMGet {
+func (CmdAPI) HMGet(key string, fields ...string) CmdHMGet {
 	return CmdHMGet{newKeyStrCmd[MGetRes]("HMGET", key, fields...)}
 }
 
 // CmdHGetAll prepares HGETALL.
 type CmdHGetAll struct{ _KeyCmd[MapRes] }
 
-func (_CmdAPI) HGetAll(key string) CmdHGetAll {
+func (CmdAPI) HGetAll(key string) CmdHGetAll {
 	return CmdHGetAll{newKeyCmd[MapRes]("HGETALL", key)}
 }
 
 // CmdHDel prepares HDEL.
 type CmdHDel struct{ _StrCmd[OneRes] }
 
-func (_CmdAPI) HDel(key string, fields ...string) CmdHDel {
+func (CmdAPI) HDel(key string, fields ...string) CmdHDel {
 	return CmdHDel{newKeyStrCmd[OneRes]("HDEL", key, fields...)}
 }
 
 // CmdHExists prepares HEXISTS.
 type CmdHExists struct{ _StrCmd[OneRes] }
 
-func (_CmdAPI) HExists(key, field string) CmdHExists {
+func (CmdAPI) HExists(key, field string) CmdHExists {
 	return CmdHExists{newKeyStrCmd[OneRes]("HEXISTS", key, field)}
 }
 
 // CmdHLen prepares HLEN.
 type CmdHLen struct{ _KeyCmd[OneRes] }
 
-func (_CmdAPI) HLen(key string) CmdHLen {
+func (CmdAPI) HLen(key string) CmdHLen {
 	return CmdHLen{newKeyCmd[OneRes]("HLEN", key)}
 }
 
 // CmdHKeys prepares HKEYS.
 type CmdHKeys struct{ _KeyCmd[MGetRes] }
 
-func (_CmdAPI) HKeys(key string) CmdHKeys {
+func (CmdAPI) HKeys(key string) CmdHKeys {
 	return CmdHKeys{newKeyCmd[MGetRes]("HKEYS", key)}
 }
 
 // CmdHVals prepares HVALS.
 type CmdHVals struct{ _KeyCmd[MGetRes] }
 
-func (_CmdAPI) HVals(key string) CmdHVals {
+func (CmdAPI) HVals(key string) CmdHVals {
 	return CmdHVals{newKeyCmd[MGetRes]("HVALS", key)}
 }
 
 // CmdHIncrBy prepares HINCRBY.
 type CmdHIncrBy struct{ _AnyCmd[OneRes] }
 
-func (_CmdAPI) HIncrBy(key, field string, amount int64) CmdHIncrBy {
+func (CmdAPI) HIncrBy(key, field string, amount int64) CmdHIncrBy {
 	return CmdHIncrBy{newAnyCmd[OneRes]("HINCRBY", key, field, amount)}
 }
 
 // CmdHIncrByFloat prepares HINCRBYFLOAT.
 type CmdHIncrByFloat struct{ _AnyCmd[OneRes] }
 
-func (_CmdAPI) HIncrByFloat(key, field string, amount float64) CmdHIncrByFloat {
+func (CmdAPI) HIncrByFloat(key, field string, amount float64) CmdHIncrByFloat {
 	return CmdHIncrByFloat{newAnyCmd[OneRes]("HINCRBYFLOAT", key, field, amount)}
 }
 
 // CmdHScan prepares HSCAN.
 type CmdHScan struct{ _AnyCmd[ScanRes] }
 
-func (_CmdAPI) HScan(key string, cursor uint64, options ...any) CmdHScan {
+func (CmdAPI) HScan(key string, cursor uint64, options ...any) CmdHScan {
 	return CmdHScan{newAnyCmd[ScanRes]("HSCAN", concatArgs([]any{key, cursor}, options)...)}
 }
 
@@ -108,22 +108,22 @@ type CmdHExpire struct {
 }
 
 // HExpire sets the field TTL in seconds.
-func (_CmdAPI) HExpire(key string, seconds int64, fields ...string) CmdHExpire {
+func (CmdAPI) HExpire(key string, seconds int64, fields ...string) CmdHExpire {
 	return CmdHExpire{cmd: "HEXPIRE", key: key, expiry: seconds, fields: slices.Clone(fields)}
 }
 
 // HPExpire sets the field TTL in milliseconds.
-func (_CmdAPI) HPExpire(key string, milliseconds int64, fields ...string) CmdHExpire {
+func (CmdAPI) HPExpire(key string, milliseconds int64, fields ...string) CmdHExpire {
 	return CmdHExpire{cmd: "HPEXPIRE", key: key, expiry: milliseconds, fields: slices.Clone(fields)}
 }
 
 // HExpireAt sets the field expiration to a Unix timestamp in seconds.
-func (_CmdAPI) HExpireAt(key string, unixSeconds int64, fields ...string) CmdHExpire {
+func (CmdAPI) HExpireAt(key string, unixSeconds int64, fields ...string) CmdHExpire {
 	return CmdHExpire{cmd: "HEXPIREAT", key: key, expiry: unixSeconds, fields: slices.Clone(fields)}
 }
 
 // HPExpireAt sets the field expiration to a Unix timestamp in milliseconds.
-func (_CmdAPI) HPExpireAt(key string, unixMilliseconds int64, fields ...string) CmdHExpire {
+func (CmdAPI) HPExpireAt(key string, unixMilliseconds int64, fields ...string) CmdHExpire {
 	return CmdHExpire{cmd: "HPEXPIREAT", key: key, expiry: unixMilliseconds, fields: slices.Clone(fields)}
 }
 
@@ -186,27 +186,27 @@ func newHashFieldTTLCmd(cmd, key string, fields []string) CmdHashFieldTTL {
 }
 
 // HTTL returns the remaining field TTL in seconds.
-func (_CmdAPI) HTTL(key string, fields ...string) CmdHashFieldTTL {
+func (CmdAPI) HTTL(key string, fields ...string) CmdHashFieldTTL {
 	return newHashFieldTTLCmd("HTTL", key, fields)
 }
 
 // HPTTL returns the remaining field TTL in milliseconds.
-func (_CmdAPI) HPTTL(key string, fields ...string) CmdHashFieldTTL {
+func (CmdAPI) HPTTL(key string, fields ...string) CmdHashFieldTTL {
 	return newHashFieldTTLCmd("HPTTL", key, fields)
 }
 
 // HExpireTime returns the field expiration timestamp in seconds.
-func (_CmdAPI) HExpireTime(key string, fields ...string) CmdHashFieldTTL {
+func (CmdAPI) HExpireTime(key string, fields ...string) CmdHashFieldTTL {
 	return newHashFieldTTLCmd("HEXPIRETIME", key, fields)
 }
 
 // HPExpireTime returns the field expiration timestamp in milliseconds.
-func (_CmdAPI) HPExpireTime(key string, fields ...string) CmdHashFieldTTL {
+func (CmdAPI) HPExpireTime(key string, fields ...string) CmdHashFieldTTL {
 	return newHashFieldTTLCmd("HPEXPIRETIME", key, fields)
 }
 
 // HPersist removes the expiration from the specified hash fields.
-func (_CmdAPI) HPersist(key string, fields ...string) CmdHashFieldTTL {
+func (CmdAPI) HPersist(key string, fields ...string) CmdHashFieldTTL {
 	return newHashFieldTTLCmd("HPERSIST", key, fields)
 }
 
@@ -218,7 +218,7 @@ type CmdHGetEx struct {
 	expiryValue int64
 }
 
-func (_CmdAPI) HGetEx(key string, fields ...string) CmdHGetEx {
+func (CmdAPI) HGetEx(key string, fields ...string) CmdHGetEx {
 	return CmdHGetEx{key: key, fields: slices.Clone(fields)}
 }
 
@@ -276,7 +276,7 @@ type CmdHSetEx struct {
 }
 
 // HSetEx accepts alternating field names and values.
-func (_CmdAPI) HSetEx(key string, pairs ...any) CmdHSetEx {
+func (CmdAPI) HSetEx(key string, pairs ...any) CmdHSetEx {
 	return CmdHSetEx{key: key, pairs: slices.Clone(pairs)}
 }
 

@@ -50,7 +50,7 @@ func TestValueScalars(t *testing.T) {
 		check.Require.Equal(t, KindNull, null.Kind())
 		check.Require.Equal(t, "Null", null.String())
 		_, err := null.toString()
-		check.Require.ErrorIs(t, err, ErrNil)
+		check.Require.ErrorIs(t, err, _ErrNil)
 	}
 	check.Require.Equal(t, "Invalid", (Value{}).String())
 	_, err = (Value{raw: []byte("-ERR invalid\r\n")}).toInt64()
@@ -152,7 +152,7 @@ func TestResultData(t *testing.T) {
 	items, flags, err := data.MGet[Value]()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, []bool{true, false, true, true}, flags)
-	coords, present, err := items[2].Get[GeoPos]()
+	coords, present, err := items[2].GetGeoPos()
 	check.Require.NoError(t, err)
 	check.Require.True(t, present)
 	check.Require.Equal(t, GeoPos{Lng: 1.25, Lat: 2.5}, coords)
@@ -163,7 +163,7 @@ func TestResultData(t *testing.T) {
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, []bool{true, false}, found)
 	check.Require.Equal(t, data.raw, values[0].raw)
-	direct, present, err := receivedRes(data, nil).Get[Value]()
+	direct, present, err := newBaseRes(data, nil).Get[Value]()
 	check.Require.NoError(t, err)
 	check.Require.True(t, present)
 	check.Require.True(t, &data.raw[0] == &direct.raw[0], "want identical pointers")
@@ -290,7 +290,7 @@ func TestArrayViewFrames(t *testing.T) {
 		check.Require.Error(t, err, "%q", wire)
 	}
 	_, err = (Value{raw: []byte("*-1\r\n")}).asArray()
-	check.Require.ErrorIs(t, err, ErrNil)
+	check.Require.ErrorIs(t, err, _ErrNil)
 }
 
 func TestValueStringEncodings(t *testing.T) {

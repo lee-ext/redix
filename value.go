@@ -10,8 +10,8 @@ import (
 	"unsafe"
 )
 
-// ErrNil indicates that a reply value is null.
-var ErrNil = errors.New("redix: nil returned")
+// _ErrNil indicates that a reply value is null.
+var _ErrNil = errors.New("redix: nil returned")
 
 var (
 	_RESPCRLF              = []byte{'\r', '\n'}
@@ -151,10 +151,14 @@ func convertPayload[T RedisType](payload []byte) (T, error) {
 	var value any
 	var err error
 	switch any(*new(T)).(type) {
+	case int:
+		value, err = narrowInt(parseInt64(payload))
 	case int32:
 		value, err = narrowInt32(parseInt64(payload))
 	case int64:
 		value, err = parseInt64(payload)
+	case uint:
+		value, err = narrowUint(parseUint64(payload))
 	case uint32:
 		value, err = narrowUint32(parseUint64(payload))
 	case uint64:
@@ -167,8 +171,6 @@ func convertPayload[T RedisType](payload []byte) (T, error) {
 		value = payloadString(payload)
 	case []byte:
 		value = append([]byte{}, payload...)
-	case GeoPos:
-		value, err = GeoPos{}, (Value{}).convErr(KindBulkStr, "array")
 	case Value:
 		raw := make([]byte, len(payload))
 		copy(raw, payload)
@@ -453,6 +455,21 @@ func (v Value) toUint64() (uint64, error) {
 	}
 }
 
+// toInt follows toInt64 and checks that the result fits in int.
+func (v Value) toInt() (int, error) {
+	return narrowInt(v.toInt64())
+}
+
+func narrowInt(value int64, err error) (int, error) {
+	if err != nil {
+		return 0, err
+	}
+	if value < math.MinInt || value > math.MaxInt {
+		return 0, strconv.ErrRange
+	}
+	return int(value), nil
+}
+
 // toInt32 follows toInt64 and checks that the result fits in int32.
 func (v Value) toInt32() (int32, error) {
 	return narrowInt32(v.toInt64())
@@ -466,6 +483,21 @@ func narrowInt32(value int64, err error) (int32, error) {
 		return 0, strconv.ErrRange
 	}
 	return int32(value), nil
+}
+
+// toUint accepts the same inputs as toUint64 and checks for overflow.
+func (v Value) toUint() (uint, error) {
+	return narrowUint(v.toUint64())
+}
+
+func narrowUint(value uint64, err error) (uint, error) {
+	if err != nil {
+		return 0, err
+	}
+	if value > math.MaxUint {
+		return 0, strconv.ErrRange
+	}
+	return uint(value), nil
 }
 
 // toUint32 accepts the same inputs as toUint64 and checks for overflow.
@@ -713,7 +745,7 @@ func (v Value) convErr(kind DataKind, target string) error {
 	}
 	switch kind {
 	case KindNull:
-		return ErrNil
+		return _ErrNil
 	case KindSimpleErr, KindBulkErr:
 		payload, err := v.payload(kind)
 		if err != nil {

@@ -4,15 +4,17 @@
 
 ## Connections and commands
 
-- Create a shared `*Pool` with `redix.DialPool("tcp", addr, opts...)` or a shared `*Cluster` with `redix.DialCluster(addrs, opts...)`. Close the client on shutdown.
+- Create a shared `*Pool` with `redix.DialPool(addr, opts...)` (or `DialPoolWithCtx`) or a shared `*Cluster` with `redix.DialCluster(addrs, opts...)` (or `DialClusterWithCtx`). Close the client on shutdown.
 - `Executor` accepts a pool, cluster, or borrowed `Conn`. Use `Exec(pool)` or `ExecWithCtx(ctx, cluster)` for independent commands. The client borrows and returns a connection per execution.
-- Use `redix.Tx.Batch(cmds...).Exec(pool)` or `ExecWithCtx(ctx, cluster)` for a fixed transaction. The batch adds MULTI and EXEC and returns the EXEC reply. For WATCH, use the same borrowed connection for WATCH and the batch.
+- Use `redix.Tx.Batch(cmds...).Exec(pool)` or `ExecWithCtx(ctx, cluster)` for a fixed transaction. The batch adds MULTI and EXEC and returns the EXEC reply as a `BaseRes`. For WATCH, use the same borrowed connection for WATCH and the batch.
 - Borrow a `Conn` for manual transactions, pipelines, subscriptions, Stream receivers, or session state. Use `GetConn()` or `GetConnWithCtx(ctx)` on either a pool or a cluster. Check the error and defer `conn.Close()`.
-- Connections default to RESP3. Use `redix.DialProtocol(redix.RESP2)` to select RESP2.
-- Set `redix.DialPoolLimit(maxActive, wait)` per pool or cluster node. Bound waiting with context deadlines. Choose read and write timeouts appropriate for the workload.
-- Build a command with `redix.Cmd`, then call `Exec(conn)` or `ExecWithCtx(ctx, conn)` and assign the returned value to a variable. For example, `redix.Cmd.Set(key, value).NX().PX(10_000).Exec(conn)` returns a `OneRes`. Use `redix.Cmd.Raw(cmd, args...).Exec(conn)` for the full `BaseRes` API.
-- Use `result.Err()` for execution errors. Read-only decoders can be called repeatedly, including after conversion errors. Check the presence flag from `Get[T]()` for null. Use `MGet[T]()` for arrays, `GetT2` through `GetT8` for tuples, `MGetT2` through `MGetT8` for nested rows, `MGetT2Flat` through `MGetT8Flat` for flat rows, and `GetMap` or `GetMapFlat` for maps.
-- Use `redix.Value` for a nested field and reuse the same decoders on it. For `ZSCAN`, call `page, _, err := result.GetT2[uint64, redix.Value]()`, then `page.V1.MGetT2Flat[string, float64]()`. Continue with `page.V0` until it is zero.
+- Connections default to RESP3. Use `redix.WithProtocol(redix.RESP2)` to select RESP2.
+- Configure pools and clusters via `redix.Option` values (`WithMaxActive`, `WithMaxIdle`, `WithIdleTimeout`, `WithReadTimeout`, `WithWriteTimeout`, `WithTLSConfig`, `WithPoolWaitTime`, `WithBgError`, `WithErrHandler`, etc.). Bound waiting with context deadlines.
+- Build a command with `redix.Cmd`, then call `Exec(conn)` or `ExecWithCtx(ctx, conn)`. Read-only decoders use value receivers, so you can chain `.Get[T]()`, `.GetJSON[T](opts...)`, `.MGet[T]()`, `.GetMap[K, V]()`, or `.Err()` directly. Assign the result to a variable only when calling `Take[T]()` or decoding multiple times.
+- `RedisType` includes `int`, `int32`, `int64`, `uint`, `uint32`, `uint64`, `float64`, `bool`, `string`, `[]byte`, and `Value`. Use `GetGeoPos()` / `MGetGeoPos()` for geospatial coordinates.
+- Use `redix.JSON(v, opts...)` to marshal Go values with `encoding/json/v2` for any command argument, and `GetJSON[T](opts...)` / `MGetJSON[T](opts...)` / `PubSubMsg.GetJSON[T](opts...)` / `StreamMsg.GetFieldJSON[T](name, opts...)` to decode JSON replies.
+- Use `result.Err()` for execution errors. Read-only decoders can be called repeatedly, including after conversion errors. Check the presence flag from `Get[T]()` for null. Use `MGet[T]()` for arrays, `GetT2` through `GetT8` for tuples, `MGetT2` through `MGetT8` for nested rows (returning parallel slices `([]T*, [][N]bool, error)`), `MGetT2Flat` through `MGetT8Flat` for flat rows, and `GetMap` or `GetMapFlat` for maps.
+- Use `redix.Value` for a nested field and reuse the same decoders on it. For `ZSCAN`, call `page, _, err := redix.Cmd.ZScan("rank", cursor).Exec(conn).GetT2[uint64, redix.Value]()`, then `members, _, err := page.V1.MGetT2Flat[string, float64]()`. Continue with `page.V0` until it is zero.
 - `Get[string]()` and `Get[[]byte]()` copy. `Take[string]()` and `Take[[]byte]()` consume the result or value even on error and can transfer bulk data without copying. Take requires exclusive ownership, including all parent views and aliases.
 - Stream a single bulk string with `n, present, err := redix.Cmd.Get(key).WriteTo(ex, w)` or `WriteToWithCtx(ctx, ex, w)`. Check `err` first, as `n` includes partial writes.
 - Use `redix.Pipe.Batch(cmds...).Send(conn)` and read each reply with the returned receiver.

@@ -105,7 +105,7 @@ func TestConnRejectsSubscriptionCommands(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var written bytes.Buffer
-			query, err := borrowTestConn(t.Context(), "tcp", "", DialProtocol(tt.protocol), dialTestConn(tt.hello+"$2\r\nok\r\n", &written))
+			query, err := borrowTestConn(t.Context(), "tcp", "", WithProtocol(tt.protocol), dialTestConn(tt.hello+"$2\r\nok\r\n", &written))
 			check.Require.NoError(t, err)
 			t.Cleanup(query.Close)
 			written.Reset()
@@ -129,7 +129,7 @@ func TestConnRejectsSubscriptionCommands(t *testing.T) {
 
 func pubSubTestConn(t *testing.T, events string, wire io.Writer) Conn {
 	t.Helper()
-	raw, err := dial("tcp", "", DialProtocol(RESP2), dialTestConn(events, wire))
+	raw, err := dial("tcp", "", WithProtocol(RESP2), dialTestConn(events, wire))
 	check.Require.NoError(t, err)
 	conn := pooledTestConn(raw)
 	// These scripted replies end before the pool's unsubscribe handshake.

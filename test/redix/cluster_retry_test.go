@@ -20,14 +20,14 @@ import (
 func testSlotMigration(t *testing.T, ports []string) {
 	const key = "{moving-slot}:order"
 	slot := Slot(key)
-	cluster, err := DialCluster(ports, DialReadTimeout(2*time.Second), DialWriteTimeout(2*time.Second), DialPoolLimit(4, false))
+	cluster, err := DialCluster(ports, WithReadTimeout(2*time.Second), WithWriteTimeout(2*time.Second), WithMaxActive(4, false))
 	check.Require.NoError(t, err)
 	defer cluster.Close()
 	source := cluster.mapping[slot][0]
 	nodes := make(map[string]_ConnWithCtx)
 	var target string
 	for _, addr := range cluster.getNodeAddrs(false) {
-		node, err := dial("tcp", addr, DialReadTimeout(2*time.Second))
+		node, err := dial("tcp", addr, WithReadTimeout(2*time.Second))
 		check.Require.NoError(t, err)
 		defer func() { _ = node.Close() }()
 		nodes[addr] = node
@@ -36,9 +36,9 @@ func testSlotMigration(t *testing.T, ports []string) {
 		}
 	}
 	src, dest := nodes[source], nodes[target]
-	srcID, _, err := receivedRes(src.Do("CLUSTER", "MYID")).Get[string]()
+	srcID, _, err := newBaseRes(src.Do("CLUSTER", "MYID")).Get[string]()
 	check.Require.NoError(t, err)
-	destID, _, err := receivedRes(dest.Do("CLUSTER", "MYID")).Get[string]()
+	destID, _, err := newBaseRes(dest.Do("CLUSTER", "MYID")).Get[string]()
 	check.Require.NoError(t, err)
 	_, err = dest.Do("CLUSTER", "SETSLOT", slot, "IMPORTING", srcID)
 	check.Require.NoError(t, err)
@@ -126,8 +126,8 @@ func TestCancelClusterRetryDelay(t *testing.T) {
 	})
 }
 
-func createAskTestPool(addr string, opts ...DialOption) (*Pool, error) {
-	return &Pool{MaxActive: 1, MaxIdle: 1, Wait: true, dialFunc: func(ctx context.Context) (_ConnWithCtx, error) {
+func createAskTestPool(addr string, opts ...Option) (*Pool, error) {
+	return &Pool{maxActive: 1, maxIdle: 1, wait: true, dialFunc: func(ctx context.Context) (_ConnWithCtx, error) {
 		return dialWithCtx(ctx, "tcp", addr, opts...)
 	}}, nil
 }
@@ -165,13 +165,13 @@ func testClusterStreamRetriesInitialMoved(t *testing.T, cursorID string) {
 	})
 	defer source.Close()
 
-	cluster, err := DialCluster([]string{source.Addr}, DialProtocol(RESP2))
+	cluster, err := DialCluster([]string{source.Addr}, WithProtocol(RESP2))
 	check.Require.NoError(t, err)
 	defer cluster.Close()
 	// Let the MOVED refresh finish before closing either mock server.
 	refreshed := make(chan error, 1)
-	cluster.LayoutRefresh = func(_, _ [HashSlots][]string) { refreshed <- nil }
-	cluster.BgError = func(_ BgErrorSrc, err error) { refreshed <- err }
+	cluster.layoutRefresh = func(_, _ [HashSlots][]string) { refreshed <- nil }
+	cluster.bgError = func(_ BgErrorSrc, err error) { refreshed <- err }
 	conn, err := cluster.GetConn()
 	check.Require.NoError(t, err)
 	defer conn.Close()
@@ -227,9 +227,9 @@ func TestRetryConnAsk(t *testing.T) {
 	defer s.Close()
 
 	c := &Cluster{
-		StartupNodes: []string{s.Addr},
-		DialOpt:      []DialOption{DialProtocol(RESP2)},
-		CreatePool:   createAskTestPool,
+		startupNodes: []string{s.Addr},
+		opts:      []Option{WithProtocol(RESP2)},
+		createPool:   createAskTestPool,
 	}
 	defer func() { _ = c.Close() }()
 	check.Require.NoError(t, c.Refresh(), "Refresh")
@@ -305,9 +305,9 @@ func TestRetryConnAskDistinctServers(t *testing.T) {
 	defer s2.Close()
 
 	c := &Cluster{
-		StartupNodes: []string{s1.Addr},
-		DialOpt:      []DialOption{DialProtocol(RESP2)},
-		CreatePool:   createAskTestPool,
+		startupNodes: []string{s1.Addr},
+		opts:      []Option{WithProtocol(RESP2)},
+		createPool:   createAskTestPool,
 	}
 	defer func() { _ = c.Close() }()
 	check.Require.NoError(t, c.Refresh(), "Refresh")
@@ -392,9 +392,9 @@ func TestRetryConnAskDiscardsCanceledTarget(t *testing.T) {
 		cancel()
 		return _NullData, nil
 	}}
-	pool := &Pool{MaxIdle: 1, dialFunc: func(context.Context) (_ConnWithCtx, error) { return target, nil }}
+	pool := &Pool{maxIdle: 1, dialFunc: func(context.Context) (_ConnWithCtx, error) { return target, nil }}
 	cluster := &Cluster{
-		CreatePool: func(addr string, _ ...DialOption) (*Pool, error) {
+		createPool: func(addr string, _ ...Option) (*Pool, error) {
 			check.Require.Equal(t, targetAddr, addr)
 			return pool, nil
 		},
@@ -438,8 +438,8 @@ func TestRetryConnTryAgain(t *testing.T) {
 	defer s.Close()
 
 	c := &Cluster{
-		StartupNodes: []string{s.Addr},
-		DialOpt:      []DialOption{DialProtocol(RESP2)},
+		startupNodes: []string{s.Addr},
+		opts:      []Option{WithProtocol(RESP2)},
 	}
 	defer func() { _ = c.Close() }()
 	check.Require.NoError(t, c.Refresh(), "Refresh")
@@ -464,8 +464,8 @@ func TestRetryConnTryAgain(t *testing.T) {
 
 func testRetryConnTooManyAttempts(t *testing.T, ports []string) {
 	c := &Cluster{
-		StartupNodes: ports,
-		DialOpt:      []DialOption{DialConnectTimeout(2 * time.Second)},
+		startupNodes: ports,
+		opts:      []Option{WithConnectTimeout(2 * time.Second)},
 	}
 	defer func() { _ = c.Close() }()
 
@@ -487,8 +487,8 @@ func testRetryConnTooManyAttempts(t *testing.T, ports []string) {
 
 func testRetryConnMoved(t *testing.T, ports []string) {
 	c := &Cluster{
-		StartupNodes: ports,
-		DialOpt:      []DialOption{DialConnectTimeout(2 * time.Second)},
+		startupNodes: ports,
+		opts:      []Option{WithConnectTimeout(2 * time.Second)},
 	}
 	defer func() { _ = c.Close() }()
 
@@ -547,10 +547,10 @@ func testRetryConnTriggerRefreshes(t *testing.T, ports []string) {
 	var count int64
 	done := make(chan bool, 1)
 	c := &Cluster{
-		StartupNodes: []string{ports[0]},
-		DialOpt:      []DialOption{DialConnectTimeout(2 * time.Second)},
-		CreatePool:   createPool,
-		LayoutRefresh: func(old, new [HashSlots][]string) {
+		startupNodes: []string{ports[0]},
+		opts:      []Option{WithConnectTimeout(2 * time.Second)},
+		createPool:   createPool,
+		layoutRefresh: func(old, new [HashSlots][]string) {
 			atomic.AddInt64(&count, 1)
 			select {
 			case done <- true:

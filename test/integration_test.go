@@ -34,17 +34,17 @@ func integrationPool(t testing.TB, protocol redix.Protocol) *redix.Pool {
 	check.Require.True(t, username != "", prefix+"USERNAME")
 	check.Require.True(t, password != "", prefix+"PASSWORD")
 
-	options := []redix.DialOption{
-		redix.DialUsername(username),
-		redix.DialPassword(password),
-		redix.DialConnectTimeout(_IntegrationTimeout),
-		redix.DialReadTimeout(_IntegrationTimeout),
-		redix.DialWriteTimeout(_IntegrationTimeout),
+	options := []redix.Option{
+		redix.WithUsername(username),
+		redix.WithPassword(password),
+		redix.WithConnectTimeout(_IntegrationTimeout),
+		redix.WithReadTimeout(_IntegrationTimeout),
+		redix.WithWriteTimeout(_IntegrationTimeout),
 	}
 	if protocol == redix.RESP2 {
-		options = append(options, redix.DialProtocol(redix.RESP2))
+		options = append(options, redix.WithProtocol(redix.RESP2))
 	}
-	pool, err := redix.DialPool("tcp", "127.0.0.1:6379", options...)
+	pool, err := redix.DialPool("127.0.0.1:6379", options...)
 	check.Require.NoError(t, err)
 	t.Cleanup(func() { check.Require.NoError(t, pool.Close()) })
 	return pool

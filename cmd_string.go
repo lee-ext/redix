@@ -15,7 +15,7 @@ type CmdSet struct {
 }
 
 // Set prepares a SET command for key and value.
-func (_CmdAPI) Set(key string, value any) CmdSet {
+func (CmdAPI) Set(key string, value any) CmdSet {
 	return CmdSet{key: key, value: value}
 }
 
@@ -85,42 +85,42 @@ func (s CmdSet) Send(conn Conn) error {
 type CmdGet struct{ _BulkCmd[OneRes, _KeyArg] }
 
 // Get prepares GET.
-func (_CmdAPI) Get(key string) CmdGet {
+func (CmdAPI) Get(key string) CmdGet {
 	return CmdGet{withWriteTo(newKeyCmd[OneRes]("GET", key))}
 }
 
 // CmdGetDel prepares GETDEL.
 type CmdGetDel struct{ _BulkCmd[OneRes, _KeyArg] }
 
-func (_CmdAPI) GetDel(key string) CmdGetDel {
+func (CmdAPI) GetDel(key string) CmdGetDel {
 	return CmdGetDel{withWriteTo(newKeyCmd[OneRes]("GETDEL", key))}
 }
 
 // CmdGetEx prepares GETEX.
 type CmdGetEx struct{ _BulkCmd[OneRes, _AnyArgs] }
 
-func (_CmdAPI) GetEx(key string, options ...any) CmdGetEx {
+func (CmdAPI) GetEx(key string, options ...any) CmdGetEx {
 	return CmdGetEx{withWriteTo(newAnyCmd[OneRes]("GETEX", concatArgs([]any{key}, options)...))}
 }
 
 // CmdMGet prepares MGET.
 type CmdMGet struct{ _StrCmd[MGetRes] }
 
-func (_CmdAPI) MGet(keys ...string) CmdMGet {
+func (CmdAPI) MGet(keys ...string) CmdMGet {
 	return CmdMGet{newStrCmd[MGetRes]("MGET", keys)}
 }
 
 // CmdMSet prepares MSET.
 type CmdMSet struct{ _AnyCmd[OneRes] }
 
-func (_CmdAPI) MSet(pairs ...any) CmdMSet {
+func (CmdAPI) MSet(pairs ...any) CmdMSet {
 	return CmdMSet{newAnyCmd[OneRes]("MSET", slices.Clone(pairs)...)}
 }
 
 // CmdMSetNX prepares MSETNX.
 type CmdMSetNX struct{ _AnyCmd[OneRes] }
 
-func (_CmdAPI) MSetNX(pairs ...any) CmdMSetNX {
+func (CmdAPI) MSetNX(pairs ...any) CmdMSetNX {
 	return CmdMSetNX{newAnyCmd[OneRes]("MSETNX", slices.Clone(pairs)...)}
 }
 
@@ -135,7 +135,7 @@ type CmdMSetEx struct {
 
 // MSetEx accepts alternating keys and values and calculates numkeys from the pairs.
 // It requires Valkey 9.1+ or Redis 8.4+.
-func (_CmdAPI) MSetEx(pairs ...any) CmdMSetEx {
+func (CmdAPI) MSetEx(pairs ...any) CmdMSetEx {
 	return CmdMSetEx{pairs: slices.Clone(pairs)}
 }
 
@@ -213,62 +213,62 @@ func (c CmdMSetEx) Send(conn Conn) error {
 // CmdIncr prepares INCR.
 type CmdIncr struct{ _KeyCmd[OneRes] }
 
-func (_CmdAPI) Incr(key string) CmdIncr {
+func (CmdAPI) Incr(key string) CmdIncr {
 	return CmdIncr{newKeyCmd[OneRes]("INCR", key)}
 }
 
 // CmdIncrBy prepares INCRBY.
 type CmdIncrBy struct{ _AnyCmd[OneRes] }
 
-func (_CmdAPI) IncrBy(key string, amount int64) CmdIncrBy {
+func (CmdAPI) IncrBy(key string, amount int64) CmdIncrBy {
 	return CmdIncrBy{newAnyCmd[OneRes]("INCRBY", key, amount)}
 }
 
 // CmdIncrByFloat prepares INCRBYFLOAT.
 type CmdIncrByFloat struct{ _AnyCmd[OneRes] }
 
-func (_CmdAPI) IncrByFloat(key string, amount float64) CmdIncrByFloat {
+func (CmdAPI) IncrByFloat(key string, amount float64) CmdIncrByFloat {
 	return CmdIncrByFloat{newAnyCmd[OneRes]("INCRBYFLOAT", key, amount)}
 }
 
 // CmdDecr prepares DECR.
 type CmdDecr struct{ _KeyCmd[OneRes] }
 
-func (_CmdAPI) Decr(key string) CmdDecr {
+func (CmdAPI) Decr(key string) CmdDecr {
 	return CmdDecr{newKeyCmd[OneRes]("DECR", key)}
 }
 
 // CmdDecrBy prepares DECRBY.
 type CmdDecrBy struct{ _AnyCmd[OneRes] }
 
-func (_CmdAPI) DecrBy(key string, amount int64) CmdDecrBy {
+func (CmdAPI) DecrBy(key string, amount int64) CmdDecrBy {
 	return CmdDecrBy{newAnyCmd[OneRes]("DECRBY", key, amount)}
 }
 
 // CmdAppend prepares APPEND.
 type CmdAppend struct{ _AnyCmd[OneRes] }
 
-func (_CmdAPI) Append(key string, value any) CmdAppend {
+func (CmdAPI) Append(key string, value any) CmdAppend {
 	return CmdAppend{newAnyCmd[OneRes]("APPEND", key, value)}
 }
 
 // CmdStrLen prepares STRLEN.
 type CmdStrLen struct{ _KeyCmd[OneRes] }
 
-func (_CmdAPI) StrLen(key string) CmdStrLen {
+func (CmdAPI) StrLen(key string) CmdStrLen {
 	return CmdStrLen{newKeyCmd[OneRes]("STRLEN", key)}
 }
 
 // CmdGetRange prepares GETRANGE.
 type CmdGetRange struct{ _BulkCmd[OneRes, _AnyArgs] }
 
-func (_CmdAPI) GetRange(key string, start, stop int64) CmdGetRange {
+func (CmdAPI) GetRange(key string, start, stop int64) CmdGetRange {
 	return CmdGetRange{withWriteTo(newAnyCmd[OneRes]("GETRANGE", key, start, stop))}
 }
 
 // CmdSetRange prepares SETRANGE.
 type CmdSetRange struct{ _AnyCmd[OneRes] }
 
-func (_CmdAPI) SetRange(key string, offset int64, value any) CmdSetRange {
+func (CmdAPI) SetRange(key string, offset int64, value any) CmdSetRange {
 	return CmdSetRange{newAnyCmd[OneRes]("SETRANGE", key, offset, value)}
 }

@@ -15,7 +15,7 @@ import (
 
 func mockConn(t *testing.T, addr string) redix.Conn {
 	t.Helper()
-	pool, err := redix.DialPool("tcp", addr, redix.DialProtocol(redix.RESP2), redix.DialReadTimeout(_IntegrationTimeout))
+	pool, err := redix.DialPool(addr, redix.WithProtocol(redix.RESP2), redix.WithReadTimeout(_IntegrationTimeout))
 	check.Require.NoError(t, err)
 	t.Cleanup(func() { check.Require.NoError(t, pool.Close()) })
 	conn, err := pool.GetConn()
@@ -608,16 +608,19 @@ func TestCommandBuilderReplies(t *testing.T) {
 				check.Require.EqualValues(t, 1, added)
 				geoSearchRes := redix.Cmd.GeoSearch(geo, "FROMMEMBER", "Palermo", "BYRADIUS", 1, "km").
 					WithCoord().WithHash().WithDist().Exec(conn)
-				rows, err := geoSearchRes.MGetT4[string, float64, int64, redix.GeoPos]()
+				rows, present, err := geoSearchRes.MGetT4[string, float64, int64, redix.Value]()
 				check.Require.NoError(t, err)
 				check.Require.Equal(t, 1, len(rows))
-				check.Require.Equal(t, [4]bool{true, true, true, true}, rows[0].V1)
-				row := rows[0].V0
+				check.Require.Equal(t, [4]bool{true, true, true, true}, present[0])
+				row := rows[0]
 				check.Require.Equal(t, "Palermo", row.V0)
 				check.Require.InDelta(t, 0, row.V1, 0.001)
 				check.Require.True(t, row.V2 > 0, "expected a positive value")
-				check.Require.InDelta(t, 13.361389, row.V3.Lng, 0.00001)
-				check.Require.InDelta(t, 38.115556, row.V3.Lat, 0.00001)
+				pos, posOK, err := row.V3.GetGeoPos()
+				check.Require.NoError(t, err)
+				check.Require.True(t, posOK)
+				check.Require.InDelta(t, 13.361389, pos.Lng, 0.00001)
+				check.Require.InDelta(t, 38.115556, pos.Lat, 0.00001)
 			})
 
 			t.Run("stream batches", func(t *testing.T) {

@@ -16,13 +16,15 @@ package redix
 
 import (
 	"context"
+	"encoding/json/v2"
 	"fmt"
 )
 
-type _PubSubAPI struct{}
+// PubSubAPI starts subscriptions on a dedicated connection.
+type PubSubAPI struct{}
 
 // PubSub starts subscriptions on a dedicated connection.
-var PubSub _PubSubAPI
+var PubSub PubSubAPI
 
 // PubSubReceiver receives events on the connection borrowed by the caller.
 // Use one reader and one writer. Close the original Conn after both stop.
@@ -32,36 +34,39 @@ type PubSubReceiver struct {
 }
 
 // Subscribe subscribes to channels and returns their receiver.
-func (api _PubSubAPI) Subscribe(conn Conn, channels ...string) (*PubSubReceiver, error) {
+func (api PubSubAPI) Subscribe(conn Conn, channels ...string) (*PubSubReceiver, error) {
 	return api.SubscribeWithCtx(baseCtx(), conn, channels...)
 }
 
 // SubscribeWithCtx subscribes to channels and uses ctx for the subscription.
-func (_PubSubAPI) SubscribeWithCtx(ctx context.Context, conn Conn, channels ...string) (*PubSubReceiver, error) {
+func (PubSubAPI) SubscribeWithCtx(ctx context.Context, conn Conn, channels ...string) (*PubSubReceiver, error) {
 	return openPubSub(ctx, conn, "SUBSCRIBE", channels)
 }
 
 // PSubscribe subscribes to patterns and returns their receiver.
-func (api _PubSubAPI) PSubscribe(conn Conn, patterns ...string) (*PubSubReceiver, error) {
+func (api PubSubAPI) PSubscribe(conn Conn, patterns ...string) (*PubSubReceiver, error) {
 	return api.PSubscribeWithCtx(baseCtx(), conn, patterns...)
 }
 
 // PSubscribeWithCtx subscribes to patterns and uses ctx for the subscription.
-func (_PubSubAPI) PSubscribeWithCtx(ctx context.Context, conn Conn, patterns ...string) (*PubSubReceiver, error) {
+func (PubSubAPI) PSubscribeWithCtx(ctx context.Context, conn Conn, patterns ...string) (*PubSubReceiver, error) {
 	return openPubSub(ctx, conn, "PSUBSCRIBE", patterns)
 }
 
 // SSubscribe subscribes to shard channels and returns their receiver.
-func (api _PubSubAPI) SSubscribe(conn Conn, channels ...string) (*PubSubReceiver, error) {
+func (api PubSubAPI) SSubscribe(conn Conn, channels ...string) (*PubSubReceiver, error) {
 	return api.SSubscribeWithCtx(baseCtx(), conn, channels...)
 }
 
 // SSubscribeWithCtx subscribes to shard channels and uses ctx for the subscription.
-func (_PubSubAPI) SSubscribeWithCtx(ctx context.Context, conn Conn, channels ...string) (*PubSubReceiver, error) {
+func (PubSubAPI) SSubscribeWithCtx(ctx context.Context, conn Conn, channels ...string) (*PubSubReceiver, error) {
 	return openPubSub(ctx, conn, "SSUBSCRIBE", channels)
 }
 
 func openPubSub(ctx context.Context, conn Conn, cmd string, channels []string) (*PubSubReceiver, error) {
+	if ctx == nil {
+		ctx = baseCtx()
+	}
 	p := &PubSubReceiver{conn: conn, ctx: ctx}
 	if err := p.send(cmd, channels); err != nil {
 		return nil, err
@@ -95,6 +100,20 @@ func (m PubSubMsg) Get[T RedisType]() (T, error) {
 		return *new(T), ErrResultRead
 	}
 	return convertPayload[T](m.data)
+}
+
+// GetJSON decodes the JSON payload into T using encoding/json/v2 without
+// consuming the message. GetJSON returns ErrResultRead after Take.
+// Concurrent use is safe.
+func (m PubSubMsg) GetJSON[T any](opts ...json.Options) (T, error) {
+	var result T
+	if m.taken {
+		return result, ErrResultRead
+	}
+	if err := json.Unmarshal(m.data, &result, opts...); err != nil {
+		return *new(T), fmt.Errorf("redix: decode JSON: %w", err)
+	}
+	return result, nil
 }
 
 // Take consumes the payload and transfers it as a string or writable byte
@@ -238,7 +257,7 @@ func decodePubSubEvent(reply Value) (PubSubEvent, error) {
 		}
 		// The reply owns its bytes. Keep the payload alive without copying it.
 		msg.data, err = field.toBytesView()
-		if err != nil && err != ErrNil {
+		if err != nil && err != _ErrNil {
 			return nil, err
 		}
 		return msg, nil
@@ -270,7 +289,7 @@ func pubSubField[T RedisType](fields _ArrayView, index int) (T, error) {
 		return zero, fmt.Errorf("redix: missing pubsub field %d", index)
 	}
 	value, err := getConvFunc[T]()(field)
-	if err == ErrNil {
+	if err == _ErrNil {
 		return zero, nil
 	}
 	return value, err

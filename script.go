@@ -22,10 +22,11 @@ import (
 	"slices"
 )
 
-type _ScriptAPI struct{}
+// ScriptAPI builds Redis scripts.
+type ScriptAPI struct{}
 
 // Script builds Redis scripts.
-var Script _ScriptAPI
+var Script ScriptAPI
 
 // LuaScript holds the source, hash and key count of a Redis Lua script.
 // Concurrent use is safe.
@@ -39,7 +40,7 @@ var _ErrNilScript = errors.New("redix: nil script")
 
 // Lua creates a script. If keyCount is negative, pass the key count before the
 // keys and arguments when executing or sending the script.
-func (_ScriptAPI) Lua(src string, keyCount int) *LuaScript {
+func (ScriptAPI) Lua(src string, keyCount int) *LuaScript {
 	hash := sha1.Sum([]byte(src))
 	return &LuaScript{keyCount: keyCount, src: src, hash: hex.EncodeToString(hash[:])}
 }

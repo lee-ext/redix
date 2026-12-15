@@ -133,7 +133,7 @@ func TestPoolReportsDiscardError(t *testing.T) {
 func TestErrHandlerSkipsReturnedIOError(t *testing.T) {
 	output := captureLogs(t, slog.LevelError)
 	SetErrHandler(func(err error) { t.Errorf("unexpected error callback: %v", err) })
-	pool := newDialPool("tcp", "", DialProtocol(RESP2), dialTestConn("", io.Discard))
+	pool := newDialPool("", WithProtocol(RESP2), dialTestConn("", io.Discard))
 	t.Cleanup(func() { check.Require.NoError(t, pool.Close()) })
 	res := Cmd.Raw("GET", "key").Exec(pool)
 	check.Require.ErrorIs(t, res.Err(), io.EOF)
@@ -143,7 +143,7 @@ func TestErrHandlerSkipsReturnedIOError(t *testing.T) {
 
 func TestLoggerReportsDrainErrorOnce(t *testing.T) {
 	output := captureLogs(t, slog.LevelError)
-	pool := newDialPool("tcp", "", DialProtocol(RESP2), dialTestConn("", io.Discard))
+	pool := newDialPool("", WithProtocol(RESP2), dialTestConn("", io.Discard))
 	t.Cleanup(func() { check.Require.NoError(t, pool.Close()) })
 	conn, err := pool.GetConn()
 	check.Require.NoError(t, err)
@@ -157,8 +157,8 @@ func TestDebugLevelAndCommandPrivacy(t *testing.T) {
 	var level slog.LevelVar
 	output := captureLogs(t, &level)
 	exec := func() {
-		pool, err := DialPool("tcp", "localhost:6379", DialProtocol(RESP2),
-			DialUsername("secret-user"), DialPassword("secret-password"),
+		pool, err := DialPool("localhost:6379", WithProtocol(RESP2),
+			WithUsername("secret-user"), WithPassword("secret-password"),
 			dialTestConn("+OK\r\n-NOSCRIPT secret-error\r\n+secret-result\r\n", io.Discard))
 		check.Require.NoError(t, err)
 		defer func() { check.Require.NoError(t, pool.Close()) }()
@@ -185,19 +185,19 @@ func TestDebugPoolDiscard(t *testing.T) {
 	for _, reason := range []string{"idle_timeout", "max_lifetime", "health_check", "max_idle"} {
 		t.Run(reason, func(t *testing.T) {
 			output := captureLogs(t, slog.LevelDebug)
-			pool := &Pool{MaxIdle: 1, dialFunc: func(context.Context) (_ConnWithCtx, error) {
+			pool := &Pool{maxIdle: 1, dialFunc: func(context.Context) (_ConnWithCtx, error) {
 				return _ExecutorBenchConn{}, nil
 			}}
 			t.Cleanup(func() { check.Require.NoError(t, pool.Close()) })
 			switch reason {
 			case "idle_timeout":
-				pool.IdleTimeout = time.Minute
+				pool.idleTimeout = time.Minute
 			case "max_lifetime":
-				pool.MaxConnLifetime = time.Minute
+				pool.maxConnLifetime = time.Minute
 			case "health_check":
-				pool.TestOnBorrow = func(Conn, time.Time) error { return errors.New("rejected") }
+				pool.testOnBorrow = func(context.Context, Conn, time.Time) error { return errors.New("rejected") }
 			case "max_idle":
-				pool.MaxIdle = 0
+				pool.maxIdle = 0
 			}
 			getPoolConn(pool).Close()
 			if pc := pool.idle.front; pc != nil {
@@ -243,7 +243,7 @@ func TestClusterErrHandler(t *testing.T) {
 	check.Require.Equal(t, "redix: cluster retry cleanup failed: "+io.ErrClosedPipe.Error(), reported[1].Error())
 
 	calls := 0
-	cluster.BgError = func(source BgErrorSrc, err error) {
+	cluster.bgError = func(source BgErrorSrc, err error) {
 		calls++
 		check.Require.Equal(t, ClusterRefresh, source)
 		check.Require.True(t, err == io.EOF)
@@ -297,13 +297,13 @@ func BenchmarkDisabledDebug(b *testing.B) {
 func TestClusterDiscardsConnectionOnModeError(t *testing.T) {
 	modeErr := Error("ERR mode failed")
 	p := &Pool{
-		MaxIdle: 1,
+		maxIdle: 1,
 		dialFunc: func(context.Context) (_ConnWithCtx, error) {
 			return _CleanupTestConn{do: func(string) (any, error) { return nil, modeErr }}, nil
 		},
 	}
 	t.Cleanup(func() { check.Require.NoError(t, p.Close()) })
-	cluster := &Cluster{CreatePool: func(string, ...DialOption) (*Pool, error) { return p, nil }}
+	cluster := &Cluster{createPool: func(string, ...Option) (*Pool, error) { return p, nil }}
 	conn, err := cluster.getNodeConn(baseCtx(), "host:6379", true)
 	check.Require.ErrorIs(t, err, modeErr)
 	check.Require.Nil(t, conn)

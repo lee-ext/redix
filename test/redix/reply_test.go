@@ -44,7 +44,7 @@ var _ReplyTests = []struct {
 	{
 		"values(nil)",
 		ve(valuesReply(nil)),
-		ve([]any(nil), ErrNil),
+		ve([]any(nil), _ErrNil),
 	},
 	{
 		"float64(1.0)",
@@ -54,7 +54,7 @@ var _ReplyTests = []struct {
 	{
 		"float64(nil)",
 		ve(float64Reply(nil)),
-		ve(float64(0.0), ErrNil),
+		ve(float64(0.0), _ErrNil),
 	},
 }
 

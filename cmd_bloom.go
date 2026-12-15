@@ -5,7 +5,7 @@ type CmdBFReserve struct{ _AnyCmd[OneRes] }
 
 // BFReserve creates a Bloom filter with a target false-positive rate and an
 // initial capacity. This API is experimental.
-func (_CmdAPI) BFReserve(key string, errorRate float64, capacity int64, options ...any) CmdBFReserve {
+func (CmdAPI) BFReserve(key string, errorRate float64, capacity int64, options ...any) CmdBFReserve {
 	return CmdBFReserve{newAnyCmd[OneRes]("BF.RESERVE", concatArgs([]any{key, errorRate, capacity}, options)...)}
 }
 
@@ -13,7 +13,7 @@ func (_CmdAPI) BFReserve(key string, errorRate float64, capacity int64, options 
 type CmdBFAdd struct{ _AnyCmd[OneRes] }
 
 // BFAdd adds an item to a Bloom filter. This API is experimental.
-func (_CmdAPI) BFAdd(key string, item any) CmdBFAdd {
+func (CmdAPI) BFAdd(key string, item any) CmdBFAdd {
 	return CmdBFAdd{newAnyCmd[OneRes]("BF.ADD", key, item)}
 }
 
@@ -22,7 +22,7 @@ type CmdBFExists struct{ _AnyCmd[OneRes] }
 
 // BFExists checks whether an item might be in a Bloom filter.
 // This API is experimental.
-func (_CmdAPI) BFExists(key string, item any) CmdBFExists {
+func (CmdAPI) BFExists(key string, item any) CmdBFExists {
 	return CmdBFExists{newAnyCmd[OneRes]("BF.EXISTS", key, item)}
 }
 
@@ -31,7 +31,7 @@ type CmdBFMAdd struct{ _AnyCmd[MGetRes] }
 
 // BFMAdd adds items to a Bloom filter and returns a reply per item.
 // This API is experimental.
-func (_CmdAPI) BFMAdd(key string, items ...any) CmdBFMAdd {
+func (CmdAPI) BFMAdd(key string, items ...any) CmdBFMAdd {
 	return CmdBFMAdd{newAnyCmd[MGetRes]("BF.MADD", concatArgs([]any{key}, items)...)}
 }
 
@@ -40,6 +40,6 @@ type CmdBFMExists struct{ _AnyCmd[MGetRes] }
 
 // BFMExists checks whether each item might be in a Bloom filter.
 // This API is experimental.
-func (_CmdAPI) BFMExists(key string, items ...any) CmdBFMExists {
+func (CmdAPI) BFMExists(key string, items ...any) CmdBFMExists {
 	return CmdBFMExists{newAnyCmd[MGetRes]("BF.MEXISTS", concatArgs([]any{key}, items)...)}
 }

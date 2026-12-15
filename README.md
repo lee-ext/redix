@@ -1,6 +1,6 @@
 # redix
 
-redix is a Go 1.27+ Redis and Valkey client. The `redix` package provides generic query methods for standalone and cluster connections.
+redix is a Go 1.27+ Redis and Valkey client. The `redix` package provides generic query methods and `encoding/json/v2` codecs for standalone and cluster connections.
 
 The `redix` package also provides connection pooling, pipelining, transactions, Pub/Sub, and Lua script helpers.
 
@@ -23,15 +23,14 @@ import (
 )
 
 func main() {
-	pool, err := redix.DialPool("tcp", "127.0.0.1:6379")
+	pool, err := redix.DialPool("127.0.0.1:6379")
 	if err != nil {
 		log.Print(err)
 		return
 	}
 	defer pool.Close()
 
-	result := redix.Cmd.Get("user:42:name").Exec(pool)
-	name, present, err := result.Get[string]()
+	name, present, err := redix.Cmd.Get("user:42:name").Exec(pool).Get[string]()
 	if err != nil {
 		log.Print(err)
 		return
@@ -42,28 +41,35 @@ func main() {
 }
 ```
 
-Share a `*Pool` or `*Cluster` across goroutines. Both implement `redix.Executor`. Each `Exec(pool)` or `ExecWithCtx(ctx, cluster)` borrows and returns its own connection. Decode the reply after the call returns.
+Share a `*Pool` or `*Cluster` across goroutines. Both implement `redix.Executor`. Each `Exec(pool)` or `ExecWithCtx(ctx, cluster)` borrows and returns its own connection. Read-only decoders use value receivers, so you can chain `.Get[T]()`, `.MGet[T]()`, `.GetMap[K, V]()`, or `.GetJSON[T]()` directly after `Exec` or `ExecWithCtx`.
 
-`DialPool` and default cluster node pools keep up to `min(4 * GOMAXPROCS, 32)` idle connections per pool. Connections open on demand. For recurring bursts, set `pool.MaxIdle` to the number of connections you want to retain between bursts.
+`DialPool` and default cluster node pools keep up to `min(4 * GOMAXPROCS, 32)` idle connections per pool. Connections open on demand and expire after one minute of inactivity. Pass `redix.WithMaxIdle(n)` and `redix.WithIdleTimeout(d)` to customize retention.
 
 Use `redix.Tx.Batch(...).Exec(pool)` for a transaction with a fixed list of commands. For `WATCH`, manual transactions, pipelines, Pub/Sub, Stream receivers, or commands that change connection state such as `SELECT`, borrow a `redix.Conn`. Both `Pool` and `Cluster` provide `GetConn()` and `GetConnWithCtx(ctx)`. After checking the error, defer `conn.Close()`. A borrowed connection also implements `Executor` and stays with its caller across commands.
 
-Connections negotiate RESP3 with `HELLO 3` by default. Pass `redix.DialProtocol(redix.RESP2)` to `DialPool` or `DialCluster` to use RESP2. The RESP3 handshake can also send authentication and the client name. [HELLO](https://redis.io/docs/latest/commands/hello/)
+Connections negotiate RESP3 with `HELLO 3` by default. Pass `redix.WithProtocol(redix.RESP2)` to `DialPool` or `DialCluster` to use RESP2. The RESP3 handshake can also send authentication and the client name. [HELLO](https://redis.io/docs/latest/commands/hello/)
 
-## Connection limits and timeouts
+## Connection limits, TLS, and options
 
-By default, pools have no active connection limit and reads and writes have no timeout. For short requests, choose limits based on your Redis connection budget and latency requirements. For example, pass these options to `DialPool` or `DialCluster` with `opts...`.
+By default, pools have no active connection limit and reads and writes have no timeout. Configure pools and clusters with `redix.Option` values passed to `DialPool` / `DialPoolWithCtx` or `DialCluster` / `DialClusterWithCtx`.
 
 ```go
-opts := []redix.DialOption{
-	redix.DialPoolLimit(64, false),
-	redix.DialConnectTimeout(2 * time.Second),
-	redix.DialReadTimeout(time.Second),
-	redix.DialWriteTimeout(time.Second),
+opts := []redix.Option{
+	redix.WithMaxActive(64, false),
+	redix.WithMaxIdle(32),
+	redix.WithIdleTimeout(2 * time.Minute),
+	redix.WithConnectTimeout(2 * time.Second),
+	redix.WithReadTimeout(time.Second),
+	redix.WithWriteTimeout(time.Second),
+	redix.WithAuth("default", "secret"),
+	redix.WithTLSConfig(&tls.Config{MinVersion: tls.VersionTLS12}), // non-nil config enables TLS automatically
 }
+pool, err := redix.DialPool("127.0.0.1:6379", opts...)
 ```
 
-The limit counts idle and borrowed connections **per node**. With `wait=false`, a full pool returns `redix.ErrPoolExhausted`. With `wait=true`, use a context deadline when borrowing or executing commands. Set `Cluster.PoolWaitTime` to bound each node acquisition, including background refreshes. For blocking reads and subscriptions, use a separate pool with a read timeout that accommodates the expected wait.
+The limit counts idle and borrowed connections **per node**. With `wait=false`, a full pool returns `redix.ErrPoolExhausted`. With `wait=true`, use a context deadline when borrowing or executing commands. Pass `redix.WithPoolWaitTime(d)` to `DialCluster` to bound each node acquisition, including background refreshes. For blocking reads and subscriptions, use a separate pool with a read timeout that accommodates the expected wait.
+
+Additional pool and cluster options include `WithNetwork`, `WithMaxConnLifetime`, `WithTestOnBorrow`, `WithErrHandler`, `WithCreatePool`, `WithBgError`, `WithLayoutRefresh`, `WithDialFunc`, `WithDatabase`, `WithClientName`, and `WithTLSHandshakeTimeout`.
 
 ## Command builders
 
@@ -77,14 +83,9 @@ if err != nil {
 }
 defer conn.Close()
 
-setResult := redix.Cmd.Set("user:42:name", "Ada").NX().PX(10_000).Exec(conn)
-status, written, err := setResult.Get[string]()
-
-namesResult := redix.Cmd.MGet("user:42:name", "user:43:name").Exec(conn)
-names, present, err := namesResult.MGet[string]()
-
-fieldsResult := redix.Cmd.HGetAll("user:42").Exec(conn)
-fields, err := fieldsResult.GetMap[string, string]()
+status, written, err := redix.Cmd.Set("user:42:name", "Ada").NX().PX(10_000).Exec(conn).Get[string]()
+names, present, err := redix.Cmd.MGet("user:42:name", "user:43:name").Exec(conn).MGet[string]()
+fields, err := redix.Cmd.HGetAll("user:42").Exec(conn).GetMap[string, string]()
 ```
 
 `written` is false when `SET NX` returns a null reply. `MGet` returns one presence flag per requested key. With `HGetAll`, use `GetMap` for a Go map or `MGetT2` for key-value pairs in reply order. Both methods support RESP2 and RESP3. Use `redix.Cmd.Raw(...).Exec(conn)` for a raw command with the full `BaseRes` API.
@@ -107,15 +108,35 @@ The [`Cmd` documentation](cmd.go) lists replacements for deprecated commands.
 `Cmd.MSetEx` writes multiple keys atomically with an optional shared expiration. It calculates the key count from alternating keys and values. It requires Valkey 9.1+ or Redis 8.4+. For writes conditional on all keys being absent on earlier servers, use `Cmd.MSetNX`. [Valkey MSETEX](https://valkey.io/commands/msetex/) · [Redis MSETEX](https://redis.io/docs/latest/commands/msetex/)
 
 ```go
-result := redix.Cmd.MSetEx(firstKey, "Ada", secondKey, "Grace").NX().PX(60_000).Exec(conn)
-written, present, err := result.Get[int64]() // 1 when written, 0 when the condition failed
+written, present, err := redix.Cmd.MSetEx(firstKey, "Ada", secondKey, "Grace").NX().PX(60_000).Exec(conn).Get[int]()
+```
+
+## JSON (`encoding/json/v2`)
+
+`redix` integrates `encoding/json/v2` across ordinary Redis commands, Pub/Sub messages, Stream entries, and RedisJSON commands:
+
+- **Write JSON anywhere**: wrap any Go value with `redix.JSON(v, opts...)` (implements `redix.Argument`) and pass it to `Cmd.Set`, `Cmd.HSet`, `Cmd.LPush`, `Cmd.Publish`, `Cmd.JSONSet`, and more.
+- **Read JSON anywhere**: call `GetJSON[T](opts...)` on any command result (`OneRes`, `JSONGetRes`, `BaseRes`, `Value`), `MGetJSON[T](opts...)` on `MGetRes`/`BaseRes`/`Value`, `msg.GetJSON[T](opts...)` on `PubSubMsg`, or `msg.GetFieldJSON[T](name, opts...)` on `StreamMsg`. Any `encoding/json/v2` `json.Options` can be passed through.
+
+```go
+type User struct {
+	Name string `json:"name"`
+	Age  int    `json:"age"`
+}
+
+if err := redix.Cmd.Set("user:42", redix.JSON(User{Name: "Ada", Age: 36})).Exec(pool).Err(); err != nil {
+	return err
+}
+
+user, present, err := redix.Cmd.Get("user:42").Exec(pool).GetJSON[User]()
+users, flags, err := redix.Cmd.MGet("user:42", "user:43").Exec(pool).MGetJSON[User]()
 ```
 
 ### Experimental JSON, Bloom, and Search commands
 
 These `Cmd` APIs are experimental and may change. They require a server with the corresponding feature, such as Redis 8 or Valkey with the matching modules enabled.
 
-- `JSONSet` takes encoded JSON bytes and supports `NX()` and `XX()`. `JSONGet` returns JSON text through `Get[[]byte]()` or decodes it into a Go value through `GetJSON[T]()`, using `encoding/json/v2`. Match `T` to the reply shape. For example, read `$` into `[]Product` and a legacy root path `.` into `Product`. `JSONDel` returns the number of deleted values. [JSON commands](https://redis.io/docs/latest/commands/?group=json)
+- `JSONSet` accepts `[]byte`/`string` (raw JSON), `redix.JSON(...)`, or any Go value (marshaled with `encoding/json/v2`) and supports `NX()` and `XX()`. `JSONGet` returns JSON text through `Get[[]byte]()` or decodes it into a Go value through `GetJSON[T](opts...)`. Match `T` to the reply shape (e.g., `[]Product` for `$` and `Product` for legacy `.`). `JSONDel` returns the number of deleted values. [JSON commands](https://redis.io/docs/latest/commands/?group=json)
 - `BFReserve` creates a Bloom filter. `BFAdd` and `BFExists` support `Get[bool]()`. Use `MGet[bool]()` with `BFMAdd` and `BFMExists` to read replies in input order. A positive membership result means the item may be present. [Bloom commands](https://redis.io/docs/latest/commands/?group=bf)
 - `FTCreate` creates a search index. `FTSearch` and `FTInfo` return `BaseRes` from `Exec`. Use `Get[redix.Value]()` to inspect the reply kind when supporting both Redis and Valkey. On a cluster connection, the index name does not select a hash slot. [Search commands](https://redis.io/docs/latest/commands/?group=search)
 
@@ -127,7 +148,7 @@ The `Cmd.TS*` APIs are experimental and may change. They require a server with T
 
 Debug events follow `slog.Default()` and its level. They cover connection creation and eviction, cluster refreshes, redirects, and retries. They omit keys, values, credentials, and script source.
 
-By default, redix calls `slog.Error` for cleanup and background failures that cannot be returned to the caller. Use `SetErrHandler` to handle these errors yourself. Errors already returned by a command are never reported twice.
+By default, redix calls `slog.Error` for cleanup and background failures that cannot be returned to the caller. Pass `redix.WithErrHandler(fn)` to `DialPool` or `DialCluster` for per-client handling, or use `redix.SetErrHandler(fn)` for a global fallback. Errors already returned by a command are never reported twice.
 
 ```go
 redix.SetErrHandler(func(err error) {
@@ -137,22 +158,24 @@ redix.SetErrHandler(func(err error) {
 
 The handler runs synchronously and can be called concurrently. Keep it short and avoid reusing the same connection, pool, or cluster from inside it. Cluster background errors include their source and preserve the cause for `errors.Is`.
 
-`SetErrHandler(nil)` disables global error reporting. Debug events still follow `slog.Default()`. If set, `Cluster.BgError` takes precedence for that cluster's background errors.
+`SetErrHandler(nil)` disables global error reporting. Debug events still follow `slog.Default()`. If set via `WithBgError`, that handler takes precedence for that cluster's background errors.
 
 ## Reply conversion
 
-`Get[T]` returns a value and a presence flag. `MGet[T]` decodes an array of values with per-item presence flags. `GetT2` through `GetT8` decode one tuple. `MGetT2` through `MGetT8` decode nested rows, while `MGetT2Flat` through `MGetT8Flat` group a flat array into rows. Each tuple has per-field presence flags. For `LMPOP`, use `result.GetKeyValues[T]()` to read the list key and the popped elements together.
+`RedisType` supports `int`, `int32`, `int64`, `uint`, `uint32`, `uint64`, `float64`, `bool`, `string`, `[]byte`, and `Value`.
+
+`Get[T]` returns a value and a presence flag. `MGet[T]` decodes an array of values with per-item presence flags. `GetT2` through `GetT8` decode one tuple. `MGetT2` through `MGetT8` decode nested rows into parallel slices `([]T2[...], [][2]bool, error)`, while `MGetT2Flat` through `MGetT8Flat` group a flat array into rows with parallel presence flags. For `LMPOP`, use `result.GetKeyValues[T]()` to read the list key and the popped elements together. For `GEOPOS`, use `result.MGetGeoPos()`, and for nested coordinates use `value.GetGeoPos()`.
 
 You can decode the same result repeatedly, even after a conversion error. Each call reads the saved reply without contacting Redis again. Read-only decoders can run concurrently.
 
-`result.Err()` reports command execution errors without decoding the reply. You can chain `.Err()` directly after `Exec` or `ExecWithCtx`, including on raw commands and Lua scripts. Conversion errors are returned by the decoder. For a conditional write such as `SET NX`, check the presence flag to determine whether Redis applied it.
+`result.Err()` reports command execution errors without decoding the reply. You can chain `.Err()` or any read-only decoder directly after `Exec` or `ExecWithCtx`, including on raw commands, transactions, and Lua scripts. Conversion errors are returned by the decoder. For a conditional write such as `SET NX`, check the presence flag to determine whether Redis applied it.
 
 ```go
 if err := redix.Cmd.Set("count", "42").ExecWithCtx(ctx, pool).Err(); err != nil {
 	return err
 }
 result := redix.Cmd.Get("count").ExecWithCtx(ctx, pool)
-number, present, err := result.Get[int64]()
+number, present, err := result.Get[int]()
 if err != nil || !present {
 	return err
 }
@@ -165,7 +188,7 @@ fmt.Println(number, text)
 
 - `Get[string]()` and `Get[[]byte]()` return independent data. You can modify the bytes and keep either result after the connection closes.
 - `Get[redix.Value]()` returns a read-only view that keeps the reply alive. Use the same decoders on a `Value` as often as needed. `MGet[redix.Value]()` exposes individual elements, including embedded errors. Check the presence flags for nulls.
-- `Take[string]()` and `Take[[]byte]()` consume a result or `Value` even on error and transfer a contiguous bulk string without copying. Further decoding on that receiver returns `redix.ErrResultRead`. `result.Err()` still reports the original command error. Before calling `Take`, stop using all other copies and views of the payload. A nested payload may keep the entire reply alive.
+- `Take[string]()` and `Take[[]byte]()` require a pointer receiver (assign the result to a variable first), consume the result or `Value` even on error, and transfer a contiguous bulk string without copying. Further decoding on that receiver returns `redix.ErrResultRead`. `result.Err()` still reports the original command error. Before calling `Take`, stop using all other copies and views of the payload. A nested payload may keep the entire reply alive.
 
 Use `GetMap[K, V]` for RESP3 maps or nested key-value pairs. `MGetT2[A, B]` also accepts a RESP3 map and returns its pairs in reply order. Use `GetMapFlat[K, V]` for flat arrays of alternating keys and values, such as RESP2 `HGETALL`. `MGetT2Flat` retains the order of flat replies such as RESP2 `ZRANGE ... WITHSCORES`.
 
@@ -174,17 +197,16 @@ Use `GetMap[K, V]` for RESP3 maps or nested key-value pairs. `MGetT2[A, B]` also
 ```go
 var cursor uint64
 for {
-	result := redix.Cmd.ZScan("rank", cursor).Exec(conn)
-	page, _, err := result.GetT2[uint64, redix.Value]()
+	page, _, err := redix.Cmd.ZScan("rank", cursor).Exec(conn).GetT2[uint64, redix.Value]()
 	if err != nil {
 		return err
 	}
-	members, err := page.V1.MGetT2Flat[string, float64]()
+	members, _, err := page.V1.MGetT2Flat[string, float64]()
 	if err != nil {
 		return err
 	}
 	for _, member := range members {
-		log.Print(member.V0.V0, " ", member.V0.V1)
+		log.Print(member.V0, " ", member.V1)
 	}
 	cursor = page.V0
 	if cursor == 0 {
@@ -240,19 +262,18 @@ for recv.Remaining() > 0 {
 }
 ```
 
-The batch writes commands in order and flushes once. Each `Receive` reads one reply. A Redis error consumes one reply, and a transport error ends the batch. A send error can leave earlier commands already executed. Use the connection for the batch until all replies are read, or close it. Call `conn.Bind(keys...)` to select the node before starting a cluster pipeline or manual transaction.
+The batch writes commands in order and flushes once. Each `Receive` reads one reply as a `BaseRes` value. A Redis error consumes one reply, and a transport error ends the batch. A send error can leave earlier commands already executed. Use the connection for the batch until all replies are read, or close it. Call `conn.Bind(keys...)` to select the node before starting a cluster pipeline or manual transaction.
 
 ## Transactions
 
-`Tx.Batch` accepts the same command builders as `Pipe.Batch`. It sends `MULTI`, the commands and `EXEC` in one flush, checks the `OK` and `QUEUED` replies, and returns the final reply as a `*redix.BaseRes`.
+`Tx.Batch` accepts the same command builders as `Pipe.Batch`. It sends `MULTI`, the commands and `EXEC` in one flush, checks the `OK` and `QUEUED` replies, and returns the final reply as a `redix.BaseRes`.
 
 ```go
 tx := redix.Tx.Batch(
 	redix.Cmd.Incr("count"),
 	redix.Cmd.Expire("count", 60),
 )
-result := tx.ExecWithCtx(ctx, pool)
-values, _, err := result.MGet[int64]()
+values, _, err := tx.ExecWithCtx(ctx, pool).MGet[int64]()
 if err != nil {
 	return err
 }
@@ -273,7 +294,7 @@ Keep a dedicated connection for subscriptions and publish on a separate connecti
 - `PubSubMsg` carries a published message. Direct, pattern, and shard messages all report `"message"` from `PubSubKind()`.
 - `PubSubPong` carries the reply to `Ping` in `Data`.
 
-Use `msg.Get[T]()` for repeated or concurrent reads. Strings, byte slices, and `Value` results are independent copies. For a single read, `msg.Take[string]()` or `msg.Take[[]byte]()` transfers the payload without copying. The returned bytes are writable. Stop using all other copies of the message before calling `Take`. Later calls to `Get` or `Take` on that message return `redix.ErrResultRead`. The payload remains valid after the next `Receive` and after the connection closes.
+Use `msg.Get[T]()` or `msg.GetJSON[T](opts...)` for repeated or concurrent reads. Strings, byte slices, and `Value` results are independent copies. For a single read, `msg.Take[string]()` or `msg.Take[[]byte]()` transfers the payload without copying. The returned bytes are writable. Stop using all other copies of the message before calling `Take`. Later calls to `Get`, `GetJSON`, or `Take` on that message return `redix.ErrResultRead`. The payload remains valid after the next `Receive` and after the connection closes.
 
 ```go
 conn, err := pool.GetConnWithCtx(ctx)
@@ -328,15 +349,13 @@ end
 return rows
 `, 1)
 
-result := script.Eval("orders:42:counts", "pending", 2, "shipped", 1).ExecWithCtx(ctx, pool)
-rows, err := result.MGetT2[string, int64]()
+rows, _, err := script.Eval("orders:42:counts", "pending", 2, "shipped", 1).ExecWithCtx(ctx, pool).MGetT2[string, int64]()
 if err != nil {
 	log.Print(err)
 	return
 }
 for _, row := range rows {
-	item := row.V0
-	fmt.Println(item.V0, item.V1)
+	fmt.Println(row.V0, row.V1)
 }
 ```
 
@@ -388,10 +407,10 @@ for _, batch := range batches {
 
 `Stream.Read` and `Stream.ReadGroup` create receivers. Their `WithCtx` variants apply the supplied context to each read. Each `Receive` issues one read, updates the cursors after a successful reply, and returns a nil slice when the server returns no entries. Use `SetBlock` to change the wait time for the next read. Zero skips waiting and a negative duration waits indefinitely. For a consumer group, use cursor ID `>` to read new entries and call `Stream.AckWithCtx(ctx, conn, key, group, ids...)` after processing. In a cluster, streams read together must share a slot. [XREAD](https://redis.io/docs/latest/commands/xread/) · [XREADGROUP](https://redis.io/docs/latest/commands/xreadgroup/)
 
-Use `msg.GetField[int64]("user_id")` to decode the first field with that name. A missing or null field returns the zero value, `false`, and a nil error.
+Use `msg.GetField[int]("user_id")` or `msg.GetFieldJSON[Order]("payload")` to decode the first field with that name. A missing or null field returns the zero value, `false`, and a nil error.
 
 - Use `Stream.PendingWithCtx(ctx, conn, key, group)` for a summary and `Stream.PendingEntriesWithCtx(ctx, conn, key, group, start, end, count, minIdle, consumer)` for individual entries. Use `"-"` and `"+"` for the full ID range, and pass `0` and `""` to omit idle and consumer filters. [XPENDING](https://redis.io/docs/latest/commands/xpending/)
-- Use `AutoClaim` to take ownership of idle messages or `AutoClaimIDs` to retrieve IDs without increasing delivery counts. Start at `"0-0"` and use `NextID` to continue until it returns `"0-0"`. `DeletedIDs` contains IDs removed from the pending list by the server. [XAUTOCLAIM](https://redis.io/docs/latest/commands/xautoclaim/)
+- Use `AutoClaim` to take ownership of idle messages or `AutoClaimIDs` to retrieve IDs without increasing delivery counts. Start at `"0-0"` and use `NextID` to continue until it returns `"0-0"`. `DeletedIDs` contains IDs removed from the pending list by the server. [XAUTOCLAIM](https://redis.io/docs/latest/commands/xautocLAIM/)
 - Use `Stream.InfoWithCtx(ctx, conn, key)`, `Stream.GroupsWithCtx(ctx, conn, key)`, and `Stream.ConsumersWithCtx(ctx, conn, key, group)` for stream and consumer metadata. Optional pointer fields are nil when their values are unavailable. [XINFO STREAM](https://redis.io/docs/latest/commands/xinfo-stream/) · [XINFO GROUPS](https://redis.io/docs/latest/commands/xinfo-groups/) · [XINFO CONSUMERS](https://redis.io/docs/latest/commands/xinfo-consumers/)
 
 ## Cluster
@@ -404,8 +423,7 @@ if err != nil {
 }
 defer cluster.Close()
 
-result := redix.Cmd.Get("user:42:name").ExecWithCtx(ctx, cluster)
-value, present, err := result.Get[string]()
+value, present, err := redix.Cmd.Get("user:42:name").ExecWithCtx(ctx, cluster).Get[string]()
 if err != nil {
 	log.Print(err)
 	return

@@ -115,12 +115,12 @@ func testDataTypes(t *testing.T, protocol redix.Protocol) {
 		fields, err := cmdRes.GetMap[string, string]()
 		check.Require.NoError(t, err)
 		check.Require.Equal(t, map[string]string{"name": "Ada", "role": "admin"}, fields)
-		cmdRes2 := cmd.Exec(conn)
-		pairs, err := cmdRes2.MGetT2[string, string]()
+		pairs, pairPresent, err := cmd.Exec(conn).MGetT2[string, string]()
 		check.Require.NoError(t, err)
-		check.Require.ElementsMatch(t, []redix.T2[redix.T2[string, string], [2]bool]{
-			{V0: redix.T2[string, string]{V0: "name", V1: "Ada"}, V1: [2]bool{true, true}},
-			{V0: redix.T2[string, string]{V0: "role", V1: "admin"}, V1: [2]bool{true, true}},
+		check.Require.Equal(t, [][2]bool{{true, true}, {true, true}}, pairPresent)
+		check.Require.ElementsMatch(t, []redix.T2[string, string]{
+			{V0: "name", V1: "Ada"},
+			{V0: "role", V1: "admin"},
 		}, pairs)
 
 		numericKey := keyFor("hash:int64")
@@ -169,12 +169,12 @@ func testDataTypes(t *testing.T, protocol redix.Protocol) {
 		check.Require.NoError(t, err)
 		check.Require.Equal(t, map[string]float64{"20": 1.25, "10": 2.5}, byMember)
 
-		cmdRes2 := cmd.Exec(conn)
-		scores, err := cmdRes2.MGetT2[int64, float64]()
+		scores, scorePresent, err := cmd.Exec(conn).MGetT2[int64, float64]()
 		check.Require.NoError(t, err)
-		check.Require.Equal(t, []redix.T2[redix.T2[int64, float64], [2]bool]{
-			{V0: redix.T2[int64, float64]{V0: 20, V1: 1.25}, V1: [2]bool{true, true}},
-			{V0: redix.T2[int64, float64]{V0: 10, V1: 2.5}, V1: [2]bool{true, true}},
+		check.Require.Equal(t, [][2]bool{{true, true}, {true, true}}, scorePresent)
+		check.Require.Equal(t, []redix.T2[int64, float64]{
+			{V0: 20, V1: 1.25},
+			{V0: 10, V1: 2.5},
 		}, scores)
 
 		zPopMinRes := redix.Cmd.ZPopMin(key).Exec(conn)
@@ -211,8 +211,7 @@ func testDataTypes(t *testing.T, protocol redix.Protocol) {
 		).Exec(conn)
 		check.Require.NoError(t, geoaddRes.Err())
 
-		geoPosRes := redix.Cmd.GeoPos(key, "Palermo", "missing").Exec(conn)
-		positions, present, err := geoPosRes.MGet[redix.GeoPos]()
+		positions, present, err := redix.Cmd.GeoPos(key, "Palermo", "missing").Exec(conn).MGetGeoPos()
 		check.Require.NoError(t, err)
 		check.Require.Equal(t, 2, len(positions))
 		check.Require.Equal(t, []bool{true, false}, present)
@@ -229,8 +228,7 @@ func testDataTypes(t *testing.T, protocol redix.Protocol) {
 		check.Require.True(t, found, "expected a distance for Palermo in %v", distances)
 		check.Require.InDelta(t, 166.2742, distances["Catania"], 0.01)
 
-		searchRes2 := search.WithCoord().Exec(conn)
-		results, err := searchRes2.MGetT3[string, float64, redix.GeoPos]()
+		results, resPresent, err := search.WithCoord().Exec(conn).MGetT3[string, float64, redix.Value]()
 		check.Require.NoError(t, err)
 		check.Require.Equal(t, 2, len(results))
 		want := []struct {
@@ -241,12 +239,14 @@ func testDataTypes(t *testing.T, protocol redix.Protocol) {
 			{"Palermo", 0, palermoLng, palermoLat},
 			{"Catania", 166.2742, cataniaLng, cataniaLat},
 		}
-		for i, result := range results {
-			row, present := result.D()
-			member, distKM, pos := row.D()
-			check.Require.Equal(t, [3]bool{true, true, true}, present)
+		for i, row := range results {
+			member, distKM, rawPos := row.D()
+			check.Require.Equal(t, [3]bool{true, true, true}, resPresent[i])
 			check.Require.Equal(t, want[i].member, member)
 			check.Require.InDelta(t, want[i].distKM, distKM, 0.01)
+			pos, posOK, err := rawPos.GetGeoPos()
+			check.Require.NoError(t, err)
+			check.Require.True(t, posOK)
 			check.Require.InDelta(t, want[i].lng, pos.Lng, 0.00001)
 			check.Require.InDelta(t, want[i].lat, pos.Lat, 0.00001)
 		}

@@ -10,7 +10,8 @@ import (
 	"strconv"
 )
 
-type _CmdAPI struct{}
+// CmdAPI builds Redis commands.
+type CmdAPI struct{}
 
 // Cmd builds Redis commands. Builders copy argument slices shallowly.
 // Keep mutable argument values such as []byte stable during execution.
@@ -37,7 +38,7 @@ type _CmdAPI struct{}
 //   - CLUSTER SLAVES uses CLUSTER REPLICAS. Redis deprecates CLUSTER SLOTS in
 //     favor of CLUSTER SHARDS.
 //   - SLAVEOF uses REPLICAOF. QUIT uses Conn.Close.
-var Cmd _CmdAPI
+var Cmd CmdAPI
 
 // CmdRaw holds an arbitrary Redis command and its arguments.
 type CmdRaw struct{ _AnyArgs }
@@ -121,7 +122,7 @@ func newRaw(cmd string, args ...any) CmdRaw {
 
 // Raw prepares a command for Exec and copies the argument slice. Keep mutable
 // argument values such as []byte stable while Exec is running.
-func (_CmdAPI) Raw(cmd string, args ...any) CmdRaw {
+func (CmdAPI) Raw(cmd string, args ...any) CmdRaw {
 	return newRaw(cmd, slices.Clone(args)...)
 }
 

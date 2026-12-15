@@ -1,6 +1,7 @@
 package redix
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -9,11 +10,15 @@ import (
 
 // Refresh updates the cluster's internal mapping of hash slots to redis node.
 // It calls CLUSTER SLOTS on each known node until one of them succeeds.
-//
-// It should typically be called after creating the Cluster and before using
-// it. The cluster automatically keeps its mapping up-to-date afterwards, based
-// on the redis commands' MOVED responses.
 func (c *Cluster) Refresh() error {
+	return c.RefreshWithCtx(baseCtx())
+}
+
+// RefreshWithCtx is like Refresh with cancellation.
+func (c *Cluster) RefreshWithCtx(ctx context.Context) error {
+	if ctx == nil {
+		ctx = baseCtx()
+	}
 	c.mu.Lock()
 	err := c.err
 	if err == nil {
@@ -24,13 +29,19 @@ func (c *Cluster) Refresh() error {
 		return err
 	}
 
-	return c.refresh()
+	return c.refresh(ctx)
 }
 
-func (c *Cluster) refresh() error {
+func (c *Cluster) refresh(ctx context.Context) error {
 	var failures []error
 	for _, addr := range c.refreshNodes() {
-		m, err := c.getClusterSlots(addr)
+		if err := ctx.Err(); err != nil {
+			c.mu.Lock()
+			c.refreshing = false
+			c.mu.Unlock()
+			return err
+		}
+		m, err := c.getClusterSlots(ctx, addr)
 		if err != nil {
 			failures = append(failures, err)
 			continue
@@ -69,11 +80,11 @@ func (c *Cluster) refresh() error {
 		for _, pool := range unused {
 			_ = pool.Close()
 		}
-		if log := debugLogger(baseCtx()); log != nil {
-			log.Debug("redix: cluster refreshed", "masters", len(masters), "replicas", len(replicas))
+		if log := debugLogger(ctx); log != nil {
+			log.DebugContext(ctx, "redix: cluster refreshed", "masters", len(masters), "replicas", len(replicas))
 		}
-		if c.LayoutRefresh != nil {
-			c.LayoutRefresh(old, mapping)
+		if c.layoutRefresh != nil {
+			c.layoutRefresh(old, mapping)
 		}
 
 		return nil
@@ -101,7 +112,7 @@ func (c *Cluster) refreshNodes() []string {
 			}
 		}
 	}
-	for _, node := range c.StartupNodes {
+	for _, node := range c.startupNodes {
 		if !seen[node] {
 			seen[node] = true
 			nodes = append(nodes, node)
@@ -138,7 +149,7 @@ func (c *Cluster) requestRefresh(re *_RedirError) {
 		// mapping, so a new refresh goroutine will only be started if none is
 		// running.
 		c.refreshing = true
-		go func() { c.reportBackgroundError(ClusterRefresh, c.refresh()) }()
+		go func() { c.reportBackgroundError(ClusterRefresh, c.refresh(baseCtx())) }()
 	}
 }
 
@@ -147,14 +158,14 @@ type _SlotMapping struct {
 	nodes      []string // master is always at [0]
 }
 
-func (c *Cluster) getClusterSlots(addr string) ([]_SlotMapping, error) {
-	conn, err := c.getConnForAddr(baseCtx(), addr)
+func (c *Cluster) getClusterSlots(ctx context.Context, addr string) ([]_SlotMapping, error) {
+	conn, err := c.getConnForAddr(ctx, addr)
 	if err != nil {
 		return nil, err
 	}
 	defer conn.Close()
 
-	reply, err := conn.exec(baseCtx(), rawCommand("CLUSTER", "SLOTS"))
+	reply, err := conn.exec(ctx, rawCommand("CLUSTER", "SLOTS"))
 	if err != nil {
 		return nil, err
 	}
@@ -197,7 +208,7 @@ func (c *Cluster) getClusterSlots(addr string) ([]_SlotMapping, error) {
 				return nil, errors.New("redix: incomplete cluster node")
 			}
 			nodeHost, err := node.at(0).toString()
-			if err != nil && !errors.Is(err, ErrNil) {
+			if err != nil && !errors.Is(err, _ErrNil) {
 				return nil, err
 			}
 			port, err := node.at(1).toInt64()

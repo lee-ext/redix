@@ -6,10 +6,11 @@ import (
 	"fmt"
 )
 
-type _TxAPI struct{}
+// TxAPI builds Redis transactions.
+type TxAPI struct{}
 
 // Tx builds Redis transactions.
-var Tx _TxAPI
+var Tx TxAPI
 
 // TxBatch holds a reusable MULTI/EXEC transaction. Keep mutable arguments
 // stable during execution and give each execution exclusive use of its Conn.
@@ -18,7 +19,7 @@ type TxBatch struct{ pipe Pipeline }
 
 // Batch captures the commands in order. It supplies MULTI and EXEC itself.
 // Use a borrowed Conn to issue WATCH before executing the batch.
-func (_TxAPI) Batch(cmds ...PipeCmd) TxBatch {
+func (TxAPI) Batch(cmds ...PipeCmd) TxBatch {
 	return TxBatch{pipe: newPipeline(cmds, true)}
 }
 
@@ -26,39 +27,39 @@ func (_TxAPI) Batch(cmds ...PipeCmd) TxBatch {
 // The server must allow MULTI. If it rejects MULTI, subsequent commands can
 // run outside the transaction. A null reply indicates a WATCH conflict.
 // Use MGet[Value] to inspect individual command errors in the returned array.
-func (b TxBatch) Exec(ex Executor) *BaseRes {
+func (b TxBatch) Exec(ex Executor) BaseRes {
 	return b.ExecWithCtx(baseCtx(), ex)
 }
 
 // ExecWithCtx uses ctx for borrowing, sending and receiving. The batch runs
 // on one node and is never replayed. Once sent, cancellation or a transport
 // error can leave the outcome unknown.
-func (b TxBatch) ExecWithCtx(ctx context.Context, ex Executor) *BaseRes {
+func (b TxBatch) ExecWithCtx(ctx context.Context, ex Executor) BaseRes {
 	if ctx == nil {
 		ctx = baseCtx()
 	}
 	if err := ctx.Err(); err != nil {
-		return receivedRes(Value{}, err)
+		return newBaseRes(Value{}, err)
 	}
 	if err := b.validate(); err != nil {
-		return receivedRes(Value{}, err)
+		return newBaseRes(Value{}, err)
 	}
 	if ex == nil {
-		return receivedRes(Value{}, _ErrNoConn)
+		return newBaseRes(Value{}, _ErrNoConn)
 	}
 	conn, release, err := ex.connForExec(ctx)
 	if err != nil {
-		return receivedRes(Value{}, err)
+		return newBaseRes(Value{}, err)
 	}
 	if release {
 		defer conn.Close()
 	}
 	if err := b.prepareConn(ctx, conn); err != nil {
-		return receivedRes(Value{}, err)
+		return newBaseRes(Value{}, err)
 	}
 	recv, err := b.pipe.send(ctx, conn, true)
 	if err != nil {
-		return receivedRes(Value{}, err)
+		return newBaseRes(Value{}, err)
 	}
 	return recv.receiveTx()
 }
@@ -129,10 +130,10 @@ func (p *PipeReceiver) txStatus(want string) error {
 	return nil
 }
 
-func (p *PipeReceiver) receiveTx() *BaseRes {
+func (p *PipeReceiver) receiveTx() BaseRes {
 	if err := p.txStatus("OK"); err != nil {
 		p.conn.abort(err)
-		return receivedRes(Value{}, err)
+		return newBaseRes(Value{}, err)
 	}
 	// Preserve the first rejected command and drain all replies through EXEC.
 	count := p.remaining - 1
@@ -147,7 +148,7 @@ func (p *PipeReceiver) receiveTx() *BaseRes {
 			if queueErr != nil {
 				err = errors.Join(queueErr, err)
 			}
-			return receivedRes(Value{}, err)
+			return newBaseRes(Value{}, err)
 		}
 		if queueErr == nil {
 			queueErr = fmt.Errorf("redix: tx command %d: %w", i+1, err)
@@ -165,5 +166,5 @@ func (p *PipeReceiver) receiveTx() *BaseRes {
 	if queueErr != nil {
 		err = errors.Join(queueErr, err)
 	}
-	return receivedRes(reply.data, err)
+	return newBaseRes(reply.data, err)
 }

@@ -2,11 +2,12 @@ package redix
 
 import (
 	"context"
+	"encoding/json/v2"
 	"io"
 	"slices"
 )
 
-// Typed results share Err, Get and Take and add decoders for their reply shape.
+// Typed results share Err, Get, GetJSON and Take and add decoders for their reply shape.
 type _CmdReply struct{ base BaseRes }
 
 // Err returns the command error without decoding or consuming the reply.
@@ -14,7 +15,13 @@ func (r _CmdReply) Err() error { return r.base.Err() }
 
 // Get preserves the result. Strings and bytes are copied. Get[Value] returns
 // a read-only view for repeated or nested decoding. Null returns present=false.
-func (r *_CmdReply) Get[T RedisType]() (T, bool, error) { return r.base.Get[T]() }
+func (r _CmdReply) Get[T RedisType]() (T, bool, error) { return r.base.Get[T]() }
+
+// GetJSON decodes a JSON bulk string into T using encoding/json/v2.
+// A null Redis reply returns (zero, false, nil). JSON null is decoded as present.
+func (r _CmdReply) GetJSON[T any](opts ...json.Options) (T, bool, error) {
+	return r.base.GetJSON[T](opts...)
+}
 
 // Take consumes the result even on error and transfers a bulk string as a string
 // or writable byte slice when possible. Retire all copies and views first.
@@ -199,12 +206,16 @@ type OneRes struct{ _CmdReply }
 // MGetRes decodes a collection of values or a scalar reply when supported.
 type MGetRes struct{ _CmdReply }
 
-func (r *MGetRes) MGet[T RedisType]() ([]T, []bool, error) { return r.base.MGet[T]() }
+func (r MGetRes) MGet[T RedisType]() ([]T, []bool, error) { return r.base.MGet[T]() }
+
+func (r MGetRes) MGetJSON[T any](opts ...json.Options) ([]T, []bool, error) {
+	return r.base.MGetJSON[T](opts...)
+}
 
 // MapRes decodes key-value replies in either RESP version.
 type MapRes struct{ _CmdReply }
 
-func (r *MapRes) GetMap[K interface {
+func (r MapRes) GetMap[K interface {
 	comparable
 	RedisType
 }, V RedisType]() (map[K]V, error) {
@@ -214,8 +225,8 @@ func (r *MapRes) GetMap[K interface {
 	return r.base.GetMapFlat[K, V]()
 }
 
-// MGetT2 returns each key-value pair and its presence flags in reply order.
-func (r *MapRes) MGetT2[R0, R1 RedisType]() ([]T2[T2[R0, R1], [2]bool], error) {
+// MGetT2 returns each key-value pair and its parallel presence flags in reply order.
+func (r MapRes) MGetT2[R0, R1 RedisType]() ([]T2[R0, R1], [][2]bool, error) {
 	if r.base.data.Kind() == KindMap {
 		return r.base.MGetT2[R0, R1]()
 	}
@@ -226,6 +237,6 @@ func (r *MapRes) MGetT2[R0, R1 RedisType]() ([]T2[T2[R0, R1], [2]bool], error) {
 // For ZSCAN, decode the second field with MGetT2Flat[string, float64].
 type ScanRes struct{ _CmdReply }
 
-func (r *ScanRes) GetT2[R0, R1 RedisType]() (T2[R0, R1], [2]bool, error) {
+func (r ScanRes) GetT2[R0, R1 RedisType]() (T2[R0, R1], [2]bool, error) {
 	return r.base.GetT2[R0, R1]()
 }
