@@ -162,9 +162,9 @@ The handler runs synchronously and can be called concurrently. Keep it short and
 
 ## Reply conversion
 
-`RedisType` supports `int`, `int32`, `int64`, `uint`, `uint32`, `uint64`, `float64`, `bool`, `string`, `[]byte`, and `Value`.
+`RedisType` supports `int`, `int32`, `int64`, `uint`, `uint32`, `uint64`, `float64`, `bool`, `string`, `[]byte`, `GeoPos`, and `Value`.
 
-`Get[T]` returns a value and a presence flag. `MGet[T]` decodes an array of values with per-item presence flags. `GetT2` through `GetT8` decode one tuple. `MGetT2` through `MGetT8` decode nested rows into parallel slices `([]T2[...], [][2]bool, error)`, while `MGetT2Flat` through `MGetT8Flat` group a flat array into rows with parallel presence flags. For `LMPOP`, use `result.GetKeyValues[T]()` to read the list key and the popped elements together. For `GEOPOS`, use `result.MGetGeoPos()`, and for nested coordinates use `value.GetGeoPos()`.
+`Get[T]` returns a value and a presence flag. `MGet[T]` decodes an array of values with per-item presence flags. `GetT2` through `GetT8` decode one tuple. `MGetT2` through `MGetT8` decode nested rows into parallel slices `([]T2[...], [][2]bool, error)`, while `MGetT2Flat` through `MGetT8Flat` group a flat array into rows with parallel presence flags. For `LMPOP`, use `result.GetKeyValues[T]()` to read the list key and the popped elements together.
 
 You can decode the same result repeatedly, even after a conversion error. Each call reads the saved reply without contacting Redis again. Read-only decoders can run concurrently.
 

@@ -5,14 +5,6 @@ import (
 	"slices"
 )
 
-// GeoPosRes decodes optional [longitude, latitude] coordinates from GEOPOS.
-type GeoPosRes struct{ _CmdReply }
-
-// MGetGeoPos decodes each member's coordinates and presence flag.
-func (r GeoPosRes) MGetGeoPos() ([]GeoPos, []bool, error) {
-	return r.base.MGetGeoPos()
-}
-
 // GeoSearchRes decodes member names and optional distance, hash, and coordinates.
 type GeoSearchRes struct{ _CmdReply }
 
@@ -57,10 +49,10 @@ func (c CmdGeoAdd) XX() CmdGeoAdd { return CmdGeoAdd{c.withOpt("XX")} }
 func (c CmdGeoAdd) CH() CmdGeoAdd { return CmdGeoAdd{c.withOpt("CH")} }
 
 // CmdGeoPos prepares GEOPOS.
-type CmdGeoPos struct{ _AnyCmd[GeoPosRes] }
+type CmdGeoPos struct{ _AnyCmd[MGetRes] }
 
 func (CmdAPI) GeoPos(key string, members ...any) CmdGeoPos {
-	return CmdGeoPos{newAnyCmd[GeoPosRes]("GEOPOS", concatArgs([]any{key}, members)...)}
+	return CmdGeoPos{newAnyCmd[MGetRes]("GEOPOS", concatArgs([]any{key}, members)...)}
 }
 
 // CmdGeoDist prepares GEODIST.

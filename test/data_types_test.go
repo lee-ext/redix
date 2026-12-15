@@ -211,7 +211,7 @@ func testDataTypes(t *testing.T, protocol redix.Protocol) {
 		).Exec(conn)
 		check.Require.NoError(t, geoaddRes.Err())
 
-		positions, present, err := redix.Cmd.GeoPos(key, "Palermo", "missing").Exec(conn).MGetGeoPos()
+		positions, present, err := redix.Cmd.GeoPos(key, "Palermo", "missing").Exec(conn).MGet[redix.GeoPos]()
 		check.Require.NoError(t, err)
 		check.Require.Equal(t, 2, len(positions))
 		check.Require.Equal(t, []bool{true, false}, present)
@@ -228,7 +228,7 @@ func testDataTypes(t *testing.T, protocol redix.Protocol) {
 		check.Require.True(t, found, "expected a distance for Palermo in %v", distances)
 		check.Require.InDelta(t, 166.2742, distances["Catania"], 0.01)
 
-		results, resPresent, err := search.WithCoord().Exec(conn).MGetT3[string, float64, redix.Value]()
+		results, resPresent, err := search.WithCoord().Exec(conn).MGetT3[string, float64, redix.GeoPos]()
 		check.Require.NoError(t, err)
 		check.Require.Equal(t, 2, len(results))
 		want := []struct {
@@ -240,13 +240,10 @@ func testDataTypes(t *testing.T, protocol redix.Protocol) {
 			{"Catania", 166.2742, cataniaLng, cataniaLat},
 		}
 		for i, row := range results {
-			member, distKM, rawPos := row.D()
+			member, distKM, pos := row.D()
 			check.Require.Equal(t, [3]bool{true, true, true}, resPresent[i])
 			check.Require.Equal(t, want[i].member, member)
 			check.Require.InDelta(t, want[i].distKM, distKM, 0.01)
-			pos, posOK, err := rawPos.GetGeoPos()
-			check.Require.NoError(t, err)
-			check.Require.True(t, posOK)
 			check.Require.InDelta(t, want[i].lng, pos.Lng, 0.00001)
 			check.Require.InDelta(t, want[i].lat, pos.Lat, 0.00001)
 		}

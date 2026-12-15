@@ -171,6 +171,8 @@ func convertPayload[T RedisType](payload []byte) (T, error) {
 		value = payloadString(payload)
 	case []byte:
 		value = append([]byte{}, payload...)
+	case GeoPos:
+		value, err = GeoPos{}, (Value{}).convErr(KindBulkStr, "array")
 	case Value:
 		raw := make([]byte, len(payload))
 		copy(raw, payload)

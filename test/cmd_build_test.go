@@ -608,7 +608,7 @@ func TestCommandBuilderReplies(t *testing.T) {
 				check.Require.EqualValues(t, 1, added)
 				geoSearchRes := redix.Cmd.GeoSearch(geo, "FROMMEMBER", "Palermo", "BYRADIUS", 1, "km").
 					WithCoord().WithHash().WithDist().Exec(conn)
-				rows, present, err := geoSearchRes.MGetT4[string, float64, int64, redix.Value]()
+				rows, present, err := geoSearchRes.MGetT4[string, float64, int64, redix.GeoPos]()
 				check.Require.NoError(t, err)
 				check.Require.Equal(t, 1, len(rows))
 				check.Require.Equal(t, [4]bool{true, true, true, true}, present[0])
@@ -616,11 +616,8 @@ func TestCommandBuilderReplies(t *testing.T) {
 				check.Require.Equal(t, "Palermo", row.V0)
 				check.Require.InDelta(t, 0, row.V1, 0.001)
 				check.Require.True(t, row.V2 > 0, "expected a positive value")
-				pos, posOK, err := row.V3.GetGeoPos()
-				check.Require.NoError(t, err)
-				check.Require.True(t, posOK)
-				check.Require.InDelta(t, 13.361389, pos.Lng, 0.00001)
-				check.Require.InDelta(t, 38.115556, pos.Lat, 0.00001)
+				check.Require.InDelta(t, 13.361389, row.V3.Lng, 0.00001)
+				check.Require.InDelta(t, 38.115556, row.V3.Lat, 0.00001)
 			})
 
 			t.Run("stream batches", func(t *testing.T) {

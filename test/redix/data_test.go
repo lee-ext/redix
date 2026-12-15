@@ -152,7 +152,7 @@ func TestResultData(t *testing.T) {
 	items, flags, err := data.MGet[Value]()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, []bool{true, false, true, true}, flags)
-	coords, present, err := items[2].GetGeoPos()
+	coords, present, err := items[2].Get[GeoPos]()
 	check.Require.NoError(t, err)
 	check.Require.True(t, present)
 	check.Require.Equal(t, GeoPos{Lng: 1.25, Lat: 2.5}, coords)

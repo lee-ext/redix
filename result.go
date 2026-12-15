@@ -60,7 +60,7 @@ func (r BaseRes) reply() (Value, error) {
 // RedisType is a target for converting one Redis reply or one element of a
 // collection.
 type RedisType interface {
-	int | int32 | int64 | uint | uint32 | uint64 | float64 | bool | string | []byte | Value
+	int | int32 | int64 | uint | uint32 | uint64 | float64 | bool | string | []byte | GeoPos | Value
 }
 
 // OwnedType limits Take to types that can own a bulk string payload.
@@ -93,6 +93,8 @@ func getConvFunc[T RedisType]() _ConvFunc[T] {
 		converter = Value.toString
 	case []byte:
 		converter = Value.toBytes
+	case GeoPos:
+		converter = Value.toGeoPos
 	case Value:
 		converter = Value.toValue
 	default:
@@ -142,16 +144,6 @@ func (r BaseRes) MGetJSON[T any](opts ...json.Options) ([]T, []bool, error) {
 		return nil, nil, err
 	}
 	return reply.MGetJSON[T](opts...)
-}
-
-// GetGeoPos decodes a [longitude, latitude] coordinate pair.
-func (r BaseRes) GetGeoPos() (GeoPos, bool, error) {
-	return decodeWithPresence(r, Value.GetGeoPos)
-}
-
-// MGetGeoPos decodes an array of optional [longitude, latitude] coordinate pairs.
-func (r BaseRes) MGetGeoPos() ([]GeoPos, []bool, error) {
-	return decodeWithPresence(r, Value.MGetGeoPos)
 }
 
 // Take consumes the result even on error and transfers a bulk string payload
@@ -351,37 +343,6 @@ func (v Value) MGetJSON[T any](opts ...json.Options) ([]T, []bool, error) {
 			return nil, nil, fmt.Errorf("redix: array element %d: %w", i, err)
 		}
 		result[i] = item
-		present[i] = ok
-	}
-	return result, present, nil
-}
-
-// GetGeoPos decodes a [longitude, latitude] array into GeoPos.
-func (v Value) GetGeoPos() (GeoPos, bool, error) {
-	pos, err := v.toGeoPos()
-	if err == nil {
-		return pos, true, nil
-	}
-	if errors.Is(err, _ErrNil) {
-		return GeoPos{}, false, nil
-	}
-	return GeoPos{}, false, err
-}
-
-// MGetGeoPos decodes an array of optional [longitude, latitude] pairs.
-func (v Value) MGetGeoPos() ([]GeoPos, []bool, error) {
-	values, err := v.arrayReply()
-	if err != nil || len(values.offsets) == 0 {
-		return nil, nil, err
-	}
-	result := make([]GeoPos, values.Len())
-	present := make([]bool, values.Len())
-	for i := range values.Len() {
-		pos, ok, err := values.at(i).GetGeoPos()
-		if err != nil {
-			return nil, nil, fmt.Errorf("redix: array element %d: %w", i, err)
-		}
-		result[i] = pos
 		present[i] = ok
 	}
 	return result, present, nil

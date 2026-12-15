@@ -395,8 +395,8 @@ func TestResultJSONv2(t *testing.T) {
 	check.Require.Contains(t, buf.String(), `{"name":"Grace","age":85}`)
 }
 
-func TestGeoPosDedicatedDecoders(t *testing.T) {
-	positions, flags, err := resultFromTestReply([]any{[]any{"13.361389", "38.115556"}, nil}, nil).MGetGeoPos()
+func TestGeoPosDecoders(t *testing.T) {
+	positions, flags, err := resultFromTestReply([]any{[]any{"13.361389", "38.115556"}, nil}, nil).MGet[GeoPos]()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, []bool{true, false}, flags)
 	check.Require.InDelta(t, 13.361389, positions[0].Lng, 0.00001)
