@@ -531,8 +531,9 @@ func testClusterClose(t *testing.T, ports []string) {
 	if err := c.Close(); check.Assert.Error(t, err, "Close after Close") {
 		check.Assert.Contains(t, err.Error(), "redix: cluster closed", "expected message")
 	}
-	if conn := getConn(c).(*_ClusterConn); check.Assert.Error(t, conn.Err(), "GetConn after Close") {
-		check.Assert.Contains(t, conn.Err().Error(), "redix: cluster closed", "expected message")
+	if conn, err := c.GetConn(); check.Assert.Error(t, err, "GetConn after Close") {
+		check.Assert.Nil(t, conn)
+		check.Assert.Contains(t, err.Error(), "redix: cluster closed", "expected message")
 	}
 	if err := c.Refresh(); check.Assert.Error(t, err, "Refresh after Close") {
 		check.Assert.Contains(t, err.Error(), "redix: cluster closed", "expected message")

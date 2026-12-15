@@ -480,10 +480,6 @@ func (c *_Conn) hello(ctx context.Context, username, password, clientName string
 	return nil
 }
 
-func newConn(netConn net.Conn, protocol Protocol, readTimeout, writeTimeout time.Duration) *_Conn {
-	return newConnWithBuffers(netConn, protocol, readTimeout, writeTimeout, 0, 0)
-}
-
 func newConnWithBuffers(netConn net.Conn, protocol Protocol, readTimeout, writeTimeout time.Duration, readBufSize, writeBufSize int) *_Conn {
 	var br *bufio.Reader
 	if readBufSize > 0 {

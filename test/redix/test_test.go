@@ -5,11 +5,16 @@ package redix
 import (
 	"context"
 	"fmt"
+	"net"
 	"os"
 	"strconv"
 	"strings"
 	"time"
 )
+
+func newConn(netConn net.Conn, protocol Protocol, readTimeout, writeTimeout time.Duration) *_Conn {
+	return newConnWithBuffers(netConn, protocol, readTimeout, writeTimeout, 0, 0)
+}
 
 func SetNowFunc(f func() time.Time) {
 	_NowFunc = f
