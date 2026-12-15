@@ -74,9 +74,8 @@ func TestNilErrHandlerKeepsDebug(t *testing.T) {
 	output := captureLogs(t, slog.LevelDebug)
 	SetErrHandler(nil)
 	reportErr(io.EOF)
-	var cluster Cluster
-	cluster.reportBackgroundError(ClusterRefresh, io.EOF)
-	cluster.reportBackgroundError(RetryCloseConn, io.EOF)
+	reportClusterRefreshErr(io.EOF)
+	reportClusterRetryCloseErr(io.EOF)
 	check.Require.Equal(t, "", output.take())
 	debugDiscard(t.Context(), "idle_timeout")
 	check.Require.Contains(t, output.take(), `"level":"DEBUG"`)
@@ -99,12 +98,17 @@ func TestConnReportsCloseErrors(t *testing.T) {
 	failRes := Cmd.Raw("FAIL").Exec(conn)
 	check.Require.ErrorIs(t, failRes.Err(), cmdErr)
 	check.Require.Equal(t, "", output.take())
-	conn.Close()
-	conn.Close()
+	conn.CloseQuiet()
+	conn.CloseQuiet()
 	logs := output.take()
 	check.Require.Equal(t, 1, strings.Count(logs, `"level":"ERROR"`))
 	check.Require.Contains(t, logs, `"msg":"redix"`)
 	check.Require.Contains(t, logs, `"err":"close failed"`)
+
+	conn2 := pooledTestConn(_CleanupTestConn{closeErr: closeErr})
+	check.Require.ErrorIs(t, conn2.Close(), closeErr)
+	check.Require.NoError(t, conn2.Close())
+	check.Require.Equal(t, "", output.take())
 }
 
 func TestPoolReportsDiscardError(t *testing.T) {
@@ -212,45 +216,36 @@ func TestDebugPoolDiscard(t *testing.T) {
 
 func TestClusterBackgroundLogger(t *testing.T) {
 	output := captureLogs(t, slog.LevelError)
-	var cluster Cluster
-	cluster.reportBackgroundError(ClusterRefresh, _ErrClusterClosed)
+	reportClusterRefreshErr(_ErrClusterClosed)
 	check.Require.Equal(t, "", output.take())
-	for source, msg := range map[BgErrorSrc]string{
-		ClusterRefresh: "redix: cluster refresh failed",
-		RetryCloseConn: "redix: cluster retry cleanup failed",
+	for _, tc := range []struct {
+		report func(error)
+		msg    string
+	}{
+		{reportClusterRefreshErr, "redix: cluster refresh failed"},
+		{reportClusterRetryCloseErr, "redix: cluster retry cleanup failed"},
 	} {
-		cluster.reportBackgroundError(source, io.EOF)
+		tc.report(io.EOF)
 		logs := output.take()
 		check.Require.Equal(t, 1, strings.Count(logs, `"level":"ERROR"`))
 		check.Require.Contains(t, logs, `"msg":"redix"`)
-		check.Require.Contains(t, logs, `"err":"`+msg+`: EOF"`)
+		check.Require.Contains(t, logs, `"err":"`+tc.msg+`: EOF"`)
 	}
 }
 
 func TestClusterErrHandler(t *testing.T) {
 	output := captureLogs(t, slog.LevelError)
-	var cluster Cluster
 	var reported []error
 	SetErrHandler(func(err error) { reported = append(reported, err) })
 	reportErr(nil)
-	cluster.reportBackgroundError(ClusterRefresh, _ErrClusterClosed)
-	cluster.reportBackgroundError(ClusterRefresh, io.EOF)
-	cluster.reportBackgroundError(RetryCloseConn, io.ErrClosedPipe)
+	reportClusterRefreshErr(_ErrClusterClosed)
+	reportClusterRefreshErr(io.EOF)
+	reportClusterRetryCloseErr(io.ErrClosedPipe)
 	check.Require.Equal(t, 2, len(reported))
 	check.Require.ErrorIs(t, reported[0], io.EOF)
 	check.Require.Equal(t, "redix: cluster refresh failed: EOF", reported[0].Error())
 	check.Require.ErrorIs(t, reported[1], io.ErrClosedPipe)
 	check.Require.Equal(t, "redix: cluster retry cleanup failed: "+io.ErrClosedPipe.Error(), reported[1].Error())
-
-	calls := 0
-	cluster.bgError = func(source BgErrorSrc, err error) {
-		calls++
-		check.Require.Equal(t, ClusterRefresh, source)
-		check.Require.True(t, err == io.EOF)
-	}
-	cluster.reportBackgroundError(ClusterRefresh, io.EOF)
-	check.Require.Equal(t, 1, calls)
-	check.Require.Equal(t, 2, len(reported))
 	check.Require.Equal(t, "", output.take())
 }
 

@@ -5,18 +5,15 @@ import (
 	"encoding/json/v2"
 )
 
-// JSONGetRes holds the JSON text returned by JSON.GET. This API is experimental.
-type JSONGetRes struct{ _CmdReply }
+// CmdJSONGet prepares JSON.GET.
+type CmdJSONGet struct{ _BulkCmd[OneRes, _StrArgs] }
 
-// CmdJSONGet prepares JSON.GET. This API is experimental.
-type CmdJSONGet struct{ _BulkCmd[JSONGetRes, _StrArgs] }
-
-// JSONGet reads JSON at the given paths. This API is experimental.
+// JSONGet reads JSON at the given paths.
 func (CmdAPI) JSONGet(key string, paths ...string) CmdJSONGet {
-	return CmdJSONGet{withWriteTo(newKeyStrCmd[JSONGetRes]("JSON.GET", key, paths...))}
+	return CmdJSONGet{withWriteTo(newKeyStrCmd[OneRes]("JSON.GET", key, paths...))}
 }
 
-// CmdJSONSet prepares JSON.SET. This API is experimental.
+// CmdJSONSet prepares JSON.SET.
 type CmdJSONSet struct {
 	key       string
 	path      string
@@ -26,7 +23,7 @@ type CmdJSONSet struct {
 
 // JSONSet writes JSON at path. Pass []byte or string for pre-encoded JSON,
 // a redix.JSON(...) argument, or any Go value to marshal with encoding/json/v2.
-// Keep mutable byte slices stable during execution. This API is experimental.
+// Keep mutable byte slices stable during execution.
 func (CmdAPI) JSONSet(key, path string, value any, opts ...json.Options) CmdJSONSet {
 	switch value.(type) {
 	case []byte, string, Argument:
@@ -73,10 +70,10 @@ func (c CmdJSONSet) ExecWithCtx(ctx context.Context, ex Executor) OneRes {
 // Send buffers JSON.SET on conn.
 func (c CmdJSONSet) Send(conn Conn) error { return c.rawCmd().Send(conn) }
 
-// CmdJSONDel prepares JSON.DEL. This API is experimental.
+// CmdJSONDel prepares JSON.DEL.
 type CmdJSONDel struct{ _StrCmd[OneRes] }
 
-// JSONDel deletes matches at path. This API is experimental.
+// JSONDel deletes matches at path.
 func (CmdAPI) JSONDel(key, path string) CmdJSONDel {
 	return CmdJSONDel{newKeyStrCmd[OneRes]("JSON.DEL", key, path)}
 }

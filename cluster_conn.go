@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"strconv"
 	"strings"
@@ -320,6 +321,23 @@ func (c *_ClusterConn) receiveWithCtx(ctx context.Context) (Value, error) {
 	return reply, err
 }
 
+// isNodeFailure reports transport or connection failures that may indicate a
+// node crashed or failed over, warranting a background topology refresh.
+func isNodeFailure(err error) bool {
+	if err == nil || isServerError(err) {
+		return false
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, ErrPoolExhausted) || errors.Is(err, _ErrClusterClosed) {
+		return false
+	}
+	var netErr net.Error
+	return errors.As(err, &netErr) ||
+		errors.Is(err, io.EOF) ||
+		errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, _ErrNoClusterConn)
+}
+
 func (c *_ClusterConn) observeMove(err error) {
 	if err == nil {
 		return
@@ -329,6 +347,10 @@ func (c *_ClusterConn) observeMove(err error) {
 		redirect.Addr = redirectAddress(redirect.Addr, c.boundAddr)
 		c.mu.Unlock()
 		c.cluster.requestRefresh(redirect)
+		return
+	}
+	if isNodeFailure(err) {
+		c.cluster.requestRefresh(nil)
 	}
 }
 
@@ -375,7 +397,8 @@ func (c *_ClusterConn) abort(err error) {
 	}
 }
 
-func (c *_ClusterConn) Close() { c.cluster.reportErr(c.close()) }
+func (c *_ClusterConn) Close() error { return c.close() }
+func (c *_ClusterConn) CloseQuiet()  { reportErr(c.close()) }
 
 func (c *_ClusterConn) close() error {
 	c.mu.Lock()

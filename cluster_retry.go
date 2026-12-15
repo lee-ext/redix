@@ -143,7 +143,7 @@ func (c *_ClusterConn) doAsk(ctx context.Context, addr string, q *_Command) (rep
 		case incomplete:
 			conn.abort(err)
 		case borrowed:
-			conn.Close()
+			conn.CloseQuiet()
 		}
 	}()
 
@@ -168,7 +168,7 @@ func (c *_ClusterConn) move(ctx context.Context, redirect *_RedirError) error {
 	c.mu.Unlock()
 
 	if closeErr != nil {
-		go cluster.reportBackgroundError(RetryCloseConn, closeErr)
+		go reportClusterRetryCloseErr(closeErr)
 	}
 	if readOnly {
 		cluster.mu.RLock()
@@ -192,7 +192,7 @@ func (c *_ClusterConn) move(ctx context.Context, redirect *_RedirError) error {
 	if c.err != nil {
 		err := c.err
 		c.mu.Unlock()
-		conn.Close()
+		conn.CloseQuiet()
 		return err
 	}
 	c.rc, c.boundAddr, c.readOnly = conn, addr, readOnly

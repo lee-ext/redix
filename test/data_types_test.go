@@ -25,7 +25,7 @@ func testDataTypes(t *testing.T, protocol redix.Protocol) {
 			t.Run(strconv.Itoa(i), func(t *testing.T) {
 				t.Parallel()
 				conn := getConn(pool)
-				t.Cleanup(conn.Close)
+				t.Cleanup(conn.CloseQuiet)
 				echoRes := redix.Cmd.Raw("ECHO", i).Exec(conn)
 				value, present, err := echoRes.Get[int64]()
 				check.Require.NoError(t, err)
@@ -39,7 +39,7 @@ func testDataTypes(t *testing.T, protocol redix.Protocol) {
 	check.Require.Equal(t, stats.IdleCount, stats.ActiveCount)
 
 	conn := getConn(pool)
-	t.Cleanup(conn.Close)
+	t.Cleanup(conn.CloseQuiet)
 
 	prefix := integrationKey("types") + ":"
 	keys := make([]any, 0, 7)

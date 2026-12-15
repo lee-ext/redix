@@ -20,7 +20,7 @@ func mockConn(t *testing.T, addr string) redix.Conn {
 	t.Cleanup(func() { check.Require.NoError(t, pool.Close()) })
 	conn, err := pool.GetConn()
 	check.Require.NoError(t, err)
-	t.Cleanup(conn.Close)
+	t.Cleanup(conn.CloseQuiet)
 	return conn
 }
 

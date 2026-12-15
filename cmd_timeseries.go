@@ -15,7 +15,7 @@ func (r TimeSeriesSampleRes) GetT2[R0, R1 RedisType]() (T2[R0, R1], [2]bool, err
 	if err != nil || row.Len() == 0 {
 		return T2[R0, R1]{}, [2]bool{}, err
 	}
-	return getT2(row, getConvFunc[R0](), getConvFunc[R1]())
+	return getT2(row, valueConverter[R0](), valueConverter[R1]())
 }
 
 // TimeSeriesRowsRes decodes range or read replies. Use Get[Value] for rows

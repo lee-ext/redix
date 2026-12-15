@@ -32,7 +32,7 @@ func TestWithProtocol(t *testing.T) {
 			var written bytes.Buffer
 			query, err := borrowTestConn(baseCtx(), "tcp", "", append(tc.options, dialTestConn(tc.replies, &written))...)
 			check.Require.NoError(t, err)
-			t.Cleanup(query.Close)
+			t.Cleanup(query.CloseQuiet)
 			pingRes := Cmd.Raw("PING").Exec(query)
 			pong, present, err := pingRes.Get[string]()
 			check.Require.NoError(t, err)
@@ -94,7 +94,7 @@ func TestRESP2ResultPreservesWireBytes(t *testing.T) {
 	const first = "*3\r\n:00042\r\n$5\r\na\r\nbc\r\n$-1\r\n"
 	c, err := borrowTestConn(baseCtx(), "tcp", "", WithProtocol(RESP2), dialTestConn(first+"+PONG\r\n", io.Discard))
 	check.Require.NoError(t, err)
-	t.Cleanup(c.Close)
+	t.Cleanup(c.CloseQuiet)
 	result := Cmd.Raw("MGET", "x", "y", "z").Exec(c)
 	value, present, err := result.Get[Value]()
 	check.Require.NoError(t, err)

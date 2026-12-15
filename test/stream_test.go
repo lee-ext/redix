@@ -24,12 +24,12 @@ func TestStream(t *testing.T) {
 	defer stream.Close()
 
 	const group = "workers"
-	check.Require.NoError(t, redix.Stream.CreateGroupWithCtx(ctx, stream, key, group, "0", true))
-	id, err := redix.Stream.AddWithCtx(ctx, stream, key, "*", "user_id", int64(42), "payload", []byte{0, 255})
+	check.Require.NoError(t, redix.Cmd.XGroup("CREATE", key, group, "0", "MKSTREAM").ExecWithCtx(ctx, stream).Err())
+	id, _, err := redix.Cmd.XAdd(key, "*", "user_id", int64(42), "payload", []byte{0, 255}).ExecWithCtx(ctx, stream).Get[string]()
 	check.Require.NoError(t, err)
 	check.Require.True(t, len(id) > 0)
 
-	msgs, err := redix.Stream.RangeWithCtx(ctx, stream, key, "-", "+", 1)
+	msgs, err := redix.Cmd.XRange(key, "-", "+", "COUNT", 1).ExecWithCtx(ctx, stream).Msgs()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, 1, len(msgs))
 	check.Require.Equal(t, id, msgs[0].ID)
@@ -61,10 +61,10 @@ func TestStream(t *testing.T) {
 		redix.StreamCursor{Key: key, ID: ">"}).Receive()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, []redix.StreamBatch{{Key: key, Msgs: msgs}}, batches)
-	count, err := redix.Stream.AckWithCtx(ctx, stream, key, group, id)
+	count, _, err := redix.Cmd.XAck(key, group, id).ExecWithCtx(ctx, stream).Get[int64]()
 	check.Require.NoError(t, err)
 	check.Require.EqualValues(t, 1, count)
-	count, err = redix.Stream.AckWithCtx(ctx, stream, key, group, id)
+	count, _, err = redix.Cmd.XAck(key, group, id).ExecWithCtx(ctx, stream).Get[int64]()
 	check.Require.NoError(t, err)
 	check.Require.Zero(t, count)
 

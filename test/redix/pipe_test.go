@@ -81,3 +81,36 @@ func TestPipeCancelsBlockedReceive(t *testing.T) {
 		check.Require.ErrorIs(t, conn.Err(), context.Canceled)
 	})
 }
+
+func TestPipeExec(t *testing.T) {
+	pool := hotPool(t, "$3\r\nAda\r\n-WRONGTYPE wrong kind\r\n:42\r\n")
+	results, err := Pipe.Batch(
+		Cmd.Get("user:1"),
+		Cmd.Raw("BAD"),
+		Cmd.Incr("count"),
+	).ExecWithCtx(t.Context(), pool)
+	check.Require.NoError(t, err)
+	check.Require.Equal(t, 3, len(results))
+	check.Require.Equal(t, 1, pool.IdleCount())
+
+	name, present, err := results[0].Get[string]()
+	check.Require.NoError(t, err)
+	check.Require.True(t, present)
+	check.Require.Equal(t, "Ada", name)
+
+	check.Require.ErrorIs(t, results[1].Err(), Error("WRONGTYPE wrong kind"))
+
+	n, present, err := results[2].Get[int]()
+	check.Require.NoError(t, err)
+	check.Require.True(t, present)
+	check.Require.Equal(t, 42, n)
+
+	// Empty batch returns empty slice without error.
+	empty, err := Pipe.Batch().Exec(pool)
+	check.Require.NoError(t, err)
+	check.Require.Equal(t, 0, len(empty))
+
+	// Session commands require a borrowed Conn.
+	_, err = Pipe.Batch(Cmd.Watch("k")).Exec(pool)
+	check.Require.ErrorIs(t, err, _ErrNeedsConn)
+}

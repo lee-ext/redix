@@ -25,8 +25,7 @@ var _ErrHandler atomic.Pointer[func(error)]
 
 // SetErrHandler sets a global handler for cleanup and background errors that
 // cannot be returned to the caller. By default, redix logs them with slog.Error.
-// Pass nil to disable global error reporting. Debug logs and Cluster.BgError
-// are independent of this setting.
+// Pass nil to disable global error reporting. Debug logs follow slog.Default().
 //
 // The handler runs synchronously and may be called concurrently. Return
 // promptly and avoid calling back into the same connection, pool or cluster.

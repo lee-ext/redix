@@ -16,7 +16,7 @@ func TestLuaScript(t *testing.T) {
 			ctx := t.Context()
 			conn, err := pool.GetConnWithCtx(ctx)
 			check.Require.NoError(t, err)
-			t.Cleanup(conn.Close)
+			t.Cleanup(conn.CloseQuiet)
 
 			key := integrationKey("lua:counter")
 			t.Cleanup(func() {

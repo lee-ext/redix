@@ -49,7 +49,7 @@ func BenchmarkConvFunc(b *testing.B) {
 		b.ReportAllocs()
 		var convert _ConvFunc[int64]
 		for b.Loop() {
-			convert = getConvFunc[int64]()
+			convert = valueConverter[int64]()
 		}
 		runtime.KeepAlive(convert)
 	})
@@ -65,7 +65,7 @@ func BenchmarkConvFunc(b *testing.B) {
 		b.ReportAllocs()
 		var convert _ConvFunc[string]
 		for b.Loop() {
-			convert = getConvFunc[string]()
+			convert = valueConverter[string]()
 		}
 		runtime.KeepAlive(convert)
 	})
@@ -84,7 +84,18 @@ func BenchmarkConvFunc(b *testing.B) {
 		var value int64
 		var err error
 		for b.Loop() {
-			value, err = getConvFunc[int64]()(reply)
+			value, err = valueConverter[int64]()(reply)
+		}
+		if value != 123456 || err != nil {
+			b.Fatalf("decode = %d, %v", value, err)
+		}
+	})
+	b.Run("DecodeInt64/Direct", func(b *testing.B) {
+		b.ReportAllocs()
+		var value int64
+		var err error
+		for b.Loop() {
+			value, err = convertValue[int64](reply)
 		}
 		if value != 123456 || err != nil {
 			b.Fatalf("decode = %d, %v", value, err)
@@ -96,6 +107,19 @@ func BenchmarkConvFunc(b *testing.B) {
 		var err error
 		for b.Loop() {
 			value, err = getUnsafeConvFunc[int64]()(reply)
+		}
+		if value != 123456 || err != nil {
+			b.Fatalf("decode = %d, %v", value, err)
+		}
+	})
+
+	payload := []byte("123456")
+	b.Run("ConvertPayload/Int64", func(b *testing.B) {
+		b.ReportAllocs()
+		var value int64
+		var err error
+		for b.Loop() {
+			value, err = convertPayload[int64](payload)
 		}
 		if value != 123456 || err != nil {
 			b.Fatalf("decode = %d, %v", value, err)

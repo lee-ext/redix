@@ -148,39 +148,39 @@ func bulkData(payload []byte) Value {
 }
 
 func convertPayload[T RedisType](payload []byte) (T, error) {
-	var value any
+	var result T
 	var err error
-	switch any(*new(T)).(type) {
-	case int:
-		value, err = narrowInt(parseInt64(payload))
-	case int32:
-		value, err = narrowInt32(parseInt64(payload))
-	case int64:
-		value, err = parseInt64(payload)
-	case uint:
-		value, err = narrowUint(parseUint64(payload))
-	case uint32:
-		value, err = narrowUint32(parseUint64(payload))
-	case uint64:
-		value, err = parseUint64(payload)
-	case float64:
-		value, err = parseFloat64(payload)
-	case bool:
-		value, err = parseBool(payload)
-	case string:
-		value = payloadString(payload)
-	case []byte:
-		value = append([]byte{}, payload...)
-	case GeoPos:
-		value, err = GeoPos{}, (Value{}).convErr(KindBulkStr, "array")
-	case Value:
+	switch dst := any(&result).(type) {
+	case *int:
+		*dst, err = narrowInt(parseInt64(payload))
+	case *int32:
+		*dst, err = narrowInt32(parseInt64(payload))
+	case *int64:
+		*dst, err = parseInt64(payload)
+	case *uint:
+		*dst, err = narrowUint(parseUint64(payload))
+	case *uint32:
+		*dst, err = narrowUint32(parseUint64(payload))
+	case *uint64:
+		*dst, err = parseUint64(payload)
+	case *float64:
+		*dst, err = parseFloat64(payload)
+	case *bool:
+		*dst, err = parseBool(payload)
+	case *string:
+		*dst = payloadString(payload)
+	case *[]byte:
+		*dst = append([]byte{}, payload...)
+	case *GeoPos:
+		err = (Value{}).convErr(KindBulkStr, "array")
+	case *Value:
 		raw := make([]byte, len(payload))
 		copy(raw, payload)
-		value = bulkData(raw)
+		*dst = bulkData(raw)
 	default:
 		panic("redix: missing RedisType converter")
 	}
-	return value.(T), err
+	return result, err
 }
 
 func (v Value) toValue() (Value, error) {

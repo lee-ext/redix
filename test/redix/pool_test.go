@@ -112,7 +112,7 @@ func TestPoolPipeline(t *testing.T) {
 	pool := &Pool{maxIdle: 1, maxActive: 1, dialFunc: d.dialWithCtx}
 	t.Cleanup(func() { check.Require.NoError(t, pool.Close()) })
 	conn := getPoolConn(pool)
-	t.Cleanup(conn.Close)
+	t.Cleanup(conn.CloseQuiet)
 
 	check.Require.NoError(t, conn.Send("ECHO", "42"))
 	check.Require.NoError(t, conn.Send("ECHO"))
@@ -162,7 +162,7 @@ func TestPoolGetConn(t *testing.T) {
 	t.Cleanup(func() { check.Require.NoError(t, pool.Close()) })
 
 	conn := getPoolConn(pool)
-	t.Cleanup(conn.Close)
+	t.Cleanup(conn.CloseQuiet)
 	check.Require.NoError(t, conn.Err())
 	result := Cmd.Raw("ECHO", "borrowed").Exec(conn)
 	check.Require.Equal(t, []string{"ECHO"}, d.commands)
@@ -180,7 +180,7 @@ func TestPoolGetConn(t *testing.T) {
 
 	_, err = PubSub.Subscribe(exhausted, "events")
 	check.Require.ErrorIs(t, err, ErrPoolExhausted)
-	_, err = Stream.Add(exhausted, "events", "*", "user_id", 42)
+	err = Cmd.XAdd("events", "*", "user_id", 42).Exec(exhausted).Err()
 	check.Require.ErrorIs(t, err, ErrPoolExhausted)
 
 	conn.Close()
@@ -194,7 +194,7 @@ func TestPoolGetConn(t *testing.T) {
 
 	next, err := pool.GetConn()
 	check.Require.NoError(t, err)
-	t.Cleanup(next.Close)
+	t.Cleanup(next.CloseQuiet)
 	// The previous handle must stay closed when its socket is borrowed again.
 	check.Require.ErrorIs(t, conn.Err(), _ErrConnClosed)
 	conn.Close()
@@ -246,7 +246,7 @@ func TestPoolContextualConnections(t *testing.T) {
 
 	cmd, err := pool.GetConnWithCtx(ctx)
 	check.Require.NoError(t, err)
-	t.Cleanup(cmd.Close)
+	t.Cleanup(cmd.CloseQuiet)
 	cancel()
 	getRes := Cmd.Get("key").ExecWithCtx(ctx, cmd)
 	_, _, err = getRes.Get[string]()
@@ -1384,7 +1384,7 @@ func TestPoolWaitGetCanceledContext(t *testing.T) {
 
 			conn, err := p.GetConnWithCtx(t.Context())
 			check.Require.NoError(t, err)
-			t.Cleanup(conn.Close)
+			t.Cleanup(conn.CloseQuiet)
 			if tc.idle {
 				conn.Close()
 			}

@@ -68,7 +68,7 @@ func TestResultReplies(t *testing.T) {
 	raw, err := dial("tcp", "", WithProtocol(RESP2), dialTestConn("+OK\r\n$-1\r\n-ERR invalid command\r\n", io.Discard))
 	check.Require.NoError(t, err)
 	conn := pooledTestConn(raw)
-	t.Cleanup(conn.Close)
+	t.Cleanup(conn.CloseQuiet)
 
 	setRes := Cmd.Raw("SET", "key", "value").Exec(conn)
 	value, present, err := setRes.Get[string]()
@@ -132,7 +132,7 @@ func TestTakeBulkBytes(t *testing.T) {
 	const bulk = "$5\r\n" + payload + "\r\n"
 	conn, err := borrowTestConn(baseCtx(), "tcp", "", WithProtocol(RESP2), dialTestConn(bulk+bulk+bulk+"$0\r\n\r\n$-1\r\n+PONG\r\n"+bulk+bulk, io.Discard))
 	check.Require.NoError(t, err)
-	t.Cleanup(conn.Close)
+	t.Cleanup(conn.CloseQuiet)
 
 	result := Cmd.Get("key").Exec(conn)
 	owned := result.base.data.raw
@@ -244,7 +244,7 @@ func TestPreparedCommandExecution(t *testing.T) {
 	var wire bytes.Buffer
 	conn, err := borrowTestConn(baseCtx(), "tcp", "", WithProtocol(RESP2), dialTestConn("+OK\r\n+old\r\n*2\r\n$5\r\nvalue\r\n$-1\r\n+PONG\r\n", &wire))
 	check.Require.NoError(t, err)
-	t.Cleanup(conn.Close)
+	t.Cleanup(conn.CloseQuiet)
 
 	set := Cmd.Set("key", "value").NX().PX(10000)
 	other := set.XX().EX(20).Get()
@@ -252,7 +252,7 @@ func TestPreparedCommandExecution(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	canceled, err := borrowTestConn(ctx, "tcp", "", WithProtocol(RESP2), dialTestConn("", &wire))
 	check.Require.NoError(t, err)
-	t.Cleanup(canceled.Close)
+	t.Cleanup(canceled.CloseQuiet)
 	cancel()
 	setRes := Cmd.Set("key", "canceled").ExecWithCtx(ctx, canceled)
 	_, _, err = setRes.Get[string]()
@@ -1183,7 +1183,7 @@ func TestReadDeadline(t *testing.T) {
 				conn, err := borrowTestConn(ctx, "tcp", "", WithReadTimeout(tc.dialTimeout),
 					WithDialFunc(func(context.Context, string, string) (net.Conn, error) { return raw, nil }))
 				check.Require.NoError(t, err)
-				t.Cleanup(conn.Close)
+				t.Cleanup(conn.CloseQuiet)
 
 				if receive {
 					result := conn.ReceiveWithCtx(ctx)
@@ -1205,4 +1205,34 @@ func TestReadDeadline(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestWithBufferSize(t *testing.T) {
+	raw, err := dial("tcp", "", WithProtocol(RESP2), WithBufferSize(16*1024, 32*1024), dialTestConn("+PONG\r\n", io.Discard))
+	check.Require.NoError(t, err)
+	c := raw.(*_Conn)
+	check.Require.Equal(t, 16*1024, c.br.Size())
+	check.Require.Equal(t, 32*1024, c.bw.Size())
+	check.Require.NoError(t, c.Close())
+
+	_, err = dial("tcp", "", WithProtocol(RESP2), WithBufferSize(-1, 0), dialTestConn("", io.Discard))
+	check.Require.ErrorContains(t, err, "negative buffer size")
+}
+
+func TestDefaultOptionsAndOverrides(t *testing.T) {
+	o := buildOptions(nil)
+	check.Require.Equal(t, 5*time.Second, o.dialer.Timeout)
+	check.Require.Equal(t, 3*time.Second, o.readTimeout)
+	check.Require.Equal(t, 3*time.Second, o.writeTimeout)
+
+	p := newDialPool("127.0.0.1:6379")
+	check.Require.True(t, p.maxActive > 0 && p.maxActive <= 128)
+	check.Require.False(t, p.wait)
+
+	// Zero explicitly disables limits and timeouts.
+	oZero := buildOptions([]Option{WithReadTimeout(0), WithWriteTimeout(0), WithMaxActive(0, false)})
+	check.Require.Zero(t, oZero.readTimeout)
+	check.Require.Zero(t, oZero.writeTimeout)
+	pZero := newDialPool("127.0.0.1:6379", WithMaxActive(0, false))
+	check.Require.Zero(t, pZero.maxActive)
 }

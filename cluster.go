@@ -13,39 +13,24 @@ import (
 // HashSlots is the number of slots supported by redis cluster.
 const HashSlots = 16384
 
-// BgErrorSrc identifies the origin of a background error as reported by calls
-// to Cluster.BgError, when set.
-type BgErrorSrc uint
-
-// List of possible BgErrorSrc values.
-const (
-	// ClusterRefresh indicates the error comes from a background refresh of
-	// cluster slots mapping, e.g. following reception of a MOVED error.
-	ClusterRefresh BgErrorSrc = iota
-	// RetryCloseConn indicates the error comes from the call to Close for a
-	// previous connection, before retrying a command with a new one.
-	RetryCloseConn
-)
-
 // Cluster routes commands through a pool per Redis node.
 // Concurrent use is safe.
 type Cluster struct {
-	startupNodes  []string
-	opts          []Option
-	createPool    func(address string, options ...Option) (*Pool, error)
-	poolWaitTime  time.Duration
-	bgError       func(BgErrorSrc, error)
-	layoutRefresh func(old, new [HashSlots][]string)
-	errHandler    func(error)
-	errHandlerSet bool
+	startupNodes    []string
+	opts            []Option
+	createPool      func(address string, options ...Option) (*Pool, error)
+	poolWaitTime    time.Duration
+	refreshInterval time.Duration
+	layoutRefresh   func(old, new [HashSlots][]string)
 
-	mu         sync.RWMutex        // protects following fields
-	err        error               // closed cluster error
-	pools      map[string]*Pool    // created pools per node address
-	masters    map[string]bool     // set of known active master nodes addresses, kept up-to-date
-	replicas   map[string]bool     // set of known active replica nodes addresses, kept up-to-date
-	mapping    [HashSlots][]string // hash slot number to master and replica(s) addresses, master is always at [0]
-	refreshing bool                // indicates if there's a refresh in progress
+	mu          sync.RWMutex        // protects following fields
+	err         error               // closed cluster error
+	pools       map[string]*Pool    // created pools per node address
+	masters     map[string]bool     // set of known active master nodes addresses, kept up-to-date
+	replicas    map[string]bool     // set of known active replica nodes addresses, kept up-to-date
+	mapping     [HashSlots][]string // hash slot number to master and replica(s) addresses, master is always at [0]
+	refreshing  bool                // indicates if there's a refresh in progress
+	stopRefresh chan struct{}       // closed by Close to stop periodic refresh goroutine
 }
 
 // DialCluster discovers the cluster using the supplied startup nodes and
@@ -60,53 +45,64 @@ func DialClusterWithCtx(ctx context.Context, startupNodes []string, options ...O
 		ctx = baseCtx()
 	}
 	o := buildOptions(options)
+	if o.refreshInterval < 0 {
+		return nil, errors.New("redix: negative refresh interval")
+	}
 	cluster := &Cluster{
-		startupNodes:  slices.Clone(startupNodes),
-		opts:          slices.Clone(options),
-		createPool:    o.createPool,
-		poolWaitTime:  o.poolWaitTime,
-		bgError:       o.bgError,
-		layoutRefresh: o.layoutRefresh,
-		errHandler:    o.errHandler,
-		errHandlerSet: o.errHandlerSet,
+		startupNodes:    slices.Clone(startupNodes),
+		opts:            slices.Clone(options),
+		createPool:      o.createPool,
+		poolWaitTime:    o.poolWaitTime,
+		refreshInterval: o.refreshInterval,
+		layoutRefresh:   o.layoutRefresh,
 	}
 	if err := cluster.RefreshWithCtx(ctx); err != nil {
 		_ = cluster.Close()
 		return nil, err
 	}
+	if cluster.refreshInterval > 0 {
+		cluster.startPeriodicRefresh()
+	}
 	return cluster, nil
 }
 
-func (c *Cluster) reportErr(err error) {
-	if err == nil {
+func (c *Cluster) startPeriodicRefresh() {
+	stop := make(chan struct{})
+	c.mu.Lock()
+	if c.err != nil {
+		c.mu.Unlock()
 		return
 	}
-	if c != nil && c.errHandlerSet {
-		if c.errHandler != nil {
-			c.errHandler(err)
+	c.stopRefresh = stop
+	interval := c.refreshInterval
+	c.mu.Unlock()
+
+	go func() {
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+				c.requestRefresh(nil)
+			}
 		}
-		return
-	}
-	reportErr(err)
+	}()
 }
 
-func (c *Cluster) reportBackgroundError(source BgErrorSrc, err error) {
+func reportClusterRefreshErr(err error) {
+	if err == nil || errors.Is(err, _ErrClusterClosed) {
+		return
+	}
+	reportErr(fmt.Errorf("redix: cluster refresh failed: %w", err))
+}
+
+func reportClusterRetryCloseErr(err error) {
 	if err == nil {
 		return
 	}
-	if c.bgError != nil {
-		c.bgError(source, err)
-		return
-	}
-	if source == ClusterRefresh {
-		// Closing the cluster can interrupt an in-flight refresh.
-		if errors.Is(err, _ErrClusterClosed) {
-			return
-		}
-		c.reportErr(fmt.Errorf("redix: cluster refresh failed: %w", err))
-	} else {
-		c.reportErr(fmt.Errorf("redix: cluster retry cleanup failed: %w", err))
-	}
+	reportErr(fmt.Errorf("redix: cluster retry cleanup failed: %w", err))
 }
 
 func (c *Cluster) getConnForAddr(ctx context.Context, addr string) (*_ActiveConn, error) {
@@ -235,7 +231,7 @@ func (c *Cluster) getConn(ctx context.Context, preferredSlot int, readOnly bool)
 			// Keep the fallback for wrapped network timeouts from the dialer.
 			return nil, "", err
 		}
-		if err == _ErrNoNodeForSlot {
+		if err == _ErrNoNodeForSlot || isNodeFailure(err) {
 			c.requestRefresh(nil)
 		}
 	}
@@ -309,7 +305,12 @@ func (c *Cluster) Close() error {
 	}
 	c.err = _ErrClusterClosed
 	pools := c.pools
+	stop := c.stopRefresh
+	c.stopRefresh = nil
 	c.mu.Unlock()
+	if stop != nil {
+		close(stop)
+	}
 
 	// Once closed, pools stays available for Stats and is no longer modified.
 	for _, pool := range pools {

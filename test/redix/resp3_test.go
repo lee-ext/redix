@@ -123,7 +123,7 @@ func TestDialRESP3Handshake(t *testing.T) {
 	query, err := borrowTestConn(baseCtx(), "tcp", "", dialTestConn(hello+"+OK\r\n", &written),
 		WithPassword("test"), WithClientName("redix"), WithDatabase(2))
 	check.Require.NoError(t, err)
-	t.Cleanup(query.Close)
+	t.Cleanup(query.CloseQuiet)
 	check.Require.Equal(t,
 		"*7\r\n$5\r\nHELLO\r\n$1\r\n3\r\n$4\r\nAUTH\r\n$7\r\ndefault\r\n$4\r\ntest\r\n$7\r\nSETNAME\r\n$5\r\nredix\r\n"+
 			"*2\r\n$6\r\nSELECT\r\n$1\r\n2\r\n",
@@ -143,7 +143,7 @@ func TestRESP3CommandRepliesAndPushes(t *testing.T) {
 	const attributed = "|1\r\n+source\r\n+server\r\n:42\r\n"
 	query, err := borrowTestConn(t.Context(), "tcp", "", dialTestConn(hello+push+attributed+push+":7\r\n"+push+":8\r\n", io.Discard), WithProtocol(RESP3))
 	check.Require.NoError(t, err)
-	t.Cleanup(query.Close)
+	t.Cleanup(query.CloseQuiet)
 	incrRes := Cmd.Raw("INCR", "key").Exec(query)
 	number, present, err := incrRes.Get[int64]()
 	check.Require.NoError(t, err)

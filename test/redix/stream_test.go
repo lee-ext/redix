@@ -72,8 +72,7 @@ func TestRESP3StreamReply(t *testing.T) {
 		check.Require.NoError(t, err)
 	})
 	stream := pooledTestConn(connection)
-	_, err = Stream.AddWithCtx(t.Context(), stream, key, "1-0", "field", "value")
-	check.Require.NoError(t, err)
+	check.Require.NoError(t, Cmd.XAdd(key, "1-0", "field", "value").ExecWithCtx(t.Context(), stream).Err())
 	batches, err := Stream.ReadWithCtx(t.Context(), stream, 0, 0, StreamCursor{Key: key, ID: "0"}).Receive()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, []StreamBatch{{Key: key, Msgs: []StreamMsg{{
@@ -100,29 +99,27 @@ func TestStreamManagement(t *testing.T) {
 				_, err := raw.Do("DEL", key)
 				check.Require.NoError(t, err)
 			})
-			check.Require.NoError(t, Stream.CreateGroup(stream, key, group, "0", true))
-			info, err := Stream.Info(stream, key)
+			check.Require.NoError(t, Cmd.XGroup("CREATE", key, group, "0", "MKSTREAM").Exec(stream).Err())
+			info, err := Cmd.XInfo("STREAM", key).Exec(stream).StreamInfo()
 			check.Require.NoError(t, err)
 			check.Require.Nil(t, info.FirstEntry)
 			check.Require.Nil(t, info.LastEntry)
-			pending, err := Stream.Pending(stream, key, group)
+			pending, err := Cmd.XPending(key, group).Exec(stream).Summary()
 			check.Require.NoError(t, err)
 			check.Require.Equal(t, StreamPending{}, pending)
 
-			_, err = Stream.Add(stream, key, "1-0", "item", "first")
-			check.Require.NoError(t, err)
-			_, err = Stream.Add(stream, key, "2-0", "item", "second")
-			check.Require.NoError(t, err)
+			check.Require.NoError(t, Cmd.XAdd(key, "1-0", "item", "first").Exec(stream).Err())
+			check.Require.NoError(t, Cmd.XAdd(key, "2-0", "item", "second").Exec(stream).Err())
 			_, err = Stream.ReadGroup(stream, group, "worker-1", 0, 0, StreamCursor{Key: key, ID: ">"}).Receive()
 			check.Require.NoError(t, err)
 
-			pending, err = Stream.Pending(stream, key, group)
+			pending, err = Cmd.XPending(key, group).Exec(stream).Summary()
 			check.Require.NoError(t, err)
 			check.Require.Equal(t, StreamPending{
 				Count: 2, MinID: "1-0", MaxID: "2-0",
 				Consumers: []T2[string, int64]{{V0: "worker-1", V1: 2}},
 			}, pending)
-			entries, err := Stream.PendingEntries(stream, key, group, "-", "+", 10, 0, "worker-1")
+			entries, err := Cmd.XPending(key, group, "-", "+", 10, "worker-1").Exec(stream).Entries()
 			check.Require.NoError(t, err)
 			check.Require.Equal(t, 2, len(entries))
 			check.Require.Equal(t, "1-0", entries[0].ID)
@@ -130,12 +127,12 @@ func TestStreamManagement(t *testing.T) {
 			check.Require.True(t, entries[0].Idle >= int64(0), "expected a value at least zero")
 			check.Require.EqualValues(t, 1, entries[0].Deliveries)
 			if supportsAutoClaim {
-				entries, err = Stream.PendingEntries(stream, key, group, "-", "+", 10, time.Hour, "")
+				entries, err = Cmd.XPending(key, group, "IDLE", time.Hour.Milliseconds(), "-", "+", 10).Exec(stream).Entries()
 				check.Require.NoError(t, err)
 				check.Require.Equal(t, 0, len(entries))
 			}
 
-			info, err = Stream.Info(stream, key)
+			info, err = Cmd.XInfo("STREAM", key).Exec(stream).StreamInfo()
 			check.Require.NoError(t, err)
 			check.Require.EqualValues(t, 2, info.Length)
 			check.Require.True(t, info.RadixTreeKeys > 0, "expected a positive value")
@@ -146,13 +143,13 @@ func TestStreamManagement(t *testing.T) {
 			check.Require.NotNil(t, info.LastEntry)
 			check.Require.Equal(t, "1-0", info.FirstEntry.ID)
 			check.Require.Equal(t, "2-0", info.LastEntry.ID)
-			groups, err := Stream.Groups(stream, key)
+			groups, err := Cmd.XInfo("GROUPS", key).Exec(stream).Groups()
 			check.Require.NoError(t, err)
 			check.Require.Equal(t, 1, len(groups))
 			check.Require.Equal(t, group, groups[0].Name)
 			check.Require.EqualValues(t, 2, groups[0].Pending)
 			check.Require.Equal(t, "2-0", groups[0].LastDeliveredID)
-			consumers, err := Stream.Consumers(stream, key, group)
+			consumers, err := Cmd.XInfo("CONSUMERS", key, group).Exec(stream).Consumers()
 			check.Require.NoError(t, err)
 			check.Require.Equal(t, 1, len(consumers))
 			check.Require.Equal(t, "worker-1", consumers[0].Name)
@@ -161,15 +158,15 @@ func TestStreamManagement(t *testing.T) {
 			if !supportsAutoClaim {
 				return
 			}
-			claimed, err := Stream.AutoClaim(stream, key, group, "worker-2", 0, "0-0", 1)
+			claimed, err := Cmd.XAutoClaim(key, group, "worker-2", 0, "0-0", "COUNT", 1).Exec(stream).AutoClaim()
 			check.Require.NoError(t, err)
 			check.Require.Equal(t, "2-0", claimed.NextID)
 			check.Require.Equal(t, []StreamMsg{*info.FirstEntry}, claimed.Entries)
-			ids, err := Stream.AutoClaimIDs(stream, key, group, "worker-2", 0, claimed.NextID, 0)
+			ids, err := Cmd.XAutoClaim(key, group, "worker-2", 0, claimed.NextID, "JUSTID").Exec(stream).AutoClaimIDs()
 			check.Require.NoError(t, err)
 			check.Require.Equal(t, "0-0", ids.NextID)
 			check.Require.Equal(t, []string{"2-0"}, ids.Entries)
-			entries, err = Stream.PendingEntries(stream, key, group, "-", "+", 10, 0, "worker-2")
+			entries, err = Cmd.XPending(key, group, "-", "+", 10, "worker-2").Exec(stream).Entries()
 			check.Require.NoError(t, err)
 			check.Require.Equal(t, 2, len(entries))
 			check.Require.EqualValues(t, 2, entries[0].Deliveries)
@@ -177,7 +174,7 @@ func TestStreamManagement(t *testing.T) {
 
 			_, err = raw.Do("XDEL", key, "2-0")
 			check.Require.NoError(t, err)
-			ids, err = Stream.AutoClaimIDs(stream, key, group, "worker-2", 0, "2-0", 1)
+			ids, err = Cmd.XAutoClaim(key, group, "worker-2", 0, "2-0", "COUNT", 1, "JUSTID").Exec(stream).AutoClaimIDs()
 			check.Require.NoError(t, err)
 			if serverVersion.major < 7 {
 				// Redis 6.2 JUSTID can return an ID whose stream entry was deleted.
@@ -194,7 +191,7 @@ func TestStreamManagement(t *testing.T) {
 func TestStreamReceiver(t *testing.T) {
 	admin, err := DialDefaultServer()
 	check.Require.NoError(t, err)
-	t.Cleanup((pooledTestConn(admin)).Close)
+	t.Cleanup((pooledTestConn(admin)).CloseQuiet)
 
 	addr, err := DefaultServerAddr()
 	check.Require.NoError(t, err)
@@ -210,16 +207,16 @@ func TestStreamReceiver(t *testing.T) {
 		check.Require.NoError(t, err)
 	})
 
-	_, err = Stream.AddWithCtx(ctx, stream, key, "*", "field")
+	err = Cmd.XAdd(key, "*", "field").ExecWithCtx(ctx, stream).Err()
 	var serverErr Error
 	check.Require.ErrorAs(t, err, &serverErr)
 
-	id, err := Stream.AddWithCtx(ctx, stream, key, "*", []byte("field"), []byte{0, 255})
+	id, _, err := Cmd.XAdd(key, "*", []byte("field"), []byte{0, 255}).ExecWithCtx(ctx, stream).Get[string]()
 	check.Require.NoError(t, err)
 	want := []StreamMsg{{ID: id, Fields: []T2[string, []byte]{
 		{V0: "field", V1: []byte{0, 255}},
 	}}}
-	msgs, err := Stream.RangeWithCtx(ctx, stream, key, "-", "+", 1)
+	msgs, err := Cmd.XRange(key, "-", "+", "COUNT", 1).ExecWithCtx(ctx, stream).Msgs()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, want, msgs)
 
@@ -236,7 +233,7 @@ func TestStreamReceiver(t *testing.T) {
 	check.Require.Nil(t, batches)
 
 	// Redis returns a null field list when reading a deleted pending entry.
-	check.Require.NoError(t, Stream.CreateGroupWithCtx(ctx, stream, key, "workers", "0", false))
+	check.Require.NoError(t, Cmd.XGroup("CREATE", key, "workers", "0").ExecWithCtx(ctx, stream).Err())
 	_, err = Stream.ReadGroupWithCtx(ctx, stream, "workers", "worker-1", 0, 0,
 		StreamCursor{Key: key, ID: ">"}).Receive()
 	check.Require.NoError(t, err)

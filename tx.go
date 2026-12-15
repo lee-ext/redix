@@ -52,7 +52,7 @@ func (b TxBatch) ExecWithCtx(ctx context.Context, ex Executor) BaseRes {
 		return newBaseRes(Value{}, err)
 	}
 	if release {
-		defer conn.Close()
+		defer conn.CloseQuiet()
 	}
 	if err := b.prepareConn(ctx, conn); err != nil {
 		return newBaseRes(Value{}, err)

@@ -84,7 +84,7 @@ func TestClusterRedis(t *testing.T) {
 		t.Cleanup(func() { check.Require.NoError(t, cluster.Close()) })
 		query, err := cluster.GetConnWithCtx(t.Context())
 		check.Require.NoError(t, err)
-		t.Cleanup(query.Close)
+		t.Cleanup(query.CloseQuiet)
 
 		const key = "cluster:resp3:hash"
 		t.Cleanup(func() {
@@ -188,7 +188,7 @@ func testClusterShardPubSub(t *testing.T, ports []string) {
 	subConn = nil
 
 	query := getConn(cluster)
-	t.Cleanup(query.Close)
+	t.Cleanup(query.CloseQuiet)
 	check.Require.NoError(t, query.Bind(first))
 	check.Require.True(t, previous == query.(*_ClusterConn).rc.pc.c, "want identical pointers")
 	pingRes := Cmd.Raw("PING").Exec(query)
@@ -218,7 +218,7 @@ func testClusterQueries(t *testing.T, ports []string) {
 
 	t.Run("typed query", func(t *testing.T) {
 		conn := getConn(cluster)
-		t.Cleanup(conn.Close)
+		t.Cleanup(conn.CloseQuiet)
 		getRes := Cmd.Raw("GET", []byte(second)).Exec(conn)
 		number, present, err := getRes.Get[int64]()
 		check.Require.NoError(t, err)
@@ -253,7 +253,7 @@ func testClusterQueries(t *testing.T, ports []string) {
 
 	t.Run("pipeline", func(t *testing.T) {
 		conn := getConn(cluster)
-		t.Cleanup(conn.Close)
+		t.Cleanup(conn.CloseQuiet)
 		check.Require.NoError(t, conn.Bind(first))
 		getRes := Cmd.Raw("GET", first).Exec(conn)
 		value, present, err := getRes.Get[string]()
@@ -443,7 +443,15 @@ func TestClusterRefreshAllFail(t *testing.T) {
 
 func TestClusterNoNode(t *testing.T) {
 	failed := make(chan error, 1)
-	c := &Cluster{bgError: func(_ BgErrorSrc, err error) { failed <- err }}
+	prevHandler := _ErrHandler.Load()
+	t.Cleanup(func() { _ErrHandler.Store(prevHandler) })
+	SetErrHandler(func(err error) {
+		select {
+		case failed <- err:
+		default:
+		}
+	})
+	c := &Cluster{}
 	defer func() { _ = c.Close() }()
 
 	conn := getConn(c).(*_ClusterConn)
@@ -799,10 +807,10 @@ func runStreamCommands(t *testing.T, c *Cluster) {
 
 	writer := getConn(c)
 	defer writer.Close()
-	check.Require.NoError(t, Stream.CreateGroupWithCtx(t.Context(), writer, key, "workers", "0", true))
-	id, err := Stream.AddWithCtx(t.Context(), writer, key, "*", "name", "order")
+	check.Require.NoError(t, Cmd.XGroup("CREATE", key, "workers", "0", "MKSTREAM").ExecWithCtx(t.Context(), writer).Err())
+	id, _, err := Cmd.XAdd(key, "*", "name", "order").ExecWithCtx(t.Context(), writer).Get[string]()
 	check.Require.NoError(t, err)
-	otherID, err := Stream.AddWithCtx(t.Context(), writer, otherKey, "*", "name", "invoice")
+	otherID, _, err := Cmd.XAdd(otherKey, "*", "name", "invoice").ExecWithCtx(t.Context(), writer).Get[string]()
 	check.Require.NoError(t, err)
 
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
@@ -828,7 +836,7 @@ func runStreamCommands(t *testing.T, c *Cluster) {
 	check.Require.Equal(t, []StreamBatch{{Key: key, Msgs: []StreamMsg{
 		{ID: id, Fields: []T2[string, []byte]{{V0: "name", V1: []byte("order")}}},
 	}}}, batches)
-	acknowledged, err := Stream.AckWithCtx(ctx, reader, key, "workers", id)
+	acknowledged, _, err := Cmd.XAck(key, "workers", id).ExecWithCtx(ctx, reader).Get[int64]()
 	check.Require.NoError(t, err)
 	check.Require.EqualValues(t, 1, acknowledged)
 }

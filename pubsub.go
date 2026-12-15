@@ -288,7 +288,7 @@ func pubSubField[T RedisType](fields _ArrayView, index int) (T, error) {
 	if !ok {
 		return zero, fmt.Errorf("redix: missing pubsub field %d", index)
 	}
-	value, err := getConvFunc[T]()(field)
+	value, err := convertValue[T](field)
 	if err == _ErrNil {
 		return zero, nil
 	}

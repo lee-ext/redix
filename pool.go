@@ -46,8 +46,6 @@ type Pool struct {
 	idleTimeout     time.Duration
 	wait            bool
 	maxConnLifetime time.Duration
-	errHandler      func(error)
-	errHandlerSet   bool
 
 	mu           sync.Mutex    // mu protects the following fields
 	closed       bool          // set to true when the pool is closed.
@@ -59,21 +57,9 @@ type Pool struct {
 	waitDuration time.Duration // total time waited for new connections.
 }
 
-func (p *Pool) reportErr(err error) {
-	if err == nil {
-		return
-	}
-	if p != nil && p.errHandlerSet {
-		if p.errHandler != nil {
-			p.errHandler(err)
-		}
-		return
-	}
-	reportErr(err)
-}
-
 // DialPool opens a pool and verifies that it can connect to the server.
-// MaxIdle defaults to min(4 * GOMAXPROCS, 32) and IdleTimeout to 1 minute.
+// Defaults: MaxIdle = min(4*GOMAXPROCS, 32), MaxActive = min(16*GOMAXPROCS, 128),
+// IdleTimeout = 1m, ConnectTimeout = 5s, ReadTimeout = 3s, WriteTimeout = 3s.
 func DialPool(address string, options ...Option) (*Pool, error) {
 	return DialPoolWithCtx(baseCtx(), address, options...)
 }
@@ -101,21 +87,23 @@ func newDialPool(address string, options ...Option) *Pool {
 	if o.maxIdleSet {
 		maxIdle = o.maxIdle
 	}
+	maxActive := min(16*runtime.GOMAXPROCS(0), 128)
+	if o.maxActiveSet {
+		maxActive = o.maxActive
+	}
 	idleTimeout := time.Minute
 	if o.idleTimeoutSet {
 		idleTimeout = o.idleTimeout
 	}
 	return &Pool{
-		maxActive:       o.maxActive,
+		maxActive:       maxActive,
 		wait:            o.wait,
 		maxIdle:         maxIdle,
 		idleTimeout:     idleTimeout,
 		maxConnLifetime: o.maxConnLifetime,
 		testOnBorrow:    o.testOnBorrow,
-		errHandler:      o.errHandler,
-		errHandlerSet:   o.errHandlerSet,
 		dialFunc: func(ctx context.Context) (_ConnWithCtx, error) {
-			return o.dial(ctx, o.network, address)
+			return o.dial(ctx, address)
 		},
 	}
 }
@@ -158,7 +146,7 @@ func (p *Pool) acquire(ctx context.Context) (*_ActiveConn, error) {
 		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
-		conn.Close()
+		conn.CloseQuiet()
 		return nil, err
 	}
 	return conn, nil
@@ -185,7 +173,7 @@ func (p *Pool) borrow(ctx context.Context) (*_ActiveConn, error) {
 			pc := p.idle.back
 			p.idle.popBack()
 			p.mu.Unlock()
-			p.reportErr(pc.c.Close())
+			reportErr(pc.c.Close())
 			debugDiscard(ctx, "idle_timeout")
 			p.mu.Lock()
 			p.active--
@@ -209,7 +197,7 @@ func (p *Pool) borrow(ctx context.Context) (*_ActiveConn, error) {
 			ac.p = p
 			return ac, nil
 		}
-		p.reportErr(pc.c.Close())
+		reportErr(pc.c.Close())
 		p.mu.Lock()
 		p.active--
 	}
@@ -318,7 +306,7 @@ func (p *Pool) Close() error {
 	}
 	p.mu.Unlock()
 	for ; pc != nil; pc = pc.next {
-		p.reportErr(pc.c.Close())
+		reportErr(pc.c.Close())
 	}
 	return nil
 }
@@ -458,7 +446,8 @@ var _ResetSentinel = sync.OnceValue(func() []byte {
 	return token
 })
 
-func (ac *_ActiveConn) Close() { ac.p.reportErr(ac.close()) }
+func (ac *_ActiveConn) Close() error { return ac.close() }
+func (ac *_ActiveConn) CloseQuiet()  { reportErr(ac.close()) }
 
 func (ac *_ActiveConn) close() error {
 	pc := ac.pc

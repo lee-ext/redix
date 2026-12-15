@@ -171,7 +171,14 @@ func testClusterStreamRetriesInitialMoved(t *testing.T, cursorID string) {
 	// Let the MOVED refresh finish before closing either mock server.
 	refreshed := make(chan error, 1)
 	cluster.layoutRefresh = func(_, _ [HashSlots][]string) { refreshed <- nil }
-	cluster.bgError = func(_ BgErrorSrc, err error) { refreshed <- err }
+	prevHandler := _ErrHandler.Load()
+	t.Cleanup(func() { _ErrHandler.Store(prevHandler) })
+	SetErrHandler(func(err error) {
+		select {
+		case refreshed <- err:
+		default:
+		}
+	})
 	conn, err := cluster.GetConn()
 	check.Require.NoError(t, err)
 	defer conn.Close()

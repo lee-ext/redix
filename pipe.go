@@ -100,6 +100,83 @@ func (p Pipeline) SendWithCtx(ctx context.Context, conn Conn) (*PipeReceiver, er
 	return p.send(ctx, conn, false)
 }
 
+// Exec borrows a connection from ex, writes and flushes the batch, and collects
+// all replies in order. Individual Redis command errors are stored in their
+// corresponding BaseRes entries; a non-nil error reports validation, routing,
+// cancellation, or transport failure. On a Cluster, all routable keys in the
+// batch must share a hash slot.
+func (p Pipeline) Exec(ex Executor) ([]BaseRes, error) {
+	return p.ExecWithCtx(baseCtx(), ex)
+}
+
+// ExecWithCtx is like Exec with cancellation and deadline support.
+func (p Pipeline) ExecWithCtx(ctx context.Context, ex Executor) ([]BaseRes, error) {
+	if ctx == nil {
+		ctx = baseCtx()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if p.err != nil {
+		return nil, p.err
+	}
+	if p.sendErr != nil {
+		return nil, p.sendErr
+	}
+	if ex == nil {
+		return nil, _ErrNoConn
+	}
+	if _, isConn := ex.(Conn); !isConn {
+		for i, item := range p.cmds {
+			q := item.rawCmd()
+			q.resolveClient()
+			if q.info.Set|q.info.Clear != 0 {
+				return nil, fmt.Errorf("redix: pipe command %d (%s): %w", i+1, q.cmd, _ErrNeedsConn)
+			}
+		}
+	}
+	if len(p.cmds) == 0 {
+		return []BaseRes{}, nil
+	}
+	conn, release, err := ex.connForExec(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if release {
+		defer conn.CloseQuiet()
+	}
+	if cluster, ok := conn.(*_ClusterConn); ok {
+		slot := -1
+		for _, item := range p.cmds {
+			q := item.rawCmd()
+			s := q.slot()
+			if s < 0 {
+				continue
+			}
+			if slot >= 0 && slot != s {
+				return nil, Error("CROSSSLOT pipeline keys must share a hash slot")
+			}
+			slot = s
+		}
+		if _, _, err := cluster.bind(ctx, slot); err != nil {
+			return nil, err
+		}
+	}
+	recv, err := p.send(ctx, conn, false)
+	if err != nil {
+		return nil, err
+	}
+	results := make([]BaseRes, 0, len(p.cmds))
+	for recv.Remaining() > 0 {
+		res := recv.Receive()
+		results = append(results, res)
+		if err := res.Err(); err != nil && !isServerError(err) {
+			return results, err
+		}
+	}
+	return results, nil
+}
+
 // send runs after validation. A transaction includes MULTI and EXEC in cmds.
 func (p Pipeline) send(ctx context.Context, conn Conn, tx bool) (*PipeReceiver, error) {
 	for i, item := range p.cmds {

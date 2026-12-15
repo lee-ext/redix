@@ -149,7 +149,7 @@ func (c *Cluster) requestRefresh(re *_RedirError) {
 		// mapping, so a new refresh goroutine will only be started if none is
 		// running.
 		c.refreshing = true
-		go func() { c.reportBackgroundError(ClusterRefresh, c.refresh(baseCtx())) }()
+		go func() { reportClusterRefreshErr(c.refresh(baseCtx())) }()
 	}
 }
 
@@ -163,12 +163,160 @@ func (c *Cluster) getClusterSlots(ctx context.Context, addr string) ([]_SlotMapp
 	if err != nil {
 		return nil, err
 	}
-	defer conn.Close()
+	defer conn.CloseQuiet()
+
+	host, _, hostErr := net.SplitHostPort(addr)
+	useTLS := buildOptions(c.opts).tlsConfig != nil
+
+	// Prefer CLUSTER SHARDS (Redis 7+ / Valkey). Fall back to CLUSTER SLOTS
+	// when the server rejects SHARDS with a Redis error.
+	if reply, err := conn.exec(ctx, rawCommand("CLUSTER", "SHARDS")); err == nil {
+		if mappings, parseErr := parseClusterShards(reply, host, hostErr, useTLS); parseErr == nil {
+			return mappings, nil
+		}
+	} else if !isServerError(err) {
+		return nil, err
+	}
 
 	reply, err := conn.exec(ctx, rawCommand("CLUSTER", "SLOTS"))
 	if err != nil {
 		return nil, err
 	}
+	return parseClusterSlots(reply, host, hostErr)
+}
+
+func parseClusterShards(reply Value, fallbackHost string, hostErr error, useTLS bool) ([]_SlotMapping, error) {
+	shards, err := reply.asArray()
+	if err != nil {
+		return nil, err
+	}
+	if shards.Len() == 0 {
+		return nil, errors.New("redix: cluster returned no shards")
+	}
+
+	var mappings []_SlotMapping
+	for i := range shards.Len() {
+		fields, err := respFieldMap(shards.at(i))
+		if err != nil {
+			return nil, err
+		}
+		slotsVal, ok := fields["slots"]
+		if !ok {
+			return nil, errors.New("redix: cluster shard missing slots")
+		}
+		nodesVal, ok := fields["nodes"]
+		if !ok {
+			return nil, errors.New("redix: cluster shard missing nodes")
+		}
+
+		slotNums, slotPresent, err := slotsVal.MGet[int64]()
+		if err != nil {
+			return nil, err
+		}
+		if len(slotNums) == 0 || len(slotNums)%2 != 0 {
+			return nil, errors.New("redix: cluster shard has invalid slots list")
+		}
+
+		nodeItems, err := nodesVal.asArray()
+		if err != nil {
+			return nil, err
+		}
+		var master string
+		var replicas []string
+		for j := range nodeItems.Len() {
+			nf, err := respFieldMap(nodeItems.at(j))
+			if err != nil {
+				return nil, err
+			}
+			role, _ := optionalMapString(nf, "role")
+			health, _ := optionalMapString(nf, "health")
+			if health == "failed" && role != "master" {
+				continue
+			}
+			nodeHost, _ := optionalMapString(nf, "endpoint")
+			if nodeHost == "" {
+				nodeHost, _ = optionalMapString(nf, "ip")
+			}
+			if nodeHost == "" {
+				if hostErr != nil {
+					return nil, hostErr
+				}
+				nodeHost = fallbackHost
+			}
+			port, ok := shardNodePort(nf, useTLS)
+			if !ok {
+				return nil, errors.New("redix: cluster shard node missing valid port")
+			}
+			nodeAddr := net.JoinHostPort(nodeHost, strconv.Itoa(int(port)))
+			if role == "master" && master == "" {
+				master = nodeAddr
+			} else {
+				replicas = append(replicas, nodeAddr)
+			}
+		}
+		if master == "" {
+			return nil, errors.New("redix: cluster shard missing master node")
+		}
+		nodes := make([]string, 0, 1+len(replicas))
+		nodes = append(nodes, master)
+		nodes = append(nodes, replicas...)
+
+		for k := 0; k < len(slotNums); k += 2 {
+			if !slotPresent[k] || !slotPresent[k+1] {
+				return nil, errors.New("redix: cluster shard has null slot bound")
+			}
+			start, end := slotNums[k], slotNums[k+1]
+			if start < 0 || end < start || end >= HashSlots {
+				return nil, fmt.Errorf("redix: cluster invalid slot range %d-%d", start, end)
+			}
+			mappings = append(mappings, _SlotMapping{
+				start: int(start),
+				end:   int(end),
+				nodes: nodes,
+			})
+		}
+	}
+	if len(mappings) == 0 {
+		return nil, errors.New("redix: cluster returned no slots")
+	}
+	return mappings, nil
+}
+
+func respFieldMap(v Value) (map[string]Value, error) {
+	if v.Kind() == KindMap {
+		return v.GetMap[string, Value]()
+	}
+	return v.GetMapFlat[string, Value]()
+}
+
+func optionalMapString(fields map[string]Value, key string) (string, bool) {
+	v, ok := fields[key]
+	if !ok {
+		return "", false
+	}
+	s, err := v.toString()
+	if err != nil {
+		return "", false
+	}
+	return s, true
+}
+
+func shardNodePort(fields map[string]Value, useTLS bool) (int64, bool) {
+	keys := [2]string{"port", "tls-port"}
+	if useTLS {
+		keys = [2]string{"tls-port", "port"}
+	}
+	for _, k := range keys {
+		if v, ok := fields[k]; ok {
+			if port, err := v.toInt64(); err == nil && port >= 1 && port <= 65535 {
+				return port, true
+			}
+		}
+	}
+	return 0, false
+}
+
+func parseClusterSlots(reply Value, host string, hostErr error) ([]_SlotMapping, error) {
 	vals, err := reply.asArray()
 	if err != nil {
 		return nil, err
@@ -176,7 +324,6 @@ func (c *Cluster) getClusterSlots(ctx context.Context, addr string) ([]_SlotMapp
 	if vals.Len() == 0 {
 		return nil, errors.New("redix: cluster returned no slots")
 	}
-	host, _, hostErr := net.SplitHostPort(addr)
 	m := make([]_SlotMapping, 0, vals.Len())
 	for i := range vals.Len() {
 		slotRange, err := vals.at(i).asArray()

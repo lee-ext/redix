@@ -40,9 +40,12 @@ type Executor interface {
 // reader may run alongside one writer. Close only after both have stopped.
 type Conn interface {
 	Executor
-	// Close drains pending replies and returns the connection to its pool.
-	// Cleanup errors go to the pool's error handler or the global error handler.
-	Close()
+	// Close drains pending replies, returns the connection to its pool,
+	// and reports any cleanup error.
+	Close() error
+	// CloseQuiet is like Close, forwarding any cleanup error to SetErrHandler
+	// instead of returning it. Convenient for defer conn.CloseQuiet().
+	CloseQuiet()
 	// Err reports why the connection is unusable.
 	Err() error
 	// Send buffers a command. Flush sends all buffered commands.
@@ -81,13 +84,15 @@ type _Conn struct {
 	conn    net.Conn
 
 	// Read
-	failedClear bool // A buffered transaction cleanup failed. Never reuse this socket.
-	readTimeout time.Duration
-	br          *bufio.Reader
+	failedClear     bool // A buffered transaction cleanup failed. Never reuse this socket.
+	readDeadlineSet bool
+	readTimeout     time.Duration
+	br              *bufio.Reader
 
 	// Write
-	writeTimeout time.Duration
-	bw           *bufio.Writer
+	writeDeadlineSet bool
+	writeTimeout     time.Duration
+	bw               *bufio.Writer
 
 	// Scratch space for formatting argument length.
 	// '*' or '$', length, "\r\n"
@@ -95,7 +100,12 @@ type _Conn struct {
 
 	// Scratch space for formatting integers and floats.
 	numScratch [40]byte
+
+	// Reusable scratch buffer for Argument encoding (capped at _MaxArgScratchCap).
+	argScratch []byte
 }
+
+const _MaxArgScratchCap = 64 * 1024
 
 // Option configures a Pool or Cluster created by DialPool or DialCluster.
 type Option struct {
@@ -115,6 +125,8 @@ type _Options struct {
 	protocol            Protocol
 	readTimeout         time.Duration
 	writeTimeout        time.Duration
+	readBufferSize      int
+	writeBufferSize     int
 	tlsHandshakeTimeout time.Duration
 	dialer              *net.Dialer
 	dialFunc            func(ctx context.Context, network, addr string) (net.Conn, error)
@@ -128,19 +140,18 @@ type _Options struct {
 	maxIdle         int
 	maxIdleSet      bool
 	maxActive       int
+	maxActiveSet    bool
 	wait            bool
 	idleTimeout     time.Duration
 	idleTimeoutSet  bool
 	maxConnLifetime time.Duration
 	testOnBorrow    func(ctx context.Context, c Conn, lastUsed time.Time) error
-	errHandler      func(error)
-	errHandlerSet   bool
 
 	// Cluster options
-	createPool    func(address string, options ...Option) (*Pool, error)
-	poolWaitTime  time.Duration
-	bgError       func(BgErrorSrc, error)
-	layoutRefresh func(old, new [HashSlots][]string)
+	createPool      func(address string, options ...Option) (*Pool, error)
+	poolWaitTime    time.Duration
+	refreshInterval time.Duration
+	layoutRefresh   func(old, new [HashSlots][]string)
 }
 
 // WithNetwork sets the network type for DialPool (default "tcp").
@@ -151,12 +162,13 @@ func WithNetwork(network string) Option {
 }
 
 // WithMaxActive sets the active connection limit and wait behavior on each pool,
-// including cluster node pools. Zero leaves the size unlimited. Negative limits
-// are invalid. When the pool is full, wait=false returns ErrPoolExhausted.
-// With wait=true, use a context deadline to bound the wait time.
+// including cluster node pools. Defaults to min(16 * GOMAXPROCS, 128) with
+// wait=false. Pass 0 for unlimited connections. Negative limits are invalid.
+// When the pool is full, wait=false returns ErrPoolExhausted. With wait=true,
+// use a context deadline to bound the wait time.
 func WithMaxActive(maxActive int, wait bool) Option {
 	return Option{func(o *_Options) {
-		o.maxActive, o.wait = maxActive, wait
+		o.maxActive, o.maxActiveSet, o.wait = maxActive, true, wait
 	}}
 }
 
@@ -192,14 +204,6 @@ func WithTestOnBorrow(fn func(ctx context.Context, c Conn, lastUsed time.Time) e
 	}}
 }
 
-// WithErrHandler sets the cleanup error handler for this pool or cluster,
-// overriding the global SetErrHandler for its connections. Pass nil to disable.
-func WithErrHandler(fn func(error)) Option {
-	return Option{func(o *_Options) {
-		o.errHandler, o.errHandlerSet = fn, true
-	}}
-}
-
 // WithCreatePool customizes per-node pool creation in a Cluster.
 func WithCreatePool(fn func(address string, options ...Option) (*Pool, error)) Option {
 	return Option{func(o *_Options) {
@@ -215,11 +219,11 @@ func WithPoolWaitTime(d time.Duration) Option {
 	}}
 }
 
-// WithBgError receives a Cluster's background errors instead of the global
-// error handler. Calls may run concurrently.
-func WithBgError(fn func(BgErrorSrc, error)) Option {
+// WithRefreshInterval enables periodic background cluster topology refreshes
+// every d. Zero disables periodic refreshes. Negative values are invalid.
+func WithRefreshInterval(d time.Duration) Option {
 	return Option{func(o *_Options) {
-		o.bgError = fn
+		o.refreshInterval = d
 	}}
 }
 
@@ -247,6 +251,7 @@ func WithTLSHandshakeTimeout(d time.Duration) Option {
 }
 
 // WithReadTimeout specifies the timeout for reading a single command reply.
+// Defaults to 3 seconds. Pass 0 to disable read timeouts (e.g. for Pub/Sub or blocking reads).
 func WithReadTimeout(d time.Duration) Option {
 	return Option{func(o *_Options) {
 		o.readTimeout = d
@@ -254,14 +259,23 @@ func WithReadTimeout(d time.Duration) Option {
 }
 
 // WithWriteTimeout specifies the timeout for writing a single command.
+// Defaults to 3 seconds. Pass 0 to disable write timeouts.
 func WithWriteTimeout(d time.Duration) Option {
 	return Option{func(o *_Options) {
 		o.writeTimeout = d
 	}}
 }
 
+// WithBufferSize sets the per-connection bufio reader and writer buffer sizes
+// in bytes. Zero keeps Go's default (4 KiB). Negative values are invalid.
+func WithBufferSize(readSize, writeSize int) Option {
+	return Option{func(o *_Options) {
+		o.readBufferSize, o.writeBufferSize = readSize, writeSize
+	}}
+}
+
 // WithConnectTimeout sets the default dialer's connection timeout.
-// The default is 30 seconds.
+// The default is 5 seconds.
 func WithConnectTimeout(d time.Duration) Option {
 	return Option{func(o *_Options) {
 		o.dialer.Timeout = d
@@ -334,10 +348,12 @@ func (_TLSHandshakeTimeoutError) Error() string { return "TLS handshake timeout"
 
 func buildOptions(options []Option) _Options {
 	o := _Options{
-		network:  "tcp",
-		protocol: RESP3,
+		network:      "tcp",
+		protocol:     RESP3,
+		readTimeout:  3 * time.Second,
+		writeTimeout: 3 * time.Second,
 		dialer: &net.Dialer{
-			Timeout:   time.Second * 30,
+			Timeout:   5 * time.Second,
 			KeepAlive: time.Minute * 5,
 		},
 		tlsHandshakeTimeout: time.Second * 10,
@@ -350,21 +366,21 @@ func buildOptions(options []Option) _Options {
 	return o
 }
 
-func (do _Options) dial(ctx context.Context, network, address string) (_ConnWithCtx, error) {
+func (do _Options) dial(ctx context.Context, address string) (_ConnWithCtx, error) {
 	if do.maxActive < 0 {
 		return nil, errors.New("redix: negative pool limit")
 	}
+	if do.readBufferSize < 0 || do.writeBufferSize < 0 {
+		return nil, errors.New("redix: negative buffer size")
+	}
 	if do.protocol != RESP2 && do.protocol != RESP3 {
 		return nil, fmt.Errorf("redix: invalid RESP version %d", do.protocol)
-	}
-	if network == "" {
-		network = do.network
 	}
 	if do.dialFunc == nil {
 		do.dialFunc = do.dialer.DialContext
 	}
 
-	netConn, err := do.dialFunc(ctx, network, address)
+	netConn, err := do.dialFunc(ctx, do.network, address)
 	if err != nil {
 		return nil, err
 	}
@@ -398,7 +414,7 @@ func (do _Options) dial(ctx context.Context, network, address string) (_ConnWith
 		netConn = tlsConn
 	}
 
-	c := newConn(netConn, do.protocol, do.readTimeout, do.writeTimeout)
+	c := newConnWithBuffers(netConn, do.protocol, do.readTimeout, do.writeTimeout, do.readBufferSize, do.writeBufferSize)
 
 	if do.protocol == RESP3 {
 		if err := c.hello(ctx, do.username, do.password, do.clientName); err != nil {
@@ -464,11 +480,27 @@ func (c *_Conn) hello(ctx context.Context, username, password, clientName string
 }
 
 func newConn(netConn net.Conn, protocol Protocol, readTimeout, writeTimeout time.Duration) *_Conn {
+	return newConnWithBuffers(netConn, protocol, readTimeout, writeTimeout, 0, 0)
+}
+
+func newConnWithBuffers(netConn net.Conn, protocol Protocol, readTimeout, writeTimeout time.Duration, readBufSize, writeBufSize int) *_Conn {
+	var br *bufio.Reader
+	if readBufSize > 0 {
+		br = bufio.NewReaderSize(netConn, readBufSize)
+	} else {
+		br = bufio.NewReader(netConn)
+	}
+	var bw *bufio.Writer
+	if writeBufSize > 0 {
+		bw = bufio.NewWriterSize(netConn, writeBufSize)
+	} else {
+		bw = bufio.NewWriter(netConn)
+	}
 	return &_Conn{
 		protocol:     protocol,
 		conn:         netConn,
-		bw:           bufio.NewWriter(netConn),
-		br:           bufio.NewReader(netConn),
+		bw:           bw,
+		br:           br,
 		readTimeout:  readTimeout,
 		writeTimeout: writeTimeout,
 	}
@@ -569,7 +601,7 @@ func (c *_Conn) writeCmd(q *_Command) error {
 		}
 	}
 	if q.flags&_CmdSet != 0 {
-		if err := c.writeArg(q.value, true); err != nil {
+		if err := c.writeArg(q.value); err != nil {
 			return err
 		}
 	}
@@ -584,7 +616,7 @@ func (c *_Conn) writeCmd(q *_Command) error {
 		}
 	}
 	for _, arg := range q.args {
-		if err := c.writeArg(arg, true); err != nil {
+		if err := c.writeArg(arg); err != nil {
 			return err
 		}
 	}
@@ -608,7 +640,7 @@ func (c *_Conn) writeStrings(words []string) error {
 	return nil
 }
 
-func (c *_Conn) writeArg(arg any, argumentTypeOK bool) (err error) {
+func (c *_Conn) writeArg(arg any) error {
 	switch arg := arg.(type) {
 	case string:
 		return c.writeString(arg)
@@ -616,30 +648,29 @@ func (c *_Conn) writeArg(arg any, argumentTypeOK bool) (err error) {
 		return c.writeBytes(arg)
 	case int:
 		return c.writeInt64(int64(arg))
+	case int32:
+		return c.writeInt64(int64(arg))
 	case int64:
 		return c.writeInt64(arg)
-	case uint32:
-		return c.writeInt64(int64(arg))
-	case uint64:
-		return c.writeBytes(strconv.AppendUint(c.numScratch[:0], arg, 10))
 	case float64:
 		return c.writeFloat64(arg)
 	case bool:
+		s := "0"
 		if arg {
-			return c.writeString("1")
-		} else {
-			return c.writeString("0")
+			s = "1"
 		}
+		return c.writeString(s)
 	case nil:
 		return c.writeString("")
 	case Argument:
-		if argumentTypeOK {
-			encoded, err := arg.AppendRedisArg(nil)
-			if err != nil {
-				return err
-			}
-			return c.writeBytes(encoded)
+		encoded, err := arg.AppendRedisArg(c.argScratch[:0])
+		if err != nil {
+			return err
 		}
+		if cap(encoded) <= _MaxArgScratchCap {
+			c.argScratch = encoded[:0]
+		}
+		return c.writeBytes(encoded)
 	}
 	return c.writeBytes(fmt.Append(nil, arg))
 }
@@ -671,16 +702,18 @@ func (c *_Conn) confirm(p *_PendingReplies, reply Value) {
 }
 
 func (c *_Conn) send(q _Command) error {
+	return c.sendWithWriteTimeout(c.writeTimeout, q)
+}
+
+func (c *_Conn) sendWithWriteTimeout(writeTimeout time.Duration, q _Command) error {
 	c.mu.Lock()
 	c.pending.count++
 	if q.info.Clear != 0 {
 		c.pending.clears = append(c.pending.clears, c.pending.read+c.pending.count)
 	}
 	c.mu.Unlock()
-	if c.writeTimeout != 0 {
-		if err := c.conn.SetWriteDeadline(time.Now().Add(c.writeTimeout)); err != nil {
-			return c.fatal(err)
-		}
+	if err := c.setWriteTimeout(writeTimeout); err != nil {
+		return err
 	}
 	if err := c.writeCmd(&q); err != nil {
 		return c.fatal(err)
@@ -689,10 +722,12 @@ func (c *_Conn) send(q _Command) error {
 }
 
 func (c *_Conn) Flush() error {
-	if c.writeTimeout != 0 {
-		if err := c.conn.SetWriteDeadline(time.Now().Add(c.writeTimeout)); err != nil {
-			return c.fatal(err)
-		}
+	return c.flushWithWriteTimeout(c.writeTimeout)
+}
+
+func (c *_Conn) flushWithWriteTimeout(writeTimeout time.Duration) error {
+	if err := c.setWriteTimeout(writeTimeout); err != nil {
+		return err
 	}
 	if err := c.bw.Flush(); err != nil {
 		return c.fatal(err)
@@ -701,15 +736,28 @@ func (c *_Conn) Flush() error {
 }
 
 func (c *_Conn) sendWithCtx(ctx context.Context, q _Command) error {
-	if ctx.Done() == nil {
-		return c.send(q)
+	writeTimeout, err := timeoutFor(ctx, c.writeTimeout)
+	if err != nil {
+		return c.fatal(err)
 	}
-	return c.withCancel(ctx, func() error { return c.send(q) })
+	if ctx.Done() == nil {
+		return c.sendWithWriteTimeout(writeTimeout, q)
+	}
+	return c.withCancel(ctx, func() error { return c.sendWithWriteTimeout(writeTimeout, q) })
 }
 
 func (c *_Conn) flushWithCtx(ctx context.Context) error {
-	return c.withCancel(ctx, c.Flush)
+	writeTimeout, err := timeoutFor(ctx, c.writeTimeout)
+	if err != nil {
+		return c.fatal(err)
+	}
+	if ctx.Done() == nil {
+		return c.flushWithWriteTimeout(writeTimeout)
+	}
+	return c.withCancel(ctx, func() error { return c.flushWithWriteTimeout(writeTimeout) })
 }
+
+var _CancelWaitGroups = sync.Pool{New: func() any { return new(sync.WaitGroup) }}
 
 // withCancel interrupts socket I/O while keeping the operation in the
 // caller's goroutine so it finishes using caller-owned data before returning.
@@ -718,8 +766,8 @@ func (c *_Conn) withCancel(ctx context.Context, run func() error) (err error) {
 		return err
 	}
 	// Wait for a racing cancellation to finish closing the socket before it
-	// can return to the pool. Avoid a channel allocation for each reply.
-	var stopped sync.WaitGroup
+	// can return to the pool. Reuse WaitGroups across calls.
+	stopped := _CancelWaitGroups.Get().(*sync.WaitGroup)
 	stopped.Add(1)
 	stop := context.AfterFunc(ctx, func() {
 		defer stopped.Done()
@@ -728,9 +776,11 @@ func (c *_Conn) withCancel(ctx context.Context, run func() error) (err error) {
 	defer func() {
 		if stop() {
 			stopped.Done()
+			_CancelWaitGroups.Put(stopped)
 			return
 		}
 		stopped.Wait()
+		_CancelWaitGroups.Put(stopped)
 		err = ctx.Err()
 	}()
 	return run()
@@ -740,14 +790,17 @@ func (c *_Conn) Receive() (Value, error) {
 	return c.receiveWithReadTimeout(c.readTimeout)
 }
 
-func (c *_Conn) readTimeoutFor(ctx context.Context) (time.Duration, error) {
+func timeoutFor(ctx context.Context, base time.Duration) (time.Duration, error) {
+	if ctx == nil {
+		return base, nil
+	}
 	deadline, ok := ctx.Deadline()
 	if !ok {
-		return c.readTimeout, nil
+		return base, nil
 	}
 	timeout := time.Until(deadline)
-	if c.readTimeout != 0 && timeout >= c.readTimeout {
-		return c.readTimeout, nil
+	if base != 0 && timeout >= base {
+		return base, nil
 	}
 	if timeout <= 0 {
 		return 0, context.DeadlineExceeded
@@ -756,7 +809,7 @@ func (c *_Conn) readTimeoutFor(ctx context.Context) (time.Duration, error) {
 }
 
 func (c *_Conn) ReceiveWithCtx(ctx context.Context) (Value, error) {
-	timeout, err := c.readTimeoutFor(ctx)
+	timeout, err := timeoutFor(ctx, c.readTimeout)
 	if err != nil {
 		return Value{}, c.fatal(err)
 	}
@@ -776,6 +829,9 @@ func (c *_Conn) ReceiveWithCtx(ctx context.Context) (Value, error) {
 }
 
 func (c *_Conn) setReadTimeout(timeout time.Duration) error {
+	if timeout == 0 && !c.readDeadlineSet {
+		return nil
+	}
 	var deadline time.Time
 	if timeout != 0 {
 		deadline = time.Now().Add(timeout)
@@ -783,6 +839,22 @@ func (c *_Conn) setReadTimeout(timeout time.Duration) error {
 	if err := c.conn.SetReadDeadline(deadline); err != nil {
 		return c.fatal(err)
 	}
+	c.readDeadlineSet = timeout != 0
+	return nil
+}
+
+func (c *_Conn) setWriteTimeout(timeout time.Duration) error {
+	if timeout == 0 && !c.writeDeadlineSet {
+		return nil
+	}
+	var deadline time.Time
+	if timeout != 0 {
+		deadline = time.Now().Add(timeout)
+	}
+	if err := c.conn.SetWriteDeadline(deadline); err != nil {
+		return c.fatal(err)
+	}
+	c.writeDeadlineSet = timeout != 0
 	return nil
 }
 
@@ -816,7 +888,7 @@ func (c *_Conn) receiveWithReadTimeout(timeout time.Duration) (reply Value, err 
 }
 
 func (c *_Conn) Do(cmd string, args ...any) (Value, error) {
-	return c.do(c.readTimeout, _Command{cmd: cmd, args: args})
+	return c.do(c.readTimeout, c.writeTimeout, _Command{cmd: cmd, args: args})
 }
 
 func (c *_Conn) DoWithCtx(ctx context.Context, cmd string, args ...any) (Value, error) {
@@ -825,19 +897,23 @@ func (c *_Conn) DoWithCtx(ctx context.Context, cmd string, args ...any) (Value, 
 
 func (c *_Conn) doCommand(ctx context.Context, q _Command) (Value, error) {
 	if ctx == nil || ctx == baseCtx() {
-		return c.do(c.readTimeout, q)
+		return c.do(c.readTimeout, c.writeTimeout, q)
 	}
-	timeout, err := c.readTimeoutFor(ctx)
+	readTimeout, err := timeoutFor(ctx, c.readTimeout)
+	if err != nil {
+		return Value{}, c.fatal(err)
+	}
+	writeTimeout, err := timeoutFor(ctx, c.writeTimeout)
 	if err != nil {
 		return Value{}, c.fatal(err)
 	}
 	if ctx.Done() == nil {
-		return c.do(timeout, q)
+		return c.do(readTimeout, writeTimeout, q)
 	}
 	var reply Value
 	err = c.withCancel(ctx, func() error {
 		var err error
-		reply, err = c.do(timeout, q)
+		reply, err = c.do(readTimeout, writeTimeout, q)
 		return err
 	})
 	if ctxErr := ctx.Err(); ctxErr != nil && errors.Is(err, ctxErr) {
@@ -854,16 +930,14 @@ func (c *_Conn) takePending() _PendingReplies {
 	return pending
 }
 
-func (c *_Conn) do(readTimeout time.Duration, q _Command) (Value, error) {
+func (c *_Conn) do(readTimeout, writeTimeout time.Duration, q _Command) (Value, error) {
 	pending := c.takePending()
 	if q.cmd == "" && pending.count == 0 {
 		return _NullData, nil
 	}
 
-	if c.writeTimeout != 0 {
-		if err := c.conn.SetWriteDeadline(time.Now().Add(c.writeTimeout)); err != nil {
-			return Value{}, c.fatal(err)
-		}
+	if err := c.setWriteTimeout(writeTimeout); err != nil {
+		return Value{}, err
 	}
 
 	if q.cmd != "" {

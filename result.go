@@ -70,32 +70,66 @@ type OwnedType interface {
 
 type _ConvFunc[T any] = func(Value) (T, error)
 
-func getConvFunc[T RedisType]() _ConvFunc[T] {
+func convertValue[T RedisType](v Value) (T, error) {
+	var result T
+	var err error
+	switch dst := any(&result).(type) {
+	case *int:
+		*dst, err = v.toInt()
+	case *int32:
+		*dst, err = v.toInt32()
+	case *int64:
+		*dst, err = v.toInt64()
+	case *uint:
+		*dst, err = v.toUint()
+	case *uint32:
+		*dst, err = v.toUint32()
+	case *uint64:
+		*dst, err = v.toUint64()
+	case *float64:
+		*dst, err = v.toFloat64()
+	case *bool:
+		*dst, err = v.toBool()
+	case *string:
+		*dst, err = v.toString()
+	case *[]byte:
+		*dst, err = v.toBytes()
+	case *GeoPos:
+		*dst, err = v.toGeoPos()
+	case *Value:
+		*dst, err = v.toValue()
+	default:
+		panic("redix: missing RedisType converter")
+	}
+	return result, err
+}
+
+func valueConverter[T RedisType]() _ConvFunc[T] {
 	var converter any
-	switch any(*new(T)).(type) {
-	case int:
+	switch any((*T)(nil)).(type) {
+	case *int:
 		converter = Value.toInt
-	case int32:
+	case *int32:
 		converter = Value.toInt32
-	case int64:
+	case *int64:
 		converter = Value.toInt64
-	case uint:
+	case *uint:
 		converter = Value.toUint
-	case uint32:
+	case *uint32:
 		converter = Value.toUint32
-	case uint64:
+	case *uint64:
 		converter = Value.toUint64
-	case float64:
+	case *float64:
 		converter = Value.toFloat64
-	case bool:
+	case *bool:
 		converter = Value.toBool
-	case string:
+	case *string:
 		converter = Value.toString
-	case []byte:
+	case *[]byte:
 		converter = Value.toBytes
-	case GeoPos:
+	case *GeoPos:
 		converter = Value.toGeoPos
-	case Value:
+	case *Value:
 		converter = Value.toValue
 	default:
 		panic("redix: missing RedisType converter")
@@ -297,8 +331,7 @@ func (r BaseRes) MGetT8Flat[R0, R1, R2, R3, R4, R5, R6, R7 RedisType]() ([]T8[R0
 // Get decodes a value without consuming it. Null returns present=false.
 // Strings and byte slices are independent copies. Get[Value] shares the reply.
 func (v Value) Get[T RedisType]() (T, bool, error) {
-	convert := getConvFunc[T]()
-	result, err := convert(v)
+	result, err := convertValue[T](v)
 	if err == nil {
 		return result, true, nil
 	}
@@ -415,23 +448,95 @@ func (v Value) MGet[T RedisType]() ([]T, []bool, error) {
 
 	result := make([]T, values.Len())
 	present := make([]bool, values.Len())
-	if items, ok := any(result).([]Value); ok {
-		for i := range items {
+	switch dst := any(result).(type) {
+	case []Value:
+		for i := range dst {
 			item := values.at(i)
 			if item.Kind() != KindNull {
-				items[i] = item
+				dst[i] = item
 				present[i] = true
 			}
 		}
 		return result, present, nil
-	}
-	convert := getConvFunc[T]()
-	for i := range values.Len() {
-		result[i], err = convert(values.at(i))
-		if err != nil && err != _ErrNil {
-			return nil, nil, fmt.Errorf("redix: array element %d: %w", i, err)
+	case []string:
+		for i := range dst {
+			if dst[i], err = values.at(i).toString(); err != nil && err != _ErrNil {
+				return nil, nil, fmt.Errorf("redix: array element %d: %w", i, err)
+			}
+			present[i] = err == nil
 		}
-		present[i] = err == nil
+	case [][]byte:
+		for i := range dst {
+			if dst[i], err = values.at(i).toBytes(); err != nil && err != _ErrNil {
+				return nil, nil, fmt.Errorf("redix: array element %d: %w", i, err)
+			}
+			present[i] = err == nil
+		}
+	case []int:
+		for i := range dst {
+			if dst[i], err = values.at(i).toInt(); err != nil && err != _ErrNil {
+				return nil, nil, fmt.Errorf("redix: array element %d: %w", i, err)
+			}
+			present[i] = err == nil
+		}
+	case []int32:
+		for i := range dst {
+			if dst[i], err = values.at(i).toInt32(); err != nil && err != _ErrNil {
+				return nil, nil, fmt.Errorf("redix: array element %d: %w", i, err)
+			}
+			present[i] = err == nil
+		}
+	case []int64:
+		for i := range dst {
+			if dst[i], err = values.at(i).toInt64(); err != nil && err != _ErrNil {
+				return nil, nil, fmt.Errorf("redix: array element %d: %w", i, err)
+			}
+			present[i] = err == nil
+		}
+	case []uint:
+		for i := range dst {
+			if dst[i], err = values.at(i).toUint(); err != nil && err != _ErrNil {
+				return nil, nil, fmt.Errorf("redix: array element %d: %w", i, err)
+			}
+			present[i] = err == nil
+		}
+	case []uint32:
+		for i := range dst {
+			if dst[i], err = values.at(i).toUint32(); err != nil && err != _ErrNil {
+				return nil, nil, fmt.Errorf("redix: array element %d: %w", i, err)
+			}
+			present[i] = err == nil
+		}
+	case []uint64:
+		for i := range dst {
+			if dst[i], err = values.at(i).toUint64(); err != nil && err != _ErrNil {
+				return nil, nil, fmt.Errorf("redix: array element %d: %w", i, err)
+			}
+			present[i] = err == nil
+		}
+	case []float64:
+		for i := range dst {
+			if dst[i], err = values.at(i).toFloat64(); err != nil && err != _ErrNil {
+				return nil, nil, fmt.Errorf("redix: array element %d: %w", i, err)
+			}
+			present[i] = err == nil
+		}
+	case []bool:
+		for i := range dst {
+			if dst[i], err = values.at(i).toBool(); err != nil && err != _ErrNil {
+				return nil, nil, fmt.Errorf("redix: array element %d: %w", i, err)
+			}
+			present[i] = err == nil
+		}
+	case []GeoPos:
+		for i := range dst {
+			if dst[i], err = values.at(i).toGeoPos(); err != nil && err != _ErrNil {
+				return nil, nil, fmt.Errorf("redix: array element %d: %w", i, err)
+			}
+			present[i] = err == nil
+		}
+	default:
+		panic("redix: missing RedisType converter")
 	}
 	return result, present, nil
 }
@@ -458,7 +563,7 @@ func (v Value) GetMap[K interface {
 		return nil, err
 	}
 
-	convertKey, convertValue := getConvFunc[K](), getConvFunc[V]()
+	convertKey, convertValue := valueConverter[K](), valueConverter[V]()
 	result := make(map[K]V, rows.Len())
 	for i := range rows.Len() {
 		row, err := rows.at(i).asArray()
@@ -491,7 +596,7 @@ func (v Value) GetMapFlat[K interface {
 	}
 	count := values.Len() / 2
 
-	convertKey, convertValue := getConvFunc[K](), getConvFunc[V]()
+	convertKey, convertValue := valueConverter[K](), valueConverter[V]()
 	result := make(map[K]V, count)
 	for i := range count {
 		start := i * 2
@@ -512,7 +617,7 @@ func (v Value) GetT2[R0, R1 RedisType]() (T2[R0, R1], [2]bool, error) {
 	if err != nil || len(values.offsets) == 0 {
 		return T2[R0, R1]{}, [2]bool{}, err
 	}
-	return getT2(values, getConvFunc[R0](), getConvFunc[R1]())
+	return getT2(values, valueConverter[R0](), valueConverter[R1]())
 }
 
 // MGetT2 decodes an RESP map or nested 2-field tuples in reply order,
@@ -522,8 +627,8 @@ func (v Value) MGetT2[R0, R1 RedisType]() ([]T2[R0, R1], [][2]bool, error) {
 	if err != nil || len(rows.offsets) == 0 {
 		return nil, nil, err
 	}
-	convert0 := getConvFunc[R0]()
-	convert1 := getConvFunc[R1]()
+	convert0 := valueConverter[R0]()
+	convert1 := valueConverter[R1]()
 	result := make([]T2[R0, R1], rows.Len())
 	present := make([][2]bool, rows.Len())
 	var errs []error
@@ -551,8 +656,8 @@ func (v Value) MGetT2Flat[R0, R1 RedisType]() ([]T2[R0, R1], [][2]bool, error) {
 	if values.Len()%2 != 0 {
 		return nil, nil, fmt.Errorf("redix: expected a multiple of 2 tuple elements, got %d", values.Len())
 	}
-	convert0 := getConvFunc[R0]()
-	convert1 := getConvFunc[R1]()
+	convert0 := valueConverter[R0]()
+	convert1 := valueConverter[R1]()
 	count := values.Len() / 2
 	result := make([]T2[R0, R1], count)
 	present := make([][2]bool, count)
@@ -593,7 +698,7 @@ func (v Value) GetT3[R0, R1, R2 RedisType]() (T3[R0, R1, R2], [3]bool, error) {
 	if err != nil || len(values.offsets) == 0 {
 		return T3[R0, R1, R2]{}, [3]bool{}, err
 	}
-	return getT3(values, getConvFunc[R0](), getConvFunc[R1](), getConvFunc[R2]())
+	return getT3(values, valueConverter[R0](), valueConverter[R1](), valueConverter[R2]())
 }
 
 // MGetT3 decodes nested 3-field tuples and their parallel presence flags.
@@ -602,9 +707,9 @@ func (v Value) MGetT3[R0, R1, R2 RedisType]() ([]T3[R0, R1, R2], [][3]bool, erro
 	if err != nil || len(values.offsets) == 0 {
 		return nil, nil, err
 	}
-	convert0 := getConvFunc[R0]()
-	convert1 := getConvFunc[R1]()
-	convert2 := getConvFunc[R2]()
+	convert0 := valueConverter[R0]()
+	convert1 := valueConverter[R1]()
+	convert2 := valueConverter[R2]()
 	result := make([]T3[R0, R1, R2], values.Len())
 	present := make([][3]bool, values.Len())
 	var errs []error
@@ -632,9 +737,9 @@ func (v Value) MGetT3Flat[R0, R1, R2 RedisType]() ([]T3[R0, R1, R2], [][3]bool, 
 	if values.Len()%3 != 0 {
 		return nil, nil, fmt.Errorf("redix: expected a multiple of 3 tuple elements, got %d", values.Len())
 	}
-	convert0 := getConvFunc[R0]()
-	convert1 := getConvFunc[R1]()
-	convert2 := getConvFunc[R2]()
+	convert0 := valueConverter[R0]()
+	convert1 := valueConverter[R1]()
+	convert2 := valueConverter[R2]()
 	count := values.Len() / 3
 	result := make([]T3[R0, R1, R2], count)
 	present := make([][3]bool, count)
@@ -676,7 +781,7 @@ func (v Value) GetT4[R0, R1, R2, R3 RedisType]() (T4[R0, R1, R2, R3], [4]bool, e
 	if err != nil || len(values.offsets) == 0 {
 		return T4[R0, R1, R2, R3]{}, [4]bool{}, err
 	}
-	return getT4(values, getConvFunc[R0](), getConvFunc[R1](), getConvFunc[R2](), getConvFunc[R3]())
+	return getT4(values, valueConverter[R0](), valueConverter[R1](), valueConverter[R2](), valueConverter[R3]())
 }
 
 // MGetT4 decodes nested 4-field tuples and their parallel presence flags.
@@ -685,10 +790,10 @@ func (v Value) MGetT4[R0, R1, R2, R3 RedisType]() ([]T4[R0, R1, R2, R3], [][4]bo
 	if err != nil || len(values.offsets) == 0 {
 		return nil, nil, err
 	}
-	convert0 := getConvFunc[R0]()
-	convert1 := getConvFunc[R1]()
-	convert2 := getConvFunc[R2]()
-	convert3 := getConvFunc[R3]()
+	convert0 := valueConverter[R0]()
+	convert1 := valueConverter[R1]()
+	convert2 := valueConverter[R2]()
+	convert3 := valueConverter[R3]()
 	result := make([]T4[R0, R1, R2, R3], values.Len())
 	present := make([][4]bool, values.Len())
 	var errs []error
@@ -716,10 +821,10 @@ func (v Value) MGetT4Flat[R0, R1, R2, R3 RedisType]() ([]T4[R0, R1, R2, R3], [][
 	if values.Len()%4 != 0 {
 		return nil, nil, fmt.Errorf("redix: expected a multiple of 4 tuple elements, got %d", values.Len())
 	}
-	convert0 := getConvFunc[R0]()
-	convert1 := getConvFunc[R1]()
-	convert2 := getConvFunc[R2]()
-	convert3 := getConvFunc[R3]()
+	convert0 := valueConverter[R0]()
+	convert1 := valueConverter[R1]()
+	convert2 := valueConverter[R2]()
+	convert3 := valueConverter[R3]()
 	count := values.Len() / 4
 	result := make([]T4[R0, R1, R2, R3], count)
 	present := make([][4]bool, count)
@@ -768,7 +873,7 @@ func (v Value) GetT5[R0, R1, R2, R3, R4 RedisType]() (T5[R0, R1, R2, R3, R4], [5
 	if err != nil || len(values.offsets) == 0 {
 		return T5[R0, R1, R2, R3, R4]{}, [5]bool{}, err
 	}
-	return getT5(values, getConvFunc[R0](), getConvFunc[R1](), getConvFunc[R2](), getConvFunc[R3](), getConvFunc[R4]())
+	return getT5(values, valueConverter[R0](), valueConverter[R1](), valueConverter[R2](), valueConverter[R3](), valueConverter[R4]())
 }
 
 // MGetT5 decodes nested 5-field tuples and their parallel presence flags.
@@ -777,11 +882,11 @@ func (v Value) MGetT5[R0, R1, R2, R3, R4 RedisType]() ([]T5[R0, R1, R2, R3, R4],
 	if err != nil || len(values.offsets) == 0 {
 		return nil, nil, err
 	}
-	convert0 := getConvFunc[R0]()
-	convert1 := getConvFunc[R1]()
-	convert2 := getConvFunc[R2]()
-	convert3 := getConvFunc[R3]()
-	convert4 := getConvFunc[R4]()
+	convert0 := valueConverter[R0]()
+	convert1 := valueConverter[R1]()
+	convert2 := valueConverter[R2]()
+	convert3 := valueConverter[R3]()
+	convert4 := valueConverter[R4]()
 	result := make([]T5[R0, R1, R2, R3, R4], values.Len())
 	present := make([][5]bool, values.Len())
 	var errs []error
@@ -809,11 +914,11 @@ func (v Value) MGetT5Flat[R0, R1, R2, R3, R4 RedisType]() ([]T5[R0, R1, R2, R3, 
 	if values.Len()%5 != 0 {
 		return nil, nil, fmt.Errorf("redix: expected a multiple of 5 tuple elements, got %d", values.Len())
 	}
-	convert0 := getConvFunc[R0]()
-	convert1 := getConvFunc[R1]()
-	convert2 := getConvFunc[R2]()
-	convert3 := getConvFunc[R3]()
-	convert4 := getConvFunc[R4]()
+	convert0 := valueConverter[R0]()
+	convert1 := valueConverter[R1]()
+	convert2 := valueConverter[R2]()
+	convert3 := valueConverter[R3]()
+	convert4 := valueConverter[R4]()
 	count := values.Len() / 5
 	result := make([]T5[R0, R1, R2, R3, R4], count)
 	present := make([][5]bool, count)
@@ -865,7 +970,7 @@ func (v Value) GetT6[R0, R1, R2, R3, R4, R5 RedisType]() (T6[R0, R1, R2, R3, R4,
 	if err != nil || len(values.offsets) == 0 {
 		return T6[R0, R1, R2, R3, R4, R5]{}, [6]bool{}, err
 	}
-	return getT6(values, getConvFunc[R0](), getConvFunc[R1](), getConvFunc[R2](), getConvFunc[R3](), getConvFunc[R4](), getConvFunc[R5]())
+	return getT6(values, valueConverter[R0](), valueConverter[R1](), valueConverter[R2](), valueConverter[R3](), valueConverter[R4](), valueConverter[R5]())
 }
 
 // MGetT6 decodes nested 6-field tuples and their parallel presence flags.
@@ -874,12 +979,12 @@ func (v Value) MGetT6[R0, R1, R2, R3, R4, R5 RedisType]() ([]T6[R0, R1, R2, R3, 
 	if err != nil || len(values.offsets) == 0 {
 		return nil, nil, err
 	}
-	convert0 := getConvFunc[R0]()
-	convert1 := getConvFunc[R1]()
-	convert2 := getConvFunc[R2]()
-	convert3 := getConvFunc[R3]()
-	convert4 := getConvFunc[R4]()
-	convert5 := getConvFunc[R5]()
+	convert0 := valueConverter[R0]()
+	convert1 := valueConverter[R1]()
+	convert2 := valueConverter[R2]()
+	convert3 := valueConverter[R3]()
+	convert4 := valueConverter[R4]()
+	convert5 := valueConverter[R5]()
 	result := make([]T6[R0, R1, R2, R3, R4, R5], values.Len())
 	present := make([][6]bool, values.Len())
 	var errs []error
@@ -907,12 +1012,12 @@ func (v Value) MGetT6Flat[R0, R1, R2, R3, R4, R5 RedisType]() ([]T6[R0, R1, R2, 
 	if values.Len()%6 != 0 {
 		return nil, nil, fmt.Errorf("redix: expected a multiple of 6 tuple elements, got %d", values.Len())
 	}
-	convert0 := getConvFunc[R0]()
-	convert1 := getConvFunc[R1]()
-	convert2 := getConvFunc[R2]()
-	convert3 := getConvFunc[R3]()
-	convert4 := getConvFunc[R4]()
-	convert5 := getConvFunc[R5]()
+	convert0 := valueConverter[R0]()
+	convert1 := valueConverter[R1]()
+	convert2 := valueConverter[R2]()
+	convert3 := valueConverter[R3]()
+	convert4 := valueConverter[R4]()
+	convert5 := valueConverter[R5]()
 	count := values.Len() / 6
 	result := make([]T6[R0, R1, R2, R3, R4, R5], count)
 	present := make([][6]bool, count)
@@ -966,7 +1071,7 @@ func (v Value) GetT7[R0, R1, R2, R3, R4, R5, R6 RedisType]() (T7[R0, R1, R2, R3,
 	if err != nil || len(values.offsets) == 0 {
 		return T7[R0, R1, R2, R3, R4, R5, R6]{}, [7]bool{}, err
 	}
-	return getT7(values, getConvFunc[R0](), getConvFunc[R1](), getConvFunc[R2](), getConvFunc[R3](), getConvFunc[R4](), getConvFunc[R5](), getConvFunc[R6]())
+	return getT7(values, valueConverter[R0](), valueConverter[R1](), valueConverter[R2](), valueConverter[R3](), valueConverter[R4](), valueConverter[R5](), valueConverter[R6]())
 }
 
 // MGetT7 decodes nested 7-field tuples and their parallel presence flags.
@@ -975,13 +1080,13 @@ func (v Value) MGetT7[R0, R1, R2, R3, R4, R5, R6 RedisType]() ([]T7[R0, R1, R2, 
 	if err != nil || len(values.offsets) == 0 {
 		return nil, nil, err
 	}
-	convert0 := getConvFunc[R0]()
-	convert1 := getConvFunc[R1]()
-	convert2 := getConvFunc[R2]()
-	convert3 := getConvFunc[R3]()
-	convert4 := getConvFunc[R4]()
-	convert5 := getConvFunc[R5]()
-	convert6 := getConvFunc[R6]()
+	convert0 := valueConverter[R0]()
+	convert1 := valueConverter[R1]()
+	convert2 := valueConverter[R2]()
+	convert3 := valueConverter[R3]()
+	convert4 := valueConverter[R4]()
+	convert5 := valueConverter[R5]()
+	convert6 := valueConverter[R6]()
 	result := make([]T7[R0, R1, R2, R3, R4, R5, R6], values.Len())
 	present := make([][7]bool, values.Len())
 	var errs []error
@@ -1009,13 +1114,13 @@ func (v Value) MGetT7Flat[R0, R1, R2, R3, R4, R5, R6 RedisType]() ([]T7[R0, R1, 
 	if values.Len()%7 != 0 {
 		return nil, nil, fmt.Errorf("redix: expected a multiple of 7 tuple elements, got %d", values.Len())
 	}
-	convert0 := getConvFunc[R0]()
-	convert1 := getConvFunc[R1]()
-	convert2 := getConvFunc[R2]()
-	convert3 := getConvFunc[R3]()
-	convert4 := getConvFunc[R4]()
-	convert5 := getConvFunc[R5]()
-	convert6 := getConvFunc[R6]()
+	convert0 := valueConverter[R0]()
+	convert1 := valueConverter[R1]()
+	convert2 := valueConverter[R2]()
+	convert3 := valueConverter[R3]()
+	convert4 := valueConverter[R4]()
+	convert5 := valueConverter[R5]()
+	convert6 := valueConverter[R6]()
 	count := values.Len() / 7
 	result := make([]T7[R0, R1, R2, R3, R4, R5, R6], count)
 	present := make([][7]bool, count)
@@ -1071,7 +1176,7 @@ func (v Value) GetT8[R0, R1, R2, R3, R4, R5, R6, R7 RedisType]() (T8[R0, R1, R2,
 	if err != nil || len(values.offsets) == 0 {
 		return T8[R0, R1, R2, R3, R4, R5, R6, R7]{}, [8]bool{}, err
 	}
-	return getT8(values, getConvFunc[R0](), getConvFunc[R1](), getConvFunc[R2](), getConvFunc[R3](), getConvFunc[R4](), getConvFunc[R5](), getConvFunc[R6](), getConvFunc[R7]())
+	return getT8(values, valueConverter[R0](), valueConverter[R1](), valueConverter[R2](), valueConverter[R3](), valueConverter[R4](), valueConverter[R5](), valueConverter[R6](), valueConverter[R7]())
 }
 
 // MGetT8 decodes nested 8-field tuples and their parallel presence flags.
@@ -1080,14 +1185,14 @@ func (v Value) MGetT8[R0, R1, R2, R3, R4, R5, R6, R7 RedisType]() ([]T8[R0, R1, 
 	if err != nil || len(values.offsets) == 0 {
 		return nil, nil, err
 	}
-	convert0 := getConvFunc[R0]()
-	convert1 := getConvFunc[R1]()
-	convert2 := getConvFunc[R2]()
-	convert3 := getConvFunc[R3]()
-	convert4 := getConvFunc[R4]()
-	convert5 := getConvFunc[R5]()
-	convert6 := getConvFunc[R6]()
-	convert7 := getConvFunc[R7]()
+	convert0 := valueConverter[R0]()
+	convert1 := valueConverter[R1]()
+	convert2 := valueConverter[R2]()
+	convert3 := valueConverter[R3]()
+	convert4 := valueConverter[R4]()
+	convert5 := valueConverter[R5]()
+	convert6 := valueConverter[R6]()
+	convert7 := valueConverter[R7]()
 	result := make([]T8[R0, R1, R2, R3, R4, R5, R6, R7], values.Len())
 	present := make([][8]bool, values.Len())
 	var errs []error
@@ -1115,14 +1220,14 @@ func (v Value) MGetT8Flat[R0, R1, R2, R3, R4, R5, R6, R7 RedisType]() ([]T8[R0, 
 	if values.Len()%8 != 0 {
 		return nil, nil, fmt.Errorf("redix: expected a multiple of 8 tuple elements, got %d", values.Len())
 	}
-	convert0 := getConvFunc[R0]()
-	convert1 := getConvFunc[R1]()
-	convert2 := getConvFunc[R2]()
-	convert3 := getConvFunc[R3]()
-	convert4 := getConvFunc[R4]()
-	convert5 := getConvFunc[R5]()
-	convert6 := getConvFunc[R6]()
-	convert7 := getConvFunc[R7]()
+	convert0 := valueConverter[R0]()
+	convert1 := valueConverter[R1]()
+	convert2 := valueConverter[R2]()
+	convert3 := valueConverter[R3]()
+	convert4 := valueConverter[R4]()
+	convert5 := valueConverter[R5]()
+	convert6 := valueConverter[R6]()
+	convert7 := valueConverter[R7]()
 	count := values.Len() / 8
 	result := make([]T8[R0, R1, R2, R3, R4, R5, R6, R7], count)
 	present := make([][8]bool, count)

@@ -107,7 +107,7 @@ func TestConnRejectsSubscriptionCommands(t *testing.T) {
 			var written bytes.Buffer
 			query, err := borrowTestConn(t.Context(), "tcp", "", WithProtocol(tt.protocol), dialTestConn(tt.hello+"$2\r\nok\r\n", &written))
 			check.Require.NoError(t, err)
-			t.Cleanup(query.Close)
+			t.Cleanup(query.CloseQuiet)
 			written.Reset()
 
 			for _, cmd := range []string{"SUBSCRIBE", "psubscribe", "SSubscribe", "unsubscribe", "PUnsubscribe", "SUNSUBSCRIBE"} {

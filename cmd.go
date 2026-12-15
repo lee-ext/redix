@@ -19,8 +19,7 @@ type CmdAPI struct{}
 // If EX or EXAT would overflow int64 milliseconds, execution fails before
 // sending the command with an error wrapping strconv.ErrRange.
 //
-// The JSON, Bloom, Search, and Time Series command groups are experimental
-// and may change.
+// The Search and Time Series command groups are experimental and may change.
 //
 // # Deprecated commands
 //
@@ -168,10 +167,6 @@ func (c _Command) exec(ctx context.Context, ex Executor) BaseRes {
 	return newBaseRes(c.run(ctx, ex))
 }
 
-func execCmd(ctx context.Context, ex Executor, cmd string, args ...any) (Value, error) {
-	return rawCommand(cmd, args...).run(ctx, ex)
-}
-
 func (c *_Command) sendError() error {
 	if c.info.pubSub {
 		return _ErrPubSubCmd
@@ -204,7 +199,7 @@ func (c _Command) run(ctx context.Context, ex Executor) (Value, error) {
 		return Value{}, err
 	}
 	if release {
-		defer conn.Close()
+		defer conn.CloseQuiet()
 	}
 	return conn.exec(ctx, c)
 }

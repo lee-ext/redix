@@ -15,6 +15,7 @@
 package redix
 
 import (
+	"bytes"
 	"context"
 	"encoding/json/v2"
 	"errors"
@@ -106,11 +107,11 @@ type _JSONArg struct {
 }
 
 func (a _JSONArg) AppendRedisArg(dst []byte) ([]byte, error) {
-	data, err := json.Marshal(a.value, a.opts...)
-	if err != nil {
+	buf := bytes.NewBuffer(dst)
+	if err := json.MarshalWrite(buf, a.value, a.opts...); err != nil {
 		return nil, err
 	}
-	return append(dst, data...), nil
+	return buf.Bytes(), nil
 }
 
 // JSON wraps a Go value for encoding as a JSON bulk string using encoding/json/v2.

@@ -148,7 +148,7 @@ func (f ScriptFallback) ExecWithCtx(ctx context.Context, ex Executor) BaseRes {
 		return newBaseRes(Value{}, err)
 	}
 	if release {
-		defer conn.Close()
+		defer conn.CloseQuiet()
 	}
 
 	q := f.sha.rawCmd()

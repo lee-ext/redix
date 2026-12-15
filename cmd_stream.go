@@ -19,6 +19,23 @@ func (r StreamRowsRes) GetMap[K interface {
 	return r.base.GetMap[K, V]()
 }
 
+// Msgs decodes an XRANGE, XREVRANGE, or XCLAIM entry list into StreamMsg values.
+func (r StreamRowsRes) Msgs() ([]StreamMsg, error) {
+	return decodeResult(r.base, decodeStreamMsgs)
+}
+
+// Batches decodes an XREAD or XREADGROUP reply into StreamBatch values.
+func (r StreamRowsRes) Batches() ([]StreamBatch, error) {
+	reply, err := r.base.reply()
+	if err != nil {
+		return nil, err
+	}
+	if reply.Kind() == KindNull {
+		return nil, nil
+	}
+	return decodeStreamBatches(reply)
+}
+
 // StreamPendingRes decodes the XPENDING summary or its per-message rows.
 type StreamPendingRes struct{ _CmdReply }
 
@@ -30,6 +47,16 @@ func (r StreamPendingRes) MGetT4[R0, R1, R2, R3 RedisType]() ([]T4[R0, R1, R2, R
 	return r.base.MGetT4[R0, R1, R2, R3]()
 }
 
+// Summary decodes an XPENDING summary reply into StreamPending.
+func (r StreamPendingRes) Summary() (StreamPending, error) {
+	return decodeResult(r.base, decodeStreamPending)
+}
+
+// Entries decodes an XPENDING range reply into StreamPendingEntry rows.
+func (r StreamPendingRes) Entries() ([]StreamPendingEntry, error) {
+	return decodeResult(r.base, decodeStreamPendingEntries)
+}
+
 // StreamAutoClaimRes decodes the XAUTOCLAIM cursor, entries, and optional deleted IDs.
 type StreamAutoClaimRes struct{ _CmdReply }
 
@@ -39,6 +66,16 @@ func (r StreamAutoClaimRes) GetT2[R0, R1 RedisType]() (T2[R0, R1], [2]bool, erro
 
 func (r StreamAutoClaimRes) GetT3[R0, R1, R2 RedisType]() (T3[R0, R1, R2], [3]bool, error) {
 	return r.base.GetT3[R0, R1, R2]()
+}
+
+// AutoClaim decodes an XAUTOCLAIM reply into StreamAutoClaim.
+func (r StreamAutoClaimRes) AutoClaim() (StreamAutoClaim, error) {
+	return decodeResult(r.base, decodeStreamAutoClaim)
+}
+
+// AutoClaimIDs decodes an XAUTOCLAIM ... JUSTID reply into StreamAutoClaimIDs.
+func (r StreamAutoClaimRes) AutoClaimIDs() (StreamAutoClaimIDs, error) {
+	return decodeResult(r.base, decodeStreamAutoClaimIDs)
 }
 
 // StreamInfoRes decodes stream metadata or a collection of metadata replies.
@@ -56,6 +93,21 @@ func (r StreamInfoRes) GetMap[K interface {
 // MGetT2 returns the fields in a metadata reply in reply order.
 func (r StreamInfoRes) MGetT2[R0, R1 RedisType]() ([]T2[R0, R1], [][2]bool, error) {
 	return MapRes(r).MGetT2[R0, R1]()
+}
+
+// StreamInfo decodes an XINFO STREAM reply into StreamInfo.
+func (r StreamInfoRes) StreamInfo() (StreamInfo, error) {
+	return decodeResult(r.base, decodeStreamInfo)
+}
+
+// Groups decodes an XINFO GROUPS reply into StreamGroupInfo rows.
+func (r StreamInfoRes) Groups() ([]StreamGroupInfo, error) {
+	return decodeResult(r.base, decodeStreamGroups)
+}
+
+// Consumers decodes an XINFO CONSUMERS reply into StreamConsumerInfo rows.
+func (r StreamInfoRes) Consumers() ([]StreamConsumerInfo, error) {
+	return decodeResult(r.base, decodeStreamConsumers)
 }
 
 // Streams.
