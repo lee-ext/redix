@@ -62,7 +62,7 @@ func TestScriptFallbackConn(t *testing.T) {
 			pool := integrationPool(t, protocol)
 			conn, err := pool.GetConn()
 			check.Require.NoError(t, err)
-			defer conn.Close()
+			defer conn.CloseQuiet()
 
 			key := integrationKey("fallback")
 			script := redix.Script.Lua("--"+key+"\nreturn {KEYS[1], ARGV[1]}", -1)

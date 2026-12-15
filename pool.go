@@ -46,6 +46,8 @@ type Pool struct {
 	idleTimeout     time.Duration
 	wait            bool
 	maxConnLifetime time.Duration
+	addr            string
+	hook            Hook
 
 	mu           sync.Mutex    // mu protects the following fields
 	closed       bool          // set to true when the pool is closed.
@@ -102,6 +104,8 @@ func newDialPool(address string, options ...Option) *Pool {
 		idleTimeout:     idleTimeout,
 		maxConnLifetime: o.maxConnLifetime,
 		testOnBorrow:    o.testOnBorrow,
+		addr:            address,
+		hook:            chainHooks(o.hooks),
 		dialFunc: func(ctx context.Context) (_ConnWithCtx, error) {
 			return o.dial(ctx, address)
 		},
@@ -578,7 +582,13 @@ func (ac *_ActiveConn) exec(ctx context.Context, q _Command) (Value, error) {
 			return Value{}, err
 		}
 	}
-	reply, err := ac.pc.c.doCommand(ctx, q)
+	var reply Value
+	var err error
+	if ac.p != nil && ac.p.hook != nil {
+		reply, err = ac.execWithHook(ctx, q)
+	} else {
+		reply, err = ac.pc.c.doCommand(ctx, q)
+	}
 	if q.info.Set|q.info.Clear != 0 && (err == nil || isServerError(err)) {
 		if err != nil && q.info.Clear != 0 {
 			// A rejected cleanup may leave WATCH or MULTI active on the server.

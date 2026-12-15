@@ -57,11 +57,25 @@ func (b TxBatch) ExecWithCtx(ctx context.Context, ex Executor) BaseRes {
 	if err := b.prepareConn(ctx, conn); err != nil {
 		return newBaseRes(Value{}, err)
 	}
-	recv, err := b.pipe.send(ctx, conn, true)
-	if err != nil {
-		return newBaseRes(Value{}, err)
+	run := func(ctx context.Context) BaseRes {
+		recv, err := b.pipe.send(ctx, conn, true)
+		if err != nil {
+			return newBaseRes(Value{}, err)
+		}
+		return recv.receiveTx()
 	}
-	return recv.receiveTx()
+	if hook, addr := connHook(conn); hook != nil {
+		var res BaseRes
+		err := hook(func(ctx context.Context, _ HookInfo) error {
+			res = run(ctx)
+			return res.Err()
+		})(ctx, HookInfo{Addr: addr, Cmd: "TX"})
+		if err != nil && res.Err() == nil {
+			return newBaseRes(Value{}, err)
+		}
+		return res
+	}
+	return run(ctx)
 }
 
 func (b TxBatch) validate() error {

@@ -162,19 +162,31 @@ func (p Pipeline) ExecWithCtx(ctx context.Context, ex Executor) ([]BaseRes, erro
 			return nil, err
 		}
 	}
-	recv, err := p.send(ctx, conn, false)
-	if err != nil {
-		return nil, err
-	}
-	results := make([]BaseRes, 0, len(p.cmds))
-	for recv.Remaining() > 0 {
-		res := recv.Receive()
-		results = append(results, res)
-		if err := res.Err(); err != nil && !isServerError(err) {
-			return results, err
+	run := func(ctx context.Context) ([]BaseRes, error) {
+		recv, err := p.send(ctx, conn, false)
+		if err != nil {
+			return nil, err
 		}
+		results := make([]BaseRes, 0, len(p.cmds))
+		for recv.Remaining() > 0 {
+			res := recv.Receive()
+			results = append(results, res)
+			if err := res.Err(); err != nil && !isServerError(err) {
+				return results, err
+			}
+		}
+		return results, nil
 	}
-	return results, nil
+	if hook, addr := connHook(conn); hook != nil {
+		var results []BaseRes
+		err := hook(func(ctx context.Context, _ HookInfo) error {
+			var runErr error
+			results, runErr = run(ctx)
+			return runErr
+		})(ctx, HookInfo{Addr: addr, Cmd: "PIPELINE"})
+		return results, err
+	}
+	return run(ctx)
 }
 
 // send runs after validation. A transaction includes MULTI and EXEC in cmds.

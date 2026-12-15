@@ -59,7 +59,7 @@ func BenchmarkReceiveWithCtx64(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	defer conn.Close()
+	defer conn.CloseQuiet()
 	ctx, cancel := context.WithCancel(b.Context())
 	defer cancel()
 	b.ReportAllocs()

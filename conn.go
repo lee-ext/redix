@@ -146,6 +146,7 @@ type _Options struct {
 	idleTimeoutSet  bool
 	maxConnLifetime time.Duration
 	testOnBorrow    func(ctx context.Context, c Conn, lastUsed time.Time) error
+	hooks           []Hook
 
 	// Cluster options
 	createPool      func(address string, options ...Option) (*Pool, error)

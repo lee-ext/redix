@@ -13,7 +13,7 @@ func TestStream(t *testing.T) {
 	key := integrationKey("stream")
 	t.Cleanup(func() {
 		conn := getConn(pool)
-		defer conn.Close()
+		defer conn.CloseQuiet()
 		delRes := redix.Cmd.Raw("DEL", key).Exec(conn)
 		check.Require.NoError(t, delRes.Err())
 	})
@@ -21,7 +21,7 @@ func TestStream(t *testing.T) {
 	defer cancel()
 	stream, err := pool.GetConnWithCtx(ctx)
 	check.Require.NoError(t, err)
-	defer stream.Close()
+	defer stream.CloseQuiet()
 
 	const group = "workers"
 	check.Require.NoError(t, redix.Cmd.XGroup("CREATE", key, group, "0", "MKSTREAM").ExecWithCtx(ctx, stream).Err())
@@ -43,7 +43,7 @@ func TestStream(t *testing.T) {
 	check.Require.Equal(t, []byte{0, 255}, payload)
 
 	query := getConn(pool)
-	defer query.Close()
+	defer query.CloseQuiet()
 	xRangeRes := redix.Cmd.XRange(key, "-", "+").Exec(query)
 	byID, err := xRangeRes.GetMap[string, redix.Value]()
 	check.Require.NoError(t, err)

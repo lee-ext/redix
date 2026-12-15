@@ -63,7 +63,7 @@ func TestTxBatch(t *testing.T) {
 
 			conn, err := pool.GetConn()
 			check.Require.NoError(t, err)
-			defer conn.Close()
+			defer conn.CloseQuiet()
 			check.Require.NoError(t, cmd.Watch(key).Exec(conn).Err())
 			check.Require.NoError(t, cmd.Set(key, "42").Exec(pool).Err())
 			_, committed, err = tx.Exec(conn).Get[redix.Value]()

@@ -27,6 +27,9 @@ jobs:
         with:
           redis-version: ${{ matrix.redis }}
 
+      - name: Start redis
+        run: redis-server --daemonize yes --save "" --appendonly no
+
       - name: Checkout code
         uses: actions/checkout@v4
 
@@ -34,6 +37,7 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version: ${{ matrix.go-version }}
+          cache: false
 
       - name: Go Test
         run: go test -race ./...

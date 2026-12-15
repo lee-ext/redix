@@ -14,7 +14,7 @@ func TestCmdExamples(t *testing.T) {
 			pool := integrationPool(t, protocol)
 			conn, err := pool.GetConnWithCtx(t.Context())
 			check.Require.NoError(t, err)
-			defer conn.Close()
+			defer conn.CloseQuiet()
 
 			prefix := integrationKey("cmd-examples")
 			var keys []string
@@ -25,7 +25,7 @@ func TestCmdExamples(t *testing.T) {
 			}
 			t.Cleanup(func() {
 				cleanup := getConn(pool)
-				defer cleanup.Close()
+				defer cleanup.CloseQuiet()
 				delRes := redix.Cmd.Del(keys...).Exec(cleanup)
 				_, _, err := delRes.Get[int64]()
 				check.Require.NoError(t, err)

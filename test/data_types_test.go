@@ -65,7 +65,7 @@ func testDataTypes(t *testing.T, protocol redix.Protocol) {
 		key := keyFor("string")
 		conn, err := pool.GetConnWithCtx(t.Context())
 		check.Require.NoError(t, err)
-		defer conn.Close()
+		defer conn.CloseQuiet()
 		setRes := redix.Cmd.Set(key, "hello").NX().PX(10_000).Exec(conn)
 		status, present, err := setRes.Get[string]()
 		check.Require.NoError(t, err)

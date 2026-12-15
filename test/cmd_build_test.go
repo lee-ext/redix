@@ -406,13 +406,13 @@ func TestListCommandBuilders(t *testing.T) {
 			pool := integrationPool(t, protocol)
 			conn, err := pool.GetConnWithCtx(t.Context())
 			check.Require.NoError(t, err)
-			defer conn.Close()
+			defer conn.CloseQuiet()
 
 			prefix := integrationKey("list-cmd")
 			list, dest, missing := prefix+":list", prefix+":dest", prefix+":missing"
 			t.Cleanup(func() {
 				cleanup := getConn(pool)
-				defer cleanup.Close()
+				defer cleanup.CloseQuiet()
 				delRes := redix.Cmd.Del(list, dest, missing).Exec(cleanup)
 				_, _, err := delRes.Get[int64]()
 				check.Require.NoError(t, err)
@@ -517,7 +517,7 @@ func TestListCommandBuilders(t *testing.T) {
 				defer cancel()
 				blocked, err := pool.GetConnWithCtx(ctx)
 				check.Require.NoError(t, err)
-				defer blocked.Close()
+				defer blocked.CloseQuiet()
 				timer := time.AfterFunc(50*time.Millisecond, cancel)
 				defer timer.Stop()
 
@@ -535,13 +535,13 @@ func TestCommandBuilderReplies(t *testing.T) {
 			pool := integrationPool(t, protocol)
 			conn, err := pool.GetConnWithCtx(t.Context())
 			check.Require.NoError(t, err)
-			defer conn.Close()
+			defer conn.CloseQuiet()
 
 			prefix := integrationKey("cmd")
 			list, hash, geo, stream, counter := prefix+":list", prefix+":hash", prefix+":geo", prefix+":stream", prefix+":counter"
 			t.Cleanup(func() {
 				cleanup := getConn(pool)
-				defer cleanup.Close()
+				defer cleanup.CloseQuiet()
 				delRes := redix.Cmd.Del(list, hash, geo, stream, counter).Exec(cleanup)
 				_, _, err := delRes.Get[int64]()
 				check.Require.NoError(t, err)
@@ -680,7 +680,7 @@ func TestHashExpiryBitmapAndHyperLogLogBuilders(t *testing.T) {
 			pool := integrationPool(t, protocol)
 			conn, err := pool.GetConnWithCtx(t.Context())
 			check.Require.NoError(t, err)
-			defer conn.Close()
+			defer conn.CloseQuiet()
 
 			prefix := integrationKey("special-cmd")
 			hash := prefix + ":hash"
@@ -688,7 +688,7 @@ func TestHashExpiryBitmapAndHyperLogLogBuilders(t *testing.T) {
 			left, right, merged := prefix+":left", prefix+":right", prefix+":merged"
 			t.Cleanup(func() {
 				cleanup := getConn(pool)
-				defer cleanup.Close()
+				defer cleanup.CloseQuiet()
 				delRes := redix.Cmd.Del(hash, bits, mask, out, left, right, merged).Exec(cleanup)
 				_, _, err := delRes.Get[int64]()
 				check.Require.NoError(t, err)

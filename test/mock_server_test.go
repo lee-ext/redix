@@ -86,7 +86,7 @@ func TestPoolExecutor(t *testing.T) {
 
 	conn, err := pool.GetConn()
 	check.Require.NoError(t, err)
-	defer conn.Close()
+	defer conn.CloseQuiet()
 	multi := redix.Cmd.Multi().Exec(conn)
 	_, _, err = multi.Get[string]()
 	check.Require.NoError(t, err)
