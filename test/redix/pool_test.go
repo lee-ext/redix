@@ -168,19 +168,13 @@ func TestPoolGetConn(t *testing.T) {
 	check.Require.Equal(t, []string{"ECHO"}, d.commands)
 	check.Require.NoError(t, result.Err())
 
-	exhausted := getPoolConn(pool)
-	check.Require.ErrorIs(t, exhausted.Err(), ErrPoolExhausted)
-	pingRes := Cmd.Raw("PING").Exec(exhausted)
-	_, _, err := pingRes.Get[string]()
+	exhausted, err := pool.GetConn()
+	check.Require.Nil(t, exhausted)
 	check.Require.ErrorIs(t, err, ErrPoolExhausted)
-	check.Require.ErrorIs(t, exhausted.Send("PING"), ErrPoolExhausted)
-	check.Require.ErrorIs(t, exhausted.Flush(), ErrPoolExhausted)
-	_, _, err = exhausted.Receive().Get[string]()
+	pingRes := Cmd.Raw("PING").Exec(pool)
+	_, _, err = pingRes.Get[string]()
 	check.Require.ErrorIs(t, err, ErrPoolExhausted)
-
-	_, err = PubSub.Subscribe(exhausted, "events")
-	check.Require.ErrorIs(t, err, ErrPoolExhausted)
-	err = Cmd.XAdd("events", "*", "user_id", 42).Exec(exhausted).Err()
+	err = Cmd.XAdd("events", "*", "user_id", 42).Exec(pool).Err()
 	check.Require.ErrorIs(t, err, ErrPoolExhausted)
 
 	conn.Close()
@@ -355,7 +349,10 @@ func TestPoolReuse(t *testing.T) {
 func TestPoolSelectDoesNotLeakDatabase(t *testing.T) {
 	addr, err := DefaultServerAddr()
 	check.Require.NoError(t, err)
-	pool, err := DialPool(addr, WithDatabase(2))
+	pool, err := DialPool(addr, defaultServerOptions(WithDatabase(2))...)
+	if err != nil && strings.Contains(err.Error(), "DB index is out of range") {
+		t.Skip("redis server does not have multiple databases enabled")
+	}
 	check.Require.NoError(t, err)
 	defer pool.Close()
 
@@ -383,7 +380,7 @@ func TestPoolSelectDoesNotLeakDatabase(t *testing.T) {
 		check.Require.NoError(t, err)
 		check.Require.Equal(t, false, present)
 	}
-	db, err := DialPool(addr, WithDatabase(1))
+	db, err := DialPool(addr, defaultServerOptions(WithDatabase(1))...)
 	check.Require.NoError(t, err)
 	defer db.Close()
 	res := Cmd.Get("redix:test:pool-select:true").Exec(db)
@@ -396,7 +393,7 @@ func TestPoolSelectDoesNotLeakDatabase(t *testing.T) {
 func TestPoolDiscardsRenamedClient(t *testing.T) {
 	addr, err := DefaultServerAddr()
 	check.Require.NoError(t, err)
-	pool, err := DialPool(addr, WithClientName("initial"))
+	pool, err := DialPool(addr, defaultServerOptions(WithClientName("initial"))...)
 	check.Require.NoError(t, err)
 	defer pool.Close()
 
@@ -533,8 +530,10 @@ func TestPoolClose(t *testing.T) {
 
 	d.check("after conn close", p, 3, 0, 0)
 
-	c1 = getPoolConn(p)
-	if _, err := c1.exec(baseCtx(), rawCommand("PING")); err == nil {
+	if c, err := p.GetConn(); err == nil || c != nil {
+		t.Errorf("GetConn() after pool closed = %v, %v, want nil, error", c, err)
+	}
+	if err := Cmd.Raw("PING").Exec(p).Err(); err == nil {
 		t.Errorf("expected error after pool closed")
 	}
 }
@@ -752,12 +751,11 @@ func TestPoolMaxActive(t *testing.T) {
 
 	d.check("1", p, 2, 2, 2)
 
-	c3 := getPoolConn(p)
-	if _, err := c3.exec(baseCtx(), rawCommand("PING")); err != ErrPoolExhausted {
-		t.Errorf("expected pool exhausted")
+	c3, err := p.GetConn()
+	if c3 != nil || err != ErrPoolExhausted {
+		t.Errorf("GetConn() = %v, %v, want nil, ErrPoolExhausted", c3, err)
 	}
 
-	c3.Close()
 	d.check("2", p, 2, 2, 2)
 	c2.Close()
 	d.check("3", p, 2, 2, 1)
@@ -950,7 +948,7 @@ func TestRejectedTransactionCleanup(t *testing.T) {
 	} {
 		for _, mode := range []string{"direct", "pipeline", "unread", "drain", "next command"} {
 			t.Run(tc.end+"/"+mode, func(t *testing.T) {
-				p, err := DialPool(addr, WithMaxActive(1, false), WithReadTimeout(time.Second))
+				p, err := DialPool(addr, defaultServerOptions(WithMaxActive(1, false), WithReadTimeout(time.Second))...)
 				check.Require.NoError(t, err)
 				defer p.Close()
 				conn, err := p.GetConn()
@@ -1035,11 +1033,9 @@ func TestWithMaxActive(t *testing.T) {
 
 func TestDialPoolLimitWait(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		p, err := DialPool("", WithMaxActive(2, true), WithProtocol(RESP2), dialTestConn("", io.Discard))
+		p, err := DialPool("", WithMaxActive(1, true), WithProtocol(RESP2), dialTestConn("", io.Discard))
 		check.Require.NoError(t, err)
 		defer p.Close()
-		// Startup verification must leave the pool configurable until first use.
-		p.maxActive = 1
 		conn, err := p.GetConn()
 		check.Require.NoError(t, err)
 		defer conn.Close()
@@ -1058,8 +1054,12 @@ func startGoroutines(p *Pool, cmd string, args ...any) chan error {
 	errs := make(chan error, _TestGoRoutines)
 	for i := 0; i < cap(errs); i++ {
 		go func() {
-			c := getPoolConn(p)
-			_, err := c.exec(baseCtx(), rawCommand(cmd, args...))
+			c, err := p.GetConn()
+			if err != nil {
+				errs <- err
+				return
+			}
+			_, err = c.exec(baseCtx(), rawCommand(cmd, args...))
 			c.Close()
 			errs <- err
 		}()

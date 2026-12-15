@@ -19,32 +19,11 @@ package redix
 import (
 	"context"
 	"crypto/rand"
-	"fmt"
 	"io"
 	"testing"
 
 	"github.com/lee-ext/redix/test/check"
 )
-
-func ExampleScript() {
-	script := Script.Lua(`return redis.call('get', KEYS[1])`, 1)
-	pool, err := DialPool("127.0.0.1:6379")
-	if err != nil {
-		fmt.Println(err)
-		return
-	}
-	defer pool.Close()
-
-	evalRes := script.Eval("foo").Exec(pool)
-	value, present, err := evalRes.Get[string]()
-	if err != nil {
-		fmt.Println(err)
-		return
-	}
-	if present {
-		fmt.Println(value)
-	}
-}
 
 func TestScript(t *testing.T) {
 	raw, err := DialDefaultServer()

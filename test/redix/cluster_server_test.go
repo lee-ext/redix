@@ -37,7 +37,7 @@ func clusterConfig(t testing.TB) string {
 	t.Helper()
 	addr, err := DefaultServerAddr()
 	check.Require.NoError(t, err)
-	conn, err := dial("tcp", addr)
+	conn, err := dial("tcp", addr, defaultServerOptions()...)
 	check.Require.NoError(t, err)
 	defer func() { _ = conn.Close() }()
 	reply, err := conn.Do("CONFIG", "GET", "cluster-bus-port-protected-mode")

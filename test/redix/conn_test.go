@@ -596,12 +596,21 @@ var _TestCommands = []struct {
 	},
 }
 
+func cleanTestCommandKeys(t *testing.T, c _ConnWithCtx) {
+	t.Helper()
+	if _, err := c.Do("DEL", "foo", "nokey", "mycounter", "mylist"); err != nil {
+		t.Fatalf("DEL test keys returned error %v", err)
+	}
+}
+
 func TestDoCommands(t *testing.T) {
 	c, err := DialDefaultServer()
 	if err != nil {
 		t.Fatalf("error connection to database, %v", err)
 	}
 	defer c.Close()
+	cleanTestCommandKeys(t, c)
+	defer cleanTestCommandKeys(t, c)
 
 	for _, cmd := range _TestCommands {
 		actual, err := decodedTestReply(c.Do(cmd.args[0].(string), cmd.args[1:]...))
@@ -621,6 +630,8 @@ func TestPipelineCommands(t *testing.T) {
 		t.Fatalf("error connection to database, %v", err)
 	}
 	defer c.Close()
+	cleanTestCommandKeys(t, c)
+	defer cleanTestCommandKeys(t, c)
 
 	for _, cmd := range _TestCommands {
 		if err := c.Send(cmd.args[0].(string), cmd.args[1:]...); err != nil {
@@ -647,6 +658,8 @@ func TestBlankCommand(t *testing.T) {
 		t.Fatalf("error connection to database, %v", err)
 	}
 	defer c.Close()
+	cleanTestCommandKeys(t, c)
+	defer cleanTestCommandKeys(t, c)
 
 	for _, cmd := range _TestCommands {
 		if err := c.Send(cmd.args[0].(string), cmd.args[1:]...); err != nil {
@@ -947,18 +960,6 @@ func TestDialUseACL(t *testing.T) {
 	if w := buf.String(); w != expected {
 		t.Errorf("got %q, want %q", w, expected)
 	}
-}
-
-// Connect to an Redis instance using the Redis ACL system
-func ExampleDialPool_acl() {
-	c, err := DialPool("localhost:6379",
-		WithUsername("username"),
-		WithPassword("password"),
-	)
-	if err != nil {
-		// handle error
-	}
-	defer c.Close()
 }
 
 func TestWithClientName(t *testing.T) {

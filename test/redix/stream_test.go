@@ -195,7 +195,7 @@ func TestStreamReceiver(t *testing.T) {
 
 	addr, err := DefaultServerAddr()
 	check.Require.NoError(t, err)
-	raw, err := dial("tcp", addr)
+	raw, err := dial("tcp", addr, defaultServerOptions()...)
 	check.Require.NoError(t, err)
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()

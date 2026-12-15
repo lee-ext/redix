@@ -23,7 +23,7 @@ func TestResultErr(t *testing.T) {
 
 func TestResultReadUntilTake(t *testing.T) {
 	result := newBaseRes(Value{raw: []byte("$5\r\nhello\r\n")}, nil)
-	alias := result
+	alias := &result
 	check.Require.Equal(t, _ResPending, result.state)
 	check.Require.NoError(t, result.Err())
 
@@ -345,7 +345,7 @@ func TestResultJSONv2(t *testing.T) {
 	}
 
 	// BaseRes / OneRes GetJSON with chaining and json/v2 options
-	pool := hotPool(t, "$26\r\n{\"NAME\":\"Ada\",\"AGE\":36}\r\n")
+	pool := hotPool(t, "$23\r\n{\"NAME\":\"Ada\",\"AGE\":36}\r\n")
 	got, present, err := Cmd.Get("user:1").Exec(pool).GetJSON[user](json.MatchCaseInsensitiveNames(true))
 	check.Require.NoError(t, err)
 	check.Require.True(t, present)

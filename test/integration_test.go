@@ -19,20 +19,13 @@ func integrationKey(scope string) string {
 
 func integrationPool(t testing.TB, protocol redix.Protocol) *redix.Pool {
 	t.Helper()
-	prefix := "REDIX_TEST_"
-	username := os.Getenv(prefix + "USERNAME")
-	password := os.Getenv(prefix + "PASSWORD")
-	if username == "" && password == "" {
-		// Keep legacy credentials paired when the new names are absent.
-		prefix = "REDIGOX_TEST_"
-		username = os.Getenv(prefix + "USERNAME")
-		password = os.Getenv(prefix + "PASSWORD")
-	}
+	username := os.Getenv("REDIX_TEST_USERNAME")
+	password := os.Getenv("REDIX_TEST_PASSWORD")
 	if username == "" && password == "" {
 		t.Skip("set REDIX_TEST_USERNAME and REDIX_TEST_PASSWORD to run integration tests")
 	}
-	check.Require.True(t, username != "", prefix+"USERNAME")
-	check.Require.True(t, password != "", prefix+"PASSWORD")
+	check.Require.True(t, username != "", "REDIX_TEST_USERNAME")
+	check.Require.True(t, password != "", "REDIX_TEST_PASSWORD")
 
 	options := []redix.Option{
 		redix.WithUsername(username),
@@ -44,7 +37,11 @@ func integrationPool(t testing.TB, protocol redix.Protocol) *redix.Pool {
 	if protocol == redix.RESP2 {
 		options = append(options, redix.WithProtocol(redix.RESP2))
 	}
-	pool, err := redix.DialPool("127.0.0.1:6379", options...)
+	addr := os.Getenv("REDIX_TEST_ADDR")
+	if addr == "" {
+		addr = "127.0.0.1:6379"
+	}
+	pool, err := redix.DialPool(addr, options...)
 	check.Require.NoError(t, err)
 	t.Cleanup(func() { check.Require.NoError(t, pool.Close()) })
 	return pool

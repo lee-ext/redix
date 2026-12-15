@@ -475,7 +475,7 @@ if present {
 
 Run `go test -race ./...` with `redis-server` available. Integration tests live in `test`, the white-box suite lives in `test/redix`, and the mock Redis server and its RESP codecs live in `test/fixture`. `TestWhitebox` compiles `test/redix` alongside the production package using a Go overlay. Run the PING benchmark with `go test -v ./test -run '^TestWhitebox$' -whitebox.bench '^BenchmarkDoPing$'`.
 
-The data type, Stream, and Pub/Sub integration tests connect to Redis or Valkey at `127.0.0.1:6379` and require RESP3 support. Set `REDIX_TEST_USERNAME` and `REDIX_TEST_PASSWORD` for the `go test ./test` process. If both are empty, the tests fall back to `REDIGOX_TEST_USERNAME` and `REDIGOX_TEST_PASSWORD`. Tests skip when no credentials are set and delete any keys they create. [Test source](test)
+The data type, Stream, Pub/Sub, and white-box tests connect to Redis or Valkey at `REDIX_TEST_ADDR` (default `127.0.0.1:6379`) and require RESP3 support. Set `REDIX_TEST_USERNAME` and `REDIX_TEST_PASSWORD` (and `REDIX_TEST_ADDR` if mapped to another port) for the `go test ./...` process. Integration tests skip when no credentials are set and delete any keys they create. [Test source](test)
 
 ## Contributing
 

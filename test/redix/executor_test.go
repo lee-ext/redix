@@ -48,11 +48,12 @@ func TestConcurrentExecutors(t *testing.T) {
 }
 
 // _ExecutorBenchConn returns a fixed RESP null to isolate client-side overhead.
-type _ExecutorBenchConn struct{ _ContextDeadTestConn }
+type _ExecutorBenchConn struct{ _ConnWithCtx }
 
 func (_ExecutorBenchConn) doCommand(context.Context, _Command) (Value, error) { return _NullData, nil }
-
-func (_ExecutorBenchConn) Do(string, ...any) (Value, error) { return _NullData, nil }
+func (_ExecutorBenchConn) Do(string, ...any) (Value, error)                   { return _NullData, nil }
+func (_ExecutorBenchConn) Err() error                                         { return nil }
+func (_ExecutorBenchConn) Close() error                                       { return nil }
 
 func TestPoolExecAllocs(t *testing.T) {
 	pool := newDialPool("")
