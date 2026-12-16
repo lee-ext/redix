@@ -100,7 +100,7 @@ func (ScriptAPI) RegisterFunc(name, callback string, flags ...FuncFlag) *LuaFunc
 		}
 	}
 	lib := &LuaLib{name: name, src: b.String(), err: err}
-	return &LuaFunc{name: name, lib: lib, standalone: true, err: err}
+	return &LuaFunc{name: name, lib: lib, ownLib: true, err: err}
 }
 
 // Func returns a callable handle for a Redis Function already loaded on the server.
@@ -264,10 +264,10 @@ func execOnExecutorOrMasters(ctx context.Context, ex Executor, q _Command) BaseR
 // LuaFunc is a callable handle for a Redis Function (FCALL / FCALL_RO).
 // Concurrent use is safe.
 type LuaFunc struct {
-	name       string
-	lib        *LuaLib
-	standalone bool
-	err        error
+	name   string
+	lib    *LuaLib
+	ownLib bool
+	err    error
 }
 
 // Name returns the function name.
@@ -313,7 +313,7 @@ func (f *LuaFunc) Delete() CmdFuncDelete {
 	if f.lib == nil {
 		return CmdFuncDelete{err: _ErrNoFuncSource}
 	}
-	if !f.standalone {
+	if !f.ownLib {
 		return CmdFuncDelete{err: _ErrNeedsLibDelete}
 	}
 	return f.lib.Delete()
