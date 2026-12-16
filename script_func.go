@@ -144,40 +144,40 @@ func (l *LuaLib) Func(name string) *LuaFunc {
 // Load prepares FUNCTION LOAD for this library. Chain Replace() to overwrite
 // an existing library with the same name. On a Cluster, Exec loads the library
 // onto every master node.
-func (l *LuaLib) Load() CmdFunctionLoad {
+func (l *LuaLib) Load() CmdFuncLoad {
 	if l == nil {
-		return CmdFunctionLoad{err: _ErrNilLib}
+		return CmdFuncLoad{err: _ErrNilLib}
 	}
-	return CmdFunctionLoad{lib: l, err: l.err}
+	return CmdFuncLoad{lib: l, err: l.err}
 }
 
 // Delete prepares FUNCTION DELETE for this library.
 // On a Cluster, Exec deletes the library from every master node.
-func (l *LuaLib) Delete() CmdFunctionDelete {
+func (l *LuaLib) Delete() CmdFuncDelete {
 	if l == nil {
-		return CmdFunctionDelete{err: _ErrNilLib}
+		return CmdFuncDelete{err: _ErrNilLib}
 	}
 	err := l.err
 	if err == nil && l.name == "" {
 		err = errors.New("redix: library name not found in metadata header")
 	}
-	return CmdFunctionDelete{name: l.name, err: err}
+	return CmdFuncDelete{name: l.name, err: err}
 }
 
-// CmdFunctionLoad prepares FUNCTION LOAD [REPLACE] <code>.
-type CmdFunctionLoad struct {
+// CmdFuncLoad prepares FUNCTION LOAD [REPLACE] <code>.
+type CmdFuncLoad struct {
 	lib     *LuaLib
 	replace bool
 	err     error
 }
 
 // Replace enables the REPLACE modifier to overwrite an existing library.
-func (c CmdFunctionLoad) Replace() CmdFunctionLoad {
+func (c CmdFuncLoad) Replace() CmdFuncLoad {
 	c.replace = true
 	return c
 }
 
-func (c CmdFunctionLoad) command() _Command {
+func (c CmdFuncLoad) command() _Command {
 	if c.replace {
 		return rawCommand("FUNCTION", "LOAD", "REPLACE", c.lib.src)
 	}
@@ -185,13 +185,13 @@ func (c CmdFunctionLoad) command() _Command {
 }
 
 // Exec executes FUNCTION LOAD and returns the loaded library name.
-func (c CmdFunctionLoad) Exec(ex Executor) OneRes {
+func (c CmdFuncLoad) Exec(ex Executor) OneRes {
 	return c.ExecWithCtx(baseCtx(), ex)
 }
 
 // ExecWithCtx executes FUNCTION LOAD with cancellation.
 // When ex is a *Cluster, the library is loaded onto every known master node.
-func (c CmdFunctionLoad) ExecWithCtx(ctx context.Context, ex Executor) OneRes {
+func (c CmdFuncLoad) ExecWithCtx(ctx context.Context, ex Executor) OneRes {
 	if c.err != nil {
 		return OneRes{_CmdReply{newBaseRes(Value{}, c.err)}}
 	}
@@ -201,20 +201,20 @@ func (c CmdFunctionLoad) ExecWithCtx(ctx context.Context, ex Executor) OneRes {
 	return OneRes{_CmdReply{execOnExecutorOrMasters(ctx, ex, c.command())}}
 }
 
-// CmdFunctionDelete prepares FUNCTION DELETE <name>.
-type CmdFunctionDelete struct {
+// CmdFuncDelete prepares FUNCTION DELETE <name>.
+type CmdFuncDelete struct {
 	name string
 	err  error
 }
 
 // Exec executes FUNCTION DELETE.
-func (c CmdFunctionDelete) Exec(ex Executor) BaseRes {
+func (c CmdFuncDelete) Exec(ex Executor) BaseRes {
 	return c.ExecWithCtx(baseCtx(), ex)
 }
 
 // ExecWithCtx executes FUNCTION DELETE with cancellation.
 // When ex is a *Cluster, the library is deleted from every known master node.
-func (c CmdFunctionDelete) ExecWithCtx(ctx context.Context, ex Executor) BaseRes {
+func (c CmdFuncDelete) ExecWithCtx(ctx context.Context, ex Executor) BaseRes {
 	if c.err != nil {
 		return newBaseRes(Value{}, c.err)
 	}
@@ -287,15 +287,15 @@ func (f *LuaFunc) Source() string {
 }
 
 // Load prepares FUNCTION LOAD for the attached library.
-func (f *LuaFunc) Load() CmdFunctionLoad {
+func (f *LuaFunc) Load() CmdFuncLoad {
 	if f == nil {
-		return CmdFunctionLoad{err: _ErrNilFunc}
+		return CmdFuncLoad{err: _ErrNilFunc}
 	}
 	if f.err != nil {
-		return CmdFunctionLoad{err: f.err}
+		return CmdFuncLoad{err: f.err}
 	}
 	if f.lib == nil {
-		return CmdFunctionLoad{err: _ErrNoFuncSource}
+		return CmdFuncLoad{err: _ErrNoFuncSource}
 	}
 	return f.lib.Load()
 }
@@ -303,18 +303,18 @@ func (f *LuaFunc) Load() CmdFunctionLoad {
 // Delete prepares FUNCTION DELETE for a standalone function created with
 // Script.RegisterFunc. For functions derived from a multi-function Script.Lib,
 // call lib.Delete() explicitly to avoid deleting sibling functions by mistake.
-func (f *LuaFunc) Delete() CmdFunctionDelete {
+func (f *LuaFunc) Delete() CmdFuncDelete {
 	if f == nil {
-		return CmdFunctionDelete{err: _ErrNilFunc}
+		return CmdFuncDelete{err: _ErrNilFunc}
 	}
 	if f.err != nil {
-		return CmdFunctionDelete{err: f.err}
+		return CmdFuncDelete{err: f.err}
 	}
 	if f.lib == nil {
-		return CmdFunctionDelete{err: _ErrNoFuncSource}
+		return CmdFuncDelete{err: _ErrNoFuncSource}
 	}
 	if !f.standalone {
-		return CmdFunctionDelete{err: _ErrNeedsLibDelete}
+		return CmdFuncDelete{err: _ErrNeedsLibDelete}
 	}
 	return f.lib.Delete()
 }
@@ -416,7 +416,7 @@ func (f FuncFallback) ExecWithCtx(ctx context.Context, ex Executor) BaseRes {
 	}
 
 	res := f.call.ExecWithCtx(ctx, ex)
-	if !isFunctionNotFound(res.Err()) {
+	if !isFuncNotFound(res.Err()) {
 		return res
 	}
 	if err := f.call.lib.Load().Replace().ExecWithCtx(ctx, ex).Err(); err != nil {
@@ -425,7 +425,7 @@ func (f FuncFallback) ExecWithCtx(ctx context.Context, ex Executor) BaseRes {
 	return f.call.ExecWithCtx(ctx, ex)
 }
 
-func isFunctionNotFound(err error) bool {
+func isFuncNotFound(err error) bool {
 	if !isServerError(err) {
 		return false
 	}
