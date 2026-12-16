@@ -11,7 +11,7 @@ type IterAPI struct{}
 // Iter provides iter.Seq2 iterators for SCAN, HSCAN, SSCAN, and ZSCAN.
 var Iter IterAPI
 
-func scanOptions(match string, count int64) []any {
+func scanOptions(match string, count int) []any {
 	var opts []any
 	if match != "" {
 		opts = append(opts, "MATCH", match)
@@ -24,12 +24,12 @@ func scanOptions(match string, count int64) []any {
 
 // Scan iterates over keys matching match (empty omits MATCH) with an optional
 // page size hint (<= 0 omits COUNT). Breaking early stops scanning immediately.
-func (api IterAPI) Scan(ex Executor, match string, count int64) iter.Seq2[string, error] {
+func (api IterAPI) Scan(ex Executor, match string, count int) iter.Seq2[string, error] {
 	return api.ScanWithCtx(baseCtx(), ex, match, count)
 }
 
 // ScanWithCtx is like Scan with cancellation and deadline support.
-func (IterAPI) ScanWithCtx(ctx context.Context, ex Executor, match string, count int64) iter.Seq2[string, error] {
+func (IterAPI) ScanWithCtx(ctx context.Context, ex Executor, match string, count int) iter.Seq2[string, error] {
 	return func(yield func(string, error) bool) {
 		if ctx == nil {
 			ctx = baseCtx()
@@ -66,12 +66,12 @@ func (IterAPI) ScanWithCtx(ctx context.Context, ex Executor, match string, count
 
 // HScan iterates over field-value pairs in a hash, decoding each value as V.
 // An empty match omits MATCH and count <= 0 omits COUNT.
-func (api IterAPI) HScan[V RedisType](ex Executor, key, match string, count int64) iter.Seq2[T2[string, V], error] {
+func (api IterAPI) HScan[V RedisType](ex Executor, key, match string, count int) iter.Seq2[T2[string, V], error] {
 	return api.HScanWithCtx[V](baseCtx(), ex, key, match, count)
 }
 
 // HScanWithCtx is like HScan with cancellation and deadline support.
-func (IterAPI) HScanWithCtx[V RedisType](ctx context.Context, ex Executor, key, match string, count int64) iter.Seq2[T2[string, V], error] {
+func (IterAPI) HScanWithCtx[V RedisType](ctx context.Context, ex Executor, key, match string, count int) iter.Seq2[T2[string, V], error] {
 	return func(yield func(T2[string, V], error) bool) {
 		if ctx == nil {
 			ctx = baseCtx()
@@ -108,12 +108,12 @@ func (IterAPI) HScanWithCtx[V RedisType](ctx context.Context, ex Executor, key, 
 
 // SScan iterates over members in a set, decoding each member as T.
 // An empty match omits MATCH and count <= 0 omits COUNT.
-func (api IterAPI) SScan[T RedisType](ex Executor, key, match string, count int64) iter.Seq2[T, error] {
+func (api IterAPI) SScan[T RedisType](ex Executor, key, match string, count int) iter.Seq2[T, error] {
 	return api.SScanWithCtx[T](baseCtx(), ex, key, match, count)
 }
 
 // SScanWithCtx is like SScan with cancellation and deadline support.
-func (IterAPI) SScanWithCtx[T RedisType](ctx context.Context, ex Executor, key, match string, count int64) iter.Seq2[T, error] {
+func (IterAPI) SScanWithCtx[T RedisType](ctx context.Context, ex Executor, key, match string, count int) iter.Seq2[T, error] {
 	return func(yield func(T, error) bool) {
 		if ctx == nil {
 			ctx = baseCtx()
@@ -150,12 +150,12 @@ func (IterAPI) SScanWithCtx[T RedisType](ctx context.Context, ex Executor, key, 
 
 // ZScan iterates over member-score pairs in a sorted set, decoding each member as T.
 // An empty match omits MATCH and count <= 0 omits COUNT.
-func (api IterAPI) ZScan[T RedisType](ex Executor, key, match string, count int64) iter.Seq2[T2[T, float64], error] {
+func (api IterAPI) ZScan[T RedisType](ex Executor, key, match string, count int) iter.Seq2[T2[T, float64], error] {
 	return api.ZScanWithCtx[T](baseCtx(), ex, key, match, count)
 }
 
 // ZScanWithCtx is like ZScan with cancellation and deadline support.
-func (IterAPI) ZScanWithCtx[T RedisType](ctx context.Context, ex Executor, key, match string, count int64) iter.Seq2[T2[T, float64], error] {
+func (IterAPI) ZScanWithCtx[T RedisType](ctx context.Context, ex Executor, key, match string, count int) iter.Seq2[T2[T, float64], error] {
 	return func(yield func(T2[T, float64], error) bool) {
 		if ctx == nil {
 			ctx = baseCtx()
