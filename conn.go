@@ -754,8 +754,6 @@ func (c *_Conn) flushWithCtx(ctx context.Context) error {
 	return c.withCancel(ctx, func() error { return c.flushWithWriteTimeout(writeTimeout) })
 }
 
-var _CancelWaitGroups = sync.Pool{New: func() any { return new(sync.WaitGroup) }}
-
 // withCancel interrupts socket I/O while keeping the operation in the
 // caller's goroutine so it finishes using caller-owned data before returning.
 func (c *_Conn) withCancel(ctx context.Context, run func() error) (err error) {
@@ -763,8 +761,9 @@ func (c *_Conn) withCancel(ctx context.Context, run func() error) (err error) {
 		return err
 	}
 	// Wait for a racing cancellation to finish closing the socket before it
-	// can return to the pool. Reuse WaitGroups across calls.
-	stopped := _CancelWaitGroups.Get().(*sync.WaitGroup)
+	// can return to the pool. Keep the WaitGroup per call so it is never shared
+	// across testing/synctest bubbles.
+	var stopped sync.WaitGroup
 	stopped.Add(1)
 	stop := context.AfterFunc(ctx, func() {
 		defer stopped.Done()
@@ -773,11 +772,9 @@ func (c *_Conn) withCancel(ctx context.Context, run func() error) (err error) {
 	defer func() {
 		if stop() {
 			stopped.Done()
-			_CancelWaitGroups.Put(stopped)
 			return
 		}
 		stopped.Wait()
-		_CancelWaitGroups.Put(stopped)
 		err = ctx.Err()
 	}()
 	return run()

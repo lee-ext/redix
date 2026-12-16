@@ -4,11 +4,8 @@ package redix
 
 import (
 	"context"
-	"fmt"
 	"net"
 	"os"
-	"strconv"
-	"strings"
 	"time"
 )
 
@@ -36,55 +33,6 @@ func defaultServerOptions(options ...Option) []Option {
 		base = append(base, WithPassword(password))
 	}
 	return append(base, options...)
-}
-
-type _Version struct {
-	major int
-	minor int
-	patch int
-}
-
-func redisServerVersion() (*_Version, error) {
-	c, err := DialDefaultServer()
-	if err != nil {
-		return nil, err
-	}
-	defer c.Close()
-	reply, err := c.Do("INFO", "server")
-	if err != nil {
-		return nil, err
-	}
-	info, err := reply.toString()
-	if err != nil {
-		return nil, err
-	}
-	for line := range strings.SplitSeq(info, "\n") {
-		line = strings.TrimSpace(line)
-		ver, ok := strings.CutPrefix(line, "redis_version:")
-		if !ok {
-			continue
-		}
-		parts := strings.Split(ver, ".")
-		if len(parts) < 2 {
-			return nil, fmt.Errorf("invalid redis_version %q", ver)
-		}
-		var v _Version
-		if v.major, err = strconv.Atoi(parts[0]); err != nil {
-			return nil, fmt.Errorf("invalid major version %q", parts[0])
-		}
-		if v.minor, err = strconv.Atoi(parts[1]); err != nil {
-			return nil, fmt.Errorf("invalid minor version %q", parts[1])
-		}
-		if len(parts) >= 3 {
-			patchStr := parts[2]
-			if idx := strings.IndexAny(patchStr, "-+"); idx >= 0 {
-				patchStr = patchStr[:idx]
-			}
-			v.patch, _ = strconv.Atoi(patchStr)
-		}
-		return &v, nil
-	}
-	return nil, fmt.Errorf("redis_version not found in INFO server")
 }
 
 // DefaultServerAddr returns the address of the local test Redis server.

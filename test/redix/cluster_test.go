@@ -134,11 +134,6 @@ func testClusterShardPubSub(t *testing.T, ports []string) {
 	cluster, err := DialCluster(ports, WithConnectTimeout(2*time.Second), WithReadTimeout(2*time.Second))
 	check.Require.NoError(t, err)
 	t.Cleanup(func() { check.Require.NoError(t, cluster.Close()) })
-	reply, err := cmdOnBorrowed(getConn(cluster), "COMMAND", "INFO", "SSUBSCRIBE")
-	check.Require.NoError(t, err)
-	if reply.([]any)[0] == nil {
-		t.Skip("server does not support sharded Pub/Sub")
-	}
 
 	const first, second = "{shard-events}:orders", "{shard-events}:invoices"
 	const payload = "42"
@@ -227,12 +222,6 @@ func testClusterQueries(t *testing.T, ports []string) {
 	})
 
 	t.Run("list pop routes by the first key", func(t *testing.T) {
-		reply, err := cmdOnBorrowed(getConn(cluster), "COMMAND", "INFO", "LMPOP")
-		check.Require.NoError(t, err)
-		if reply.([]any)[0] == nil {
-			t.Skip("server does not support LMPOP")
-		}
-
 		const ready, retry = "{typed-b}:ready", "{typed-b}:retry"
 		t.Cleanup(func() {
 			_, err := cmdOnBorrowed(getConn(cluster), "DEL", ready, retry)

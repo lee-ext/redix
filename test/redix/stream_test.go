@@ -82,9 +82,6 @@ func TestRESP3StreamReply(t *testing.T) {
 }
 
 func TestStreamManagement(t *testing.T) {
-	serverVersion, err := redisServerVersion()
-	check.Require.NoError(t, err)
-	supportsAutoClaim := serverVersion.major > 6 || serverVersion.major == 6 && serverVersion.minor >= 2
 	for _, protocol := range []struct {
 		name    string
 		version Protocol
@@ -126,11 +123,9 @@ func TestStreamManagement(t *testing.T) {
 			check.Require.Equal(t, "worker-1", entries[0].Consumer)
 			check.Require.True(t, entries[0].Idle >= int64(0), "expected a value at least zero")
 			check.Require.EqualValues(t, 1, entries[0].Deliveries)
-			if supportsAutoClaim {
-				entries, err = Cmd.XPending(key, group, "IDLE", time.Hour.Milliseconds(), "-", "+", 10).Exec(stream).Entries()
-				check.Require.NoError(t, err)
-				check.Require.Equal(t, 0, len(entries))
-			}
+			entries, err = Cmd.XPending(key, group, "IDLE", time.Hour.Milliseconds(), "-", "+", 10).Exec(stream).Entries()
+			check.Require.NoError(t, err)
+			check.Require.Equal(t, 0, len(entries))
 
 			info, err = Cmd.XInfo("STREAM", key).Exec(stream).StreamInfo()
 			check.Require.NoError(t, err)
@@ -155,9 +150,6 @@ func TestStreamManagement(t *testing.T) {
 			check.Require.Equal(t, "worker-1", consumers[0].Name)
 			check.Require.EqualValues(t, 2, consumers[0].Pending)
 
-			if !supportsAutoClaim {
-				return
-			}
 			claimed, err := Cmd.XAutoClaim(key, group, "worker-2", 0, "0-0", "COUNT", 1).Exec(stream).AutoClaim()
 			check.Require.NoError(t, err)
 			check.Require.Equal(t, "2-0", claimed.NextID)
@@ -176,12 +168,6 @@ func TestStreamManagement(t *testing.T) {
 			check.Require.NoError(t, err)
 			ids, err = Cmd.XAutoClaim(key, group, "worker-2", 0, "2-0", "COUNT", 1, "JUSTID").Exec(stream).AutoClaimIDs()
 			check.Require.NoError(t, err)
-			if serverVersion.major < 7 {
-				// Redis 6.2 JUSTID can return an ID whose stream entry was deleted.
-				check.Require.Equal(t, []string{"2-0"}, ids.Entries)
-				check.Require.Nil(t, ids.DeletedIDs)
-				return
-			}
 			check.Require.Equal(t, 0, len(ids.Entries))
 			check.Require.Equal(t, []string{"2-0"}, ids.DeletedIDs)
 		})

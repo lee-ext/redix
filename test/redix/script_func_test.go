@@ -93,12 +93,6 @@ func TestEvalROAndFunctionFallbackWire(t *testing.T) {
 }
 
 func TestRedisFunctionsServer(t *testing.T) {
-	ver, err := redisServerVersion()
-	check.Require.NoError(t, err)
-	if ver.major < 7 {
-		t.Skipf("Redis Functions require Redis 7.0+, got %d.%d", ver.major, ver.minor)
-	}
-
 	addr, err := DefaultServerAddr()
 	check.Require.NoError(t, err)
 	pool, err := DialPool(addr, defaultServerOptions()...)
