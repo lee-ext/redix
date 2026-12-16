@@ -9,7 +9,7 @@ The `redix` package also provides connection pooling, pipelining, transactions, 
 Use Go 1.27.0 or later. Install redix in your Go module with the following command.
 
 ```sh
-go get github.com/lee-ext/redix@v0.1.7
+go get -u github.com/lee-ext/redix
 ```
 
 ```go
