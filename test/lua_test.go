@@ -29,26 +29,26 @@ func TestLuaScript(t *testing.T) {
 local previous = tonumber(redis.call("GET", KEYS[1]) or "0")
 local current = redis.call("INCRBY", KEYS[1], ARGV[1])
 return {previous, current}
-`, 1)
+`)
 
-			result := script.Eval(key, 3).ExecWithCtx(ctx, conn)
+			result := script.Eval(key).Args(3).ExecWithCtx(ctx, conn)
 			counts, present, err := result.GetT2[int64, int64]()
 			check.Require.NoError(t, err)
 			check.Require.Equal(t, [2]bool{true, true}, present)
 			check.Require.Equal(t, redix.T2[int64, int64]{V0: 0, V1: 3}, counts)
 
-			result = script.EvalSHA(key, 2).Exec(conn)
+			result = script.EvalSHA(key).Args(2).Exec(conn)
 			counts, present, err = result.GetT2[int64, int64]()
 			check.Require.NoError(t, err)
 			check.Require.Equal(t, [2]bool{true, true}, present)
 			check.Require.Equal(t, redix.T2[int64, int64]{V0: 3, V1: 5}, counts)
 
 			// The first command caches the source for the next command in EXEC.
-			incr := redix.Script.Lua("--"+key+"\n"+`return redis.call("INCRBY", KEYS[1], ARGV[1])`, 1)
-			args := []any{key, 4}
-			call := incr.Eval(args...)
-			args[1] = 99
-			tx := redix.Tx.Batch(call, incr.EvalSHA(key, 1), redix.Cmd.Get(key))
+			incr := redix.Script.Lua("--" + key + "\n" + `return redis.call("INCRBY", KEYS[1], ARGV[1])`)
+			args := []any{4}
+			call := incr.Eval(key).Args(args...)
+			args[0] = 99
+			tx := redix.Tx.Batch(call, incr.EvalSHA(key).Args(1), redix.Cmd.Get(key))
 			replies, _, err := tx.Exec(conn).MGet[int64]()
 			check.Require.NoError(t, err)
 			check.Require.Equal(t, []int64{9, 10, 10}, replies)
@@ -65,11 +65,11 @@ func TestScriptFallbackConn(t *testing.T) {
 			defer conn.CloseQuiet()
 
 			key := integrationKey("fallback")
-			script := redix.Script.Lua("--"+key+"\nreturn {KEYS[1], ARGV[1]}", -1)
-			args := []any{1, key, "original"}
-			sha := script.EvalSHA(args...)
+			script := redix.Script.Lua("--" + key + "\nreturn {KEYS[1], ARGV[1]}")
+			args := []any{"original"}
+			sha := script.EvalSHA(key).Args(args...)
 			call := sha.Fallback()
-			args[2] = "changed"
+			args[0] = "changed"
 
 			// A previous NOSCRIPT belongs to its sender. It must remain unread.
 			check.Require.NoError(t, sha.Send(conn))
@@ -87,7 +87,7 @@ func TestScriptFallbackConn(t *testing.T) {
 			check.Require.NoError(t, err)
 			check.Require.Equal(t, []string{key, "original"}, got)
 			check.Require.NoError(t, sha.Exec(conn).Err())
-			check.Require.NoError(t, script.Eval(1, key, "x").Exec(conn).Err())
+			check.Require.NoError(t, script.Eval(key).Args("x").Exec(conn).Err())
 		})
 	}
 }
@@ -96,7 +96,7 @@ func TestScriptFallbackConcurrent(t *testing.T) {
 	pool := integrationPool(t, redix.RESP3)
 	key := integrationKey("fallback")
 	t.Cleanup(func() { check.Require.NoError(t, redix.Cmd.Del(key).Exec(pool).Err()) })
-	script := redix.Script.Lua("--"+key+"\nreturn redis.call('INCR', KEYS[1])", 1)
+	script := redix.Script.Lua("--" + key + "\nreturn redis.call('INCR', KEYS[1])")
 	call := script.EvalSHA(key).Fallback()
 	var wg sync.WaitGroup
 	for range 8 {

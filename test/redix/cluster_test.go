@@ -848,12 +848,12 @@ func runScriptCommands(t *testing.T, c *Cluster) {
 		redis.call("SET", KEYS[1], ARGV[1])
 		redis.call("SET", KEYS[2], ARGV[2])
 		return 1
-	`, 2)
+	`)
 
 	conn := getConn(c)
 	defer conn.Close()
 
-	evalRes := script.Eval(key1, key2, "x", "y").Exec(conn)
+	evalRes := script.Eval(key1, key2).Args("x", "y").Exec(conn)
 	result, present, err := evalRes.Get[int64]()
 	check.Require.NoError(t, err)
 	check.Require.True(t, present)
@@ -865,14 +865,14 @@ func runScriptCommands(t *testing.T, c *Cluster) {
 	check.Require.True(t, present)
 	check.Require.Equal(t, "y", value)
 
-	check.Require.NoError(t, script.EvalSHA(key1, key2, "x", "y").Send(conn))
+	check.Require.NoError(t, script.EvalSHA(key1, key2).Args("x", "y").Send(conn))
 	check.Require.NoError(t, conn.Flush())
 	result, present, err = conn.Receive().Get[int64]()
 	check.Require.NoError(t, err)
 	check.Require.True(t, present)
 	check.Require.EqualValues(t, 1, result)
 
-	evalRes2 := script.Eval(key1, "scr{b}2", "x", "y").Exec(conn)
+	evalRes2 := script.Eval(key1, "scr{b}2").Args("x", "y").Exec(conn)
 	_, _, err = evalRes2.Get[int64]()
 	check.Require.True(t, IsCrossSlot(err), "%v", err)
 	delRes := Cmd.Raw("DEL", key1, key2).Exec(conn)

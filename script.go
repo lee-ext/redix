@@ -22,71 +22,136 @@ import (
 	"slices"
 )
 
-// ScriptAPI builds Redis scripts.
+// ScriptAPI builds Redis Lua scripts and Redis Functions.
 type ScriptAPI struct{}
 
-// Script builds Redis scripts.
+// Script builds Redis Lua scripts and Redis Functions.
 var Script ScriptAPI
 
-// LuaScript holds the source, hash and key count of a Redis Lua script.
+// LuaScript holds the source and SHA1 hash of a Redis Lua script.
 // Concurrent use is safe.
 type LuaScript struct {
-	keyCount int
-	src      string
-	hash     string
+	src  string
+	hash string
 }
 
 var _ErrNilScript = errors.New("redix: nil script")
 
-// Lua creates a script. If keyCount is negative, pass the key count before the
-// keys and arguments when executing or sending the script.
-func (ScriptAPI) Lua(src string, keyCount int) *LuaScript {
+// Lua creates a reusable Redis Lua script from src.
+// A single leading newline (common with Go raw string literals) is trimmed.
+func (ScriptAPI) Lua(src string) *LuaScript {
+	src = trimLeadingNewline(src)
 	hash := sha1.Sum([]byte(src))
-	return &LuaScript{keyCount: keyCount, src: src, hash: hex.EncodeToString(hash[:])}
+	return &LuaScript{src: src, hash: hex.EncodeToString(hash[:])}
+}
+
+func trimLeadingNewline(s string) string {
+	if len(s) >= 2 && s[0] == '\r' && s[1] == '\n' {
+		return s[2:]
+	}
+	if len(s) >= 1 && s[0] == '\n' {
+		return s[1:]
+	}
+	return s
 }
 
 type _EvalCmd struct{ _AnyArgs }
 
-func (s *LuaScript) command(cmd, spec string, keysAndArgs []any) _EvalCmd {
-	args := make([]any, 1, len(keysAndArgs)+2)
+func newEvalCmd(cmd, spec string, keys []string) _EvalCmd {
+	args := make([]any, 2, 2+len(keys))
 	args[0] = spec
-	if s.keyCount >= 0 {
-		args = append(args, s.keyCount)
+	args[1] = len(keys)
+	for _, k := range keys {
+		args = append(args, k)
 	}
-	return _EvalCmd{newAnyArgs(cmd, append(args, keysAndArgs...))}
+	return _EvalCmd{newAnyArgs(cmd, args)}
 }
 
-// Hash returns the script hash.
+func (c _EvalCmd) appendArgs(extra []any) _EvalCmd {
+	if c.cmd == "" || len(extra) == 0 {
+		return c
+	}
+	args := make([]any, len(c.args), len(c.args)+len(extra))
+	copy(args, c.args)
+	args = append(args, extra...)
+	c._AnyArgs = newAnyArgs(c.cmd, args)
+	return c
+}
+
+// Hash returns the SHA1 hash of the script source.
 func (s *LuaScript) Hash() string {
+	if s == nil {
+		return ""
+	}
 	return s.hash
 }
 
-// CmdEval prepares EVAL.
+// Source returns the Lua script source.
+func (s *LuaScript) Source() string {
+	if s == nil {
+		return ""
+	}
+	return s.src
+}
+
+// CmdEval prepares EVAL or EVAL_RO.
 type CmdEval struct{ _EvalCmd }
 
-// CmdEvalSHA prepares EVALSHA and retains the source for optional fallback.
+// CmdEvalSHA prepares EVALSHA or EVALSHA_RO and retains the source for optional fallback.
 type CmdEvalSHA struct {
 	_EvalCmd
 	src string
 }
 
-// Eval prepares EVAL with the script source.
-// It copies the argument list shallowly. Keep mutable values stable during use.
-func (s *LuaScript) Eval(keysAndArgs ...any) CmdEval {
+// Eval prepares EVAL with the script source and keys.
+// Chain Args(...) to pass ARGV values.
+func (s *LuaScript) Eval(keys ...string) CmdEval {
 	if s == nil {
 		return CmdEval{}
 	}
-	return CmdEval{s.command("EVAL", s.src, keysAndArgs)}
+	return CmdEval{newEvalCmd("EVAL", s.src, keys)}
 }
 
-// EvalSHA prepares EVALSHA with the script hash. Redis returns NOSCRIPT if
-// the script is missing from the target server's cache. Use Fallback to
-// retry with EVAL. The argument list is copied shallowly as in Eval.
-func (s *LuaScript) EvalSHA(keysAndArgs ...any) CmdEvalSHA {
+// EvalRO prepares read-only EVAL_RO with the script source and keys.
+// Chain Args(...) to pass ARGV values.
+func (s *LuaScript) EvalRO(keys ...string) CmdEval {
+	if s == nil {
+		return CmdEval{}
+	}
+	return CmdEval{newEvalCmd("EVAL_RO", s.src, keys)}
+}
+
+// EvalSHA prepares EVALSHA with the script hash and keys. Redis returns NOSCRIPT
+// if the script is missing from the target server's cache. Chain Args(...) for
+// ARGV values and Fallback() to retry with EVAL.
+func (s *LuaScript) EvalSHA(keys ...string) CmdEvalSHA {
 	if s == nil {
 		return CmdEvalSHA{}
 	}
-	return CmdEvalSHA{s.command("EVALSHA", s.hash, keysAndArgs), s.src}
+	return CmdEvalSHA{newEvalCmd("EVALSHA", s.hash, keys), s.src}
+}
+
+// EvalSHARO prepares read-only EVALSHA_RO with the script hash and keys.
+// Chain Args(...) for ARGV values and Fallback() to retry with EVAL_RO.
+func (s *LuaScript) EvalSHARO(keys ...string) CmdEvalSHA {
+	if s == nil {
+		return CmdEvalSHA{}
+	}
+	return CmdEvalSHA{newEvalCmd("EVALSHA_RO", s.hash, keys), s.src}
+}
+
+// Args appends ARGV values to the script invocation.
+// Keep mutable values such as []byte stable during execution.
+func (c CmdEval) Args(args ...any) CmdEval {
+	c._EvalCmd = c.appendArgs(args)
+	return c
+}
+
+// Args appends ARGV values to the script invocation.
+// Keep mutable values such as []byte stable during execution.
+func (c CmdEvalSHA) Args(args ...any) CmdEvalSHA {
+	c._EvalCmd = c.appendArgs(args)
+	return c
 }
 
 // Exec sends the prepared command and reads its reply.
@@ -110,9 +175,9 @@ func (c _EvalCmd) Send(conn Conn) error {
 	return c.rawCmd().Send(conn)
 }
 
-// Fallback retries EVALSHA once with EVAL only on a NOSCRIPT reply.
-// Reserve NOSCRIPT for cache misses. Returning that error from Lua can
-// cause the script to run twice.
+// Fallback retries EVALSHA once with EVAL (or EVALSHA_RO with EVAL_RO) only on
+// a NOSCRIPT reply. Reserve NOSCRIPT for cache misses. Returning that error
+// from Lua can cause the script to run twice.
 func (c CmdEvalSHA) Fallback() ScriptFallback {
 	return ScriptFallback{sha: c}
 }
@@ -183,7 +248,11 @@ func (f ScriptFallback) ExecWithCtx(ctx context.Context, ex Executor) BaseRes {
 	// The hash and argument slice belong to the reusable EVALSHA builder.
 	args := slices.Clone(q.args)
 	args[0] = f.sha.src
-	q = rawCommand("EVAL", args...)
+	fallbackCmd := "EVAL"
+	if f.sha.cmd == "EVALSHA_RO" {
+		fallbackCmd = "EVAL_RO"
+	}
+	q = rawCommand(fallbackCmd, args...)
 	return newBaseRes(run())
 }
 
@@ -192,5 +261,8 @@ type CmdScriptLoad struct{ _AnyCmd[OneRes] }
 
 // Load prepares SCRIPT LOAD, which caches the source and returns its SHA1 hash.
 func (s *LuaScript) Load() CmdScriptLoad {
+	if s == nil {
+		return CmdScriptLoad{}
+	}
 	return CmdScriptLoad{newAnyCmd[OneRes]("SCRIPT", "LOAD", s.src)}
 }

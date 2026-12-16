@@ -263,10 +263,10 @@ func TestCommandBuilderWire(t *testing.T) {
 	checkCmd(t, conn, requests, redix.Cmd.Publish("channel", "message").Exec, "PUBLISH", "channel", "message")
 	checkCmd(t, conn, requests, redix.Cmd.SPublish("channel", "message").Exec, "SPUBLISH", "channel", "message")
 
-	script := redix.Script.Lua("return #KEYS", 2)
+	script := redix.Script.Lua("return #KEYS")
 	checkCmd(t, conn, requests, script.Load().Exec, "SCRIPT", "LOAD", "return #KEYS")
-	eval := script.Eval("a", "b", "x")
-	evalSHA := script.EvalSHA("c", "d", "y")
+	eval := script.Eval("a", "b").Args("x")
+	evalSHA := script.EvalSHA("c", "d").Args("y")
 	wantEval := []string{"EVAL", "return #KEYS", "2", "a", "b", "x"}
 	wantEvalSHA := []string{"EVALSHA", script.Hash(), "2", "c", "d", "y"}
 	checkCmd(t, conn, requests, eval.Exec, wantEval...)
@@ -663,8 +663,8 @@ func TestCommandBuilderReplies(t *testing.T) {
 				check.Require.Equal(t, []int64{4, 4}, values)
 				check.Require.Equal(t, []bool{true, true}, present)
 
-				script := redix.Script.Lua("return tonumber(redis.call('GET', KEYS[1])) + tonumber(ARGV[1])", 1)
-				result := script.Eval(counter, 3).Exec(conn)
+				script := redix.Script.Lua("return tonumber(redis.call('GET', KEYS[1])) + tonumber(ARGV[1])")
+				result := script.Eval(counter).Args(3).Exec(conn)
 				value, found, err := result.Get[int64]()
 				check.Require.NoError(t, err)
 				check.Require.True(t, found)

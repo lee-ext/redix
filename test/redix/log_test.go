@@ -171,10 +171,10 @@ func TestDebugLevelAndCommandPrivacy(t *testing.T) {
 			dialTestConn("+OK\r\n-NOSCRIPT secret-error\r\n+secret-result\r\n", io.Discard))
 		check.Require.NoError(t, err)
 		defer func() { check.Require.NoError(t, pool.Close()) }()
-		script := Script.Lua("return 'secret-source'", 1)
-		missing := script.EvalSHA("secret-key", "secret-arg").Exec(pool)
+		script := Script.Lua("return 'secret-source'")
+		missing := script.EvalSHA("secret-key").Args("secret-arg").Exec(pool)
 		check.Require.True(t, isRedisErr(missing.Err(), "NOSCRIPT"))
-		res := script.Eval("secret-key", "secret-arg").Exec(pool)
+		res := script.Eval("secret-key").Args("secret-arg").Exec(pool)
 		check.Require.NoError(t, res.Err())
 	}
 	exec()

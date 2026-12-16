@@ -366,7 +366,7 @@ for {
 
 For sharded Pub/Sub, start with `redix.PubSub.SSubscribe`, use `SUnsubscribe` on the receiver, and publish with `redix.Cmd.SPublish(channel, payload).Exec(conn)` on a separate query connection. In a cluster, call `SSubscribe` first on a fresh subscription connection to route it by channel slot. Pass channels from one slot per call and use separate connections for channels served by different nodes. [Redis sharded Pub/Sub](https://redis.io/docs/latest/develop/pubsub/#sharded-pubsub)
 
-## Lua scripts
+## Lua scripts & Redis Functions
 
 This script increments several hash fields and appends a pair for each field and its new count. The local `insert` alias appends to the reply array when called with two arguments. [Lua 5.1 table library](https://www.lua.org/manual/5.1/manual.html#5.5)
 
@@ -380,9 +380,9 @@ for i = 1, #ARGV, 2 do
     insert(rows, {field, count})
 end
 return rows
-`, 1)
+`)
 
-rows, _, err := script.Eval("orders:42:counts", "pending", 2, "shipped", 1).ExecWithCtx(ctx, pool).MGetT2[string, int64]()
+rows, _, err := script.Eval("orders:42:counts").Args("pending", 2, "shipped", 1).ExecWithCtx(ctx, pool).MGetT2[string, int64]()
 if err != nil {
 	log.Print(err)
 	return
@@ -394,22 +394,41 @@ for _, row := range rows {
 
 | Redis command | Go call | Behavior |
 | --- | --- | --- |
-| [EVAL](https://redis.io/docs/latest/commands/eval/) | `script.Eval(keysAndArgs...).Exec(pool)` | Runs the script source. |
+| [EVAL](https://redis.io/docs/latest/commands/eval/) / `EVAL_RO` | `script.Eval(keys...).Args(args...).Exec(pool)` | Runs the script source (`EvalRO` for read-only). |
 | [SCRIPT LOAD](https://redis.io/docs/latest/commands/script-load/) | `script.Load().Exec(pool)` | Caches the script on the target server and returns its SHA1 hash. |
-| [EVALSHA](https://redis.io/docs/latest/commands/evalsha/) | `script.EvalSHA(keysAndArgs...).Exec(pool)` | Runs the cached script by hash. A cache miss returns `NOSCRIPT`. |
+| [EVALSHA](https://redis.io/docs/latest/commands/evalsha/) / `EVALSHA_RO` | `script.EvalSHA(keys...).Args(args...).Exec(pool)` | Runs the cached script by hash (`EvalSHARO` for read-only). A cache miss returns `NOSCRIPT`. |
 
 Each builder sends the same Redis command when used with `ExecWithCtx`, `Send`, `redix.Pipe.Batch`, or `redix.Tx.Batch`. In a cluster, use a connection bound to the script's keys to load it on the correct node.
 
 For direct execution, opt into a single retry with the script source on `NOSCRIPT`. Both commands share the caller's context and one pool borrow.
 
 ```go
-call := script.EvalSHA("orders:42:counts", "pending", 2).Fallback()
+call := script.EvalSHA("orders:42:counts").Args("pending", 2).Fallback()
 if err := call.ExecWithCtx(ctx, pool).Err(); err != nil {
 	return err
 }
 ```
 
 `Fallback()` exposes only `Exec` and `ExecWithCtx`. It needs the first reply to decide whether to run `EVAL`. Use `script.Eval(...)` in a pipeline or transaction when the cache may be cold. On a borrowed connection, read all pending replies first and stay outside `MULTI` and Pub/Sub. Reserve the `NOSCRIPT` error code for cache misses, since returning it from Lua can trigger a second execution.
+
+### Redis Functions (Redis 7.0+)
+
+For persistent server-side Lua libraries, register a standalone function with `Script.RegisterFunc` or load a raw multi-function Lua library (e.g. via `//go:embed`) with `Script.Lib`:
+
+```go
+doubleIncr := redix.Script.RegisterFunc("double_incr", `function(keys, args)
+	return redis.call('INCRBY', keys[1], tonumber(args[1]) * 2)
+end`)
+
+// Load explicitly (or rely on Fallback() to auto-load on miss):
+_, _, err := doubleIncr.Load().Replace().Exec(pool).Get[string]()
+n, _, err := doubleIncr.Call("counter").Args(5).Fallback().Exec(pool).Get[int64]()
+
+// Multi-function library from pure Lua source ("#!lua name=user_lib" is added automatically):
+lib := redix.Script.Lib("user_lib", userLibLuaSrc)
+_, _, err = lib.Load().Replace().Exec(pool).Get[string]()
+val, _, err := lib.Func("peek").CallRO("counter").Exec(pool).Get[int64]()
+```
 
 ## Streams
 

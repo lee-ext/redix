@@ -31,11 +31,10 @@ func TestScript(t *testing.T) {
 	conn := pooledTestConn(raw)
 	defer conn.Close()
 
-	script := Script.Lua("--"+rand.Text()+"\nreturn {KEYS[1], KEYS[2], ARGV[1], ARGV[2]}", 2)
-	args := []any{"key1", "key2", "arg1", "arg2"}
+	script := Script.Lua("--" + rand.Text() + "\nreturn {KEYS[1], KEYS[2], ARGV[1], ARGV[2]}")
 	want := []string{"key1", "key2", "arg1", "arg2"}
 
-	call := script.Eval(args...)
+	call := script.Eval("key1", "key2").Args("arg1", "arg2")
 	evalRes := call.Exec(conn)
 	values, present, err := evalRes.MGet[string]()
 	check.Require.NoError(t, err)
@@ -47,7 +46,7 @@ func TestScript(t *testing.T) {
 	check.Require.NoError(t, err)
 	check.Require.True(t, ok)
 	check.Require.Equal(t, script.Hash(), hash)
-	check.Require.NoError(t, script.EvalSHA(args...).Send(conn))
+	check.Require.NoError(t, script.EvalSHA("key1", "key2").Args("arg1", "arg2").Send(conn))
 	check.Require.NoError(t, call.Send(conn))
 	check.Require.NoError(t, conn.Flush())
 	for range 2 {
@@ -66,7 +65,7 @@ func TestEval(t *testing.T) {
 	conn := pooledTestConn(raw)
 	defer conn.Close()
 
-	script := Script.Lua("--"+rand.Text()+"\nreturn {KEYS[1], tonumber(ARGV[1])}", -1)
+	script := Script.Lua("--" + rand.Text() + "\nreturn {KEYS[1], tonumber(ARGV[1])}")
 	key := "lua:test"
 	scriptRes := Cmd.Raw("SCRIPT", "EXISTS", script.Hash()).Exec(conn)
 	hasScript, present, err := scriptRes.MGet[bool]()
@@ -74,11 +73,11 @@ func TestEval(t *testing.T) {
 	check.Require.Equal(t, []bool{false}, hasScript)
 	check.Require.Equal(t, []bool{true}, present)
 
-	byHash := script.EvalSHA(1, key, "43")
+	byHash := script.EvalSHA(key).Args("43")
 	missing := byHash.ExecWithCtx(ctx, conn)
 	check.Require.True(t, isRedisErr(missing.Err(), "NOSCRIPT"), "%v", missing.Err())
 
-	evalRes := script.Eval(1, key, "42").Exec(conn)
+	evalRes := script.Eval(key).Args("42").Exec(conn)
 	tuple, fields, err := evalRes.GetT2[string, int64]()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, [2]bool{true, true}, fields)
@@ -97,7 +96,7 @@ func TestEval(t *testing.T) {
 
 	cancel()
 	check.Require.ErrorIs(t, byHash.Fallback().ExecWithCtx(ctx, conn).Err(), context.Canceled)
-	evalRes3 := script.Eval(1, key, "44").ExecWithCtx(ctx, conn)
+	evalRes3 := script.Eval(key).Args("44").ExecWithCtx(ctx, conn)
 	_, _, err = evalRes3.GetT2[string, int64]()
 	check.Require.ErrorIs(t, err, context.Canceled)
 	check.Require.NoError(t, conn.Err())
@@ -106,7 +105,7 @@ func TestEval(t *testing.T) {
 func TestScriptFallbackErrors(t *testing.T) {
 	var script *LuaScript
 	check.Require.ErrorIs(t, script.EvalSHA().Fallback().Exec(&Pool{}).Err(), _ErrNilScript)
-	call := Script.Lua("return 1", 0).EvalSHA().Fallback()
+	call := Script.Lua("return 1").EvalSHA().Fallback()
 	check.Require.ErrorIs(t, call.Exec(nil).Err(), _ErrNoConn)
 
 	ctx, cancel := context.WithCancel(t.Context())

@@ -67,7 +67,7 @@ func TestPoolExecutor(t *testing.T) {
 
 	borrows = 0
 	const src = "return 42"
-	script := redix.Script.Lua(src, 0)
+	script := redix.Script.Lua(src)
 	missing := script.EvalSHA().ExecWithCtx(t.Context(), pool)
 	check.Require.ErrorContains(t, missing.Err(), "NOSCRIPT")
 	check.Require.Equal(t, 1, borrows)
@@ -97,8 +97,8 @@ func TestPoolExecutor(t *testing.T) {
 
 func TestScriptFallback(t *testing.T) {
 	const src = "return redis.call('INCRBY', KEYS[1], ARGV[1])"
-	script := redix.Script.Lua(src, 1)
-	call := script.EvalSHA("counter", 2).Fallback()
+	script := redix.Script.Lua(src)
+	call := script.EvalSHA("counter").Args(2).Fallback()
 	_, batchable := any(call).(redix.PipeCmd)
 	_, sendable := any(call).(interface{ Send(redix.Conn) error })
 	check.Require.False(t, batchable)

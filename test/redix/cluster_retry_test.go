@@ -47,7 +47,7 @@ func testSlotMigration(t *testing.T, ports []string) {
 
 	// The missing key is created on the ASK target. Its script cache is cold.
 	check.Require.NoError(t, Cmd.Set(key, "42").Exec(cluster).Err())
-	script := Script.Lua("return redis.call('GET', KEYS[1]) -- migrating slot", 1)
+	script := Script.Lua("return redis.call('GET', KEYS[1]) -- migrating slot")
 	missing := script.EvalSHA(key).Exec(cluster)
 	check.Require.True(t, isRedisErr(missing.Err(), "NOSCRIPT"), "%v", missing.Err())
 	res := script.EvalSHA(key).Fallback().Exec(cluster)
@@ -89,7 +89,7 @@ func testSlotMigration(t *testing.T, ports []string) {
 	check.Require.True(t, isRedisErr(err, "MOVED"), "%v", err)
 	// The stale mapping sends EVALSHA to the original owner. The new owner
 	// has never seen this source and must receive the EVAL retry.
-	cold := Script.Lua("return redis.call('GET', KEYS[1]) -- moved slot", 1)
+	cold := Script.Lua("return redis.call('GET', KEYS[1]) -- moved slot")
 	moved := cold.EvalSHA(key).Fallback().ExecWithCtx(t.Context(), cluster)
 	value, _, err = moved.Get[string]()
 	check.Require.NoError(t, err)
