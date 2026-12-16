@@ -23,10 +23,10 @@ const (
 )
 
 var (
-	_ErrNilFunc            = errors.New("redix: nil function")
-	_ErrNilLib             = errors.New("redix: nil function library")
-	_ErrNoFuncSource       = errors.New("redix: function has no attached library source")
-	_ErrDeleteSharedLibFun = errors.New("redix: delete multi-function library via LuaLib.Delete")
+	_ErrNilFunc        = errors.New("redix: nil function")
+	_ErrNilLib         = errors.New("redix: nil function library")
+	_ErrNoFuncSource   = errors.New("redix: function has no attached library source")
+	_ErrNeedsLibDelete = errors.New("redix: delete multi-function library via LuaLib.Delete")
 )
 
 // LuaLib holds a Redis Functions library (Lua 5.1) for FUNCTION LOAD / DELETE.
@@ -314,7 +314,7 @@ func (f *LuaFunc) Delete() CmdFunctionDelete {
 		return CmdFunctionDelete{err: _ErrNoFuncSource}
 	}
 	if !f.standalone {
-		return CmdFunctionDelete{err: _ErrDeleteSharedLibFun}
+		return CmdFunctionDelete{err: _ErrNeedsLibDelete}
 	}
 	return f.lib.Delete()
 }

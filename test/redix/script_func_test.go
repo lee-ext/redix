@@ -44,7 +44,7 @@ func TestFunctionBuildersAndValidation(t *testing.T) {
 	check.Require.Equal(t, "#!lua name=embedded_lib\nredis.register_function('f', function() return 1 end)", pureLib.Source())
 
 	// Multi-function library handles must delete via LuaLib.Delete, not LuaFunc.Delete.
-	check.Require.ErrorIs(t, pureLib.Func("f").Delete().Exec(&Pool{}).Err(), _ErrDeleteSharedLibFun)
+	check.Require.ErrorIs(t, pureLib.Func("f").Delete().Exec(&Pool{}).Err(), _ErrNeedsLibDelete)
 
 	// Reject sources that already include a #! metadata header to avoid name mismatch.
 	existingHeaderLib := Script.Lib("hdr_lib", "#!lua name=hdr_lib\nredis.register_function('f', function() return 1 end)")
