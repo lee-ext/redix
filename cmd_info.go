@@ -61,7 +61,7 @@ func lookupCmdInfo(cmd string) _CmdInfo {
 		return _CmdInfo{route: _RouteCountedPairs}
 	case "TS.MADD":
 		return _CmdInfo{route: _RouteKeyTriples}
-	case "BLPOP", "BRPOP":
+	case "BLPOP", "BRPOP", "JSON.MGET":
 		return _CmdInfo{route: _RouteTailOne}
 	case "EVAL", "EVALSHA", "EVAL_RO", "EVALSHA_RO", "FCALL", "FCALL_RO":
 		return _CmdInfo{route: _RouteScript}

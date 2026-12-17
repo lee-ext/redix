@@ -94,7 +94,10 @@ func TestMSetExCommandSlot(t *testing.T) {
 func TestModuleCommandSlot(t *testing.T) {
 	const key = "{catalog}:product"
 	check.Require.Equal(t, Slot(key), cmdSlot("JSON.GET", []any{key, "$"}))
+	check.Require.Equal(t, Slot(key), cmdSlot("JSON.MGET", []any{key, "{catalog}:other", "$"}))
+	check.Require.Equal(t, -1, cmdSlot("JSON.MGET", []any{"$"}))
 	check.Require.Equal(t, Slot(key), cmdSlot("BF.EXISTS", []any{key, "sku"}))
+	check.Require.Equal(t, Slot(key), cmdSlot("BF.CARD", []any{key}))
 	for _, cmd := range []string{
 		"FT.CREATE", "FT.ALTER", "FT.DROPINDEX", "ft.search", "FT.AGGREGATE",
 		"FT.INFO", "FT._LIST", "FT.ALIASADD", "FT.ALIASUPDATE", "FT.ALIASDEL",

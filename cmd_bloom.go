@@ -40,3 +40,28 @@ type CmdBFMExists struct{ _AnyCmd[MGetRes] }
 func (CmdAPI) BFMExists(key string, items ...any) CmdBFMExists {
 	return CmdBFMExists{newAnyCmd[MGetRes]("BF.MEXISTS", concatArgs([]any{key}, items)...)}
 }
+
+// CmdBFInsert prepares BF.INSERT.
+type CmdBFInsert struct{ _AnyCmd[MGetRes] }
+
+// BFInsert creates a Bloom filter if needed and adds items (e.g. "CAPACITY", 1000, "ITEMS", "a", "b").
+func (CmdAPI) BFInsert(key string, args ...any) CmdBFInsert {
+	return CmdBFInsert{newAnyCmd[MGetRes]("BF.INSERT", concatArgs([]any{key}, args)...)}
+}
+
+// CmdBFInfo prepares BF.INFO.
+type CmdBFInfo struct{ _StrCmd[MapRes] }
+
+// BFInfo returns metadata for a Bloom filter, or a single field when an option
+// such as "CAPACITY", "SIZE", "FILTERS", "ITEMS", or "EXPANSION" is passed.
+func (CmdAPI) BFInfo(key string, options ...string) CmdBFInfo {
+	return CmdBFInfo{newKeyStrCmd[MapRes]("BF.INFO", key, options...)}
+}
+
+// CmdBFCard prepares BF.CARD.
+type CmdBFCard struct{ _KeyCmd[OneRes] }
+
+// BFCard returns the estimated number of items in a Bloom filter.
+func (CmdAPI) BFCard(key string) CmdBFCard {
+	return CmdBFCard{newKeyCmd[OneRes]("BF.CARD", key)}
+}
