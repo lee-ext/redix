@@ -28,30 +28,65 @@ func (r TSRowsRes) MGetT2[R0, R1 RedisType]() ([]T2[R0, R1], [][2]bool, error) {
 	return r.base.MGetT2[R0, R1]()
 }
 
+type _TSLabelCmd struct{ _MixedCmd[OneRes] }
+
+func newTSLabelCmd(cmd string, args ...any) _TSLabelCmd {
+	return _TSLabelCmd{_MixedCmd[OneRes]{args: _MixedArgs{cmd: cmd, args: args, info: lookupCmdInfo(cmd)}}}
+}
+
+func (c _TSLabelCmd) withLabels(pairs []string) _TSLabelCmd {
+	if len(c.args.words) == 0 {
+		words := make([]string, 0, len(pairs)+1)
+		words = append(words, "LABELS")
+		c.args.words = append(words, pairs...)
+	} else {
+		c.args.words = append(slices.Clone(c.args.words), pairs...)
+	}
+	return c
+}
+
 // CmdTSCreate prepares TS.CREATE. This API is experimental.
-type CmdTSCreate struct{ _AnyCmd[OneRes] }
+type CmdTSCreate struct{ _TSLabelCmd }
 
 // TSCreate creates a series with optional retention, encoding, and labels. This API is experimental.
 func (CmdAPI) TSCreate(key string, options ...any) CmdTSCreate {
-	return CmdTSCreate{newAnyCmd[OneRes]("TS.CREATE", concatArgs([]any{key}, options)...)}
+	return CmdTSCreate{newTSLabelCmd("TS.CREATE", concatArgs([]any{key}, options)...)}
+}
+
+// Labels appends LABELS field-value pairs at the end of the command.
+// Do not also pass "LABELS" in options.
+func (c CmdTSCreate) Labels(pairs ...string) CmdTSCreate {
+	return CmdTSCreate{c.withLabels(pairs)}
 }
 
 // CmdTSAlter prepares TS.ALTER. This API is experimental.
-type CmdTSAlter struct{ _AnyCmd[OneRes] }
+type CmdTSAlter struct{ _TSLabelCmd }
 
 // TSAlter updates a series' configuration. This API is experimental.
 func (CmdAPI) TSAlter(key string, options ...any) CmdTSAlter {
-	return CmdTSAlter{newAnyCmd[OneRes]("TS.ALTER", concatArgs([]any{key}, options)...)}
+	return CmdTSAlter{newTSLabelCmd("TS.ALTER", concatArgs([]any{key}, options)...)}
+}
+
+// Labels appends LABELS field-value pairs at the end of the command.
+// Calling Labels() with no arguments clears all labels. Do not also pass "LABELS" in options.
+func (c CmdTSAlter) Labels(pairs ...string) CmdTSAlter {
+	return CmdTSAlter{c.withLabels(pairs)}
 }
 
 // CmdTSAdd prepares TS.ADD. This API is experimental.
-type CmdTSAdd struct{ _AnyCmd[OneRes] }
+type CmdTSAdd struct{ _TSLabelCmd }
 
 // TSAdd writes a sample and returns its timestamp. Pass a timestamp in
 // milliseconds, or "*" to use the current server time.
 // This API is experimental.
 func (CmdAPI) TSAdd(key string, timestamp any, value float64, options ...any) CmdTSAdd {
-	return CmdTSAdd{newAnyCmd[OneRes]("TS.ADD", concatArgs([]any{key, timestamp, value}, options)...)}
+	return CmdTSAdd{newTSLabelCmd("TS.ADD", concatArgs([]any{key, timestamp, value}, options)...)}
+}
+
+// Labels appends LABELS field-value pairs at the end of the command.
+// Do not also pass "LABELS" in options.
+func (c CmdTSAdd) Labels(pairs ...string) CmdTSAdd {
+	return CmdTSAdd{c.withLabels(pairs)}
 }
 
 // CmdTSMAdd prepares TS.MADD. This API is experimental.
@@ -63,19 +98,31 @@ func (CmdAPI) TSMAdd(samples ...any) CmdTSMAdd {
 }
 
 // CmdTSIncrBy prepares TS.INCRBY. This API is experimental.
-type CmdTSIncrBy struct{ _AnyCmd[OneRes] }
+type CmdTSIncrBy struct{ _TSLabelCmd }
 
 // TSIncrBy increments the latest value and returns the written timestamp. This API is experimental.
 func (CmdAPI) TSIncrBy(key string, value float64, options ...any) CmdTSIncrBy {
-	return CmdTSIncrBy{newAnyCmd[OneRes]("TS.INCRBY", concatArgs([]any{key, value}, options)...)}
+	return CmdTSIncrBy{newTSLabelCmd("TS.INCRBY", concatArgs([]any{key, value}, options)...)}
+}
+
+// Labels appends LABELS field-value pairs at the end of the command.
+// Do not also pass "LABELS" in options.
+func (c CmdTSIncrBy) Labels(pairs ...string) CmdTSIncrBy {
+	return CmdTSIncrBy{c.withLabels(pairs)}
 }
 
 // CmdTSDecrBy prepares TS.DECRBY. This API is experimental.
-type CmdTSDecrBy struct{ _AnyCmd[OneRes] }
+type CmdTSDecrBy struct{ _TSLabelCmd }
 
 // TSDecrBy decrements the latest value and returns the written timestamp. This API is experimental.
 func (CmdAPI) TSDecrBy(key string, value float64, options ...any) CmdTSDecrBy {
-	return CmdTSDecrBy{newAnyCmd[OneRes]("TS.DECRBY", concatArgs([]any{key, value}, options)...)}
+	return CmdTSDecrBy{newTSLabelCmd("TS.DECRBY", concatArgs([]any{key, value}, options)...)}
+}
+
+// Labels appends LABELS field-value pairs at the end of the command.
+// Do not also pass "LABELS" in options.
+func (c CmdTSDecrBy) Labels(pairs ...string) CmdTSDecrBy {
+	return CmdTSDecrBy{c.withLabels(pairs)}
 }
 
 // CmdTSDel prepares TS.DEL. This API is experimental.
