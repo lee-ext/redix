@@ -45,7 +45,8 @@ type _CmdInfo struct {
 func lookupCmdInfo(cmd string) _CmdInfo {
 	switch strings.ToUpper(cmd) {
 	case "PING", "ECHO", "INFO", "DBSIZE", "SCAN", "SCRIPT", "FUNCTION", "COMMAND", "CONFIG", "CLUSTER", "PUBSUB",
-		"FT.CREATE", "FT.SEARCH", "FT.INFO",
+		"FT.CREATE", "FT.ALTER", "FT.DROPINDEX", "FT.SEARCH", "FT.AGGREGATE", "FT.INFO", "FT._LIST",
+		"FT.ALIASADD", "FT.ALIASUPDATE", "FT.ALIASDEL",
 		"TS.MGET", "TS.MRANGE", "TS.MREVRANGE", "TS.QUERYINDEX", "TS.QUERYLABELS":
 		return _CmdInfo{route: _RouteNoKey}
 	case "MGET", "DEL", "UNLINK", "EXISTS", "TOUCH",

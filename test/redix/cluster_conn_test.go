@@ -95,9 +95,12 @@ func TestModuleCommandSlot(t *testing.T) {
 	const key = "{catalog}:product"
 	check.Require.Equal(t, Slot(key), cmdSlot("JSON.GET", []any{key, "$"}))
 	check.Require.Equal(t, Slot(key), cmdSlot("BF.EXISTS", []any{key, "sku"}))
-	check.Require.Equal(t, -1, cmdSlot("FT.CREATE", []any{"catalog", "ON", "JSON"}))
-	check.Require.Equal(t, -1, cmdSlot("ft.search", []any{"catalog", "*"}))
-	check.Require.Equal(t, -1, cmdSlot("FT.INFO", []any{"catalog"}))
+	for _, cmd := range []string{
+		"FT.CREATE", "FT.ALTER", "FT.DROPINDEX", "ft.search", "FT.AGGREGATE",
+		"FT.INFO", "FT._LIST", "FT.ALIASADD", "FT.ALIASUPDATE", "FT.ALIASDEL",
+	} {
+		check.Require.Equal(t, -1, cmdSlot(cmd, []any{"catalog", "*"}), cmd)
+	}
 }
 
 func TestTimeSeriesCommandSlot(t *testing.T) {

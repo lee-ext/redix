@@ -107,9 +107,19 @@ func TestCommandBuilderWire(t *testing.T) {
 	checkCmd(t, conn, requests, redix.Cmd.BFMExists("filter", "a", "b").Exec, "BF.MEXISTS", "filter", "a", "b")
 	checkCmd(t, conn, requests, redix.Cmd.FTCreate("idx", "ON", "JSON", "SCHEMA", "$.price", "AS", "price", "NUMERIC").Exec,
 		"FT.CREATE", "idx", "ON", "JSON", "SCHEMA", "$.price", "AS", "price", "NUMERIC")
+	checkCmd(t, conn, requests, redix.Cmd.FTAlter("idx", "SCHEMA", "ADD", "$.tag", "AS", "tag", "TAG").Exec,
+		"FT.ALTER", "idx", "SCHEMA", "ADD", "$.tag", "AS", "tag", "TAG")
+	checkCmd(t, conn, requests, redix.Cmd.FTDropIndex("idx").Exec, "FT.DROPINDEX", "idx")
+	checkCmd(t, conn, requests, redix.Cmd.FTDropIndex("idx", "DD").Exec, "FT.DROPINDEX", "idx", "DD")
 	checkCmd(t, conn, requests, redix.Cmd.FTSearch("idx", "@price:[10 +inf]", "LIMIT", 0, 10).Exec,
 		"FT.SEARCH", "idx", "@price:[10 +inf]", "LIMIT", "0", "10")
+	checkCmd(t, conn, requests, redix.Cmd.FTAggregate("idx", "*", "GROUPBY", 1, "@tag", "REDUCE", "COUNT", 0, "AS", "n").Exec,
+		"FT.AGGREGATE", "idx", "*", "GROUPBY", "1", "@tag", "REDUCE", "COUNT", "0", "AS", "n")
 	checkCmd(t, conn, requests, redix.Cmd.FTInfo("idx").Exec, "FT.INFO", "idx")
+	checkCmd(t, conn, requests, redix.Cmd.FTList().Exec, "FT._LIST")
+	checkCmd(t, conn, requests, redix.Cmd.FTAliasAdd("live", "idx").Exec, "FT.ALIASADD", "live", "idx")
+	checkCmd(t, conn, requests, redix.Cmd.FTAliasUpdate("live", "idx_v2").Exec, "FT.ALIASUPDATE", "live", "idx_v2")
+	checkCmd(t, conn, requests, redix.Cmd.FTAliasDel("live").Exec, "FT.ALIASDEL", "live")
 
 	checkCmd(t, conn, requests, hset.Exec, "HSET", "h", "a", "x", "b", "y")
 	checkCmd(t, conn, requests, redix.Cmd.HSetNX("h", "a", "x").Exec, "HSETNX", "h", "a", "x")
