@@ -17,7 +17,7 @@ import (
 func TestRESP3Values(t *testing.T) {
 	for _, tt := range []struct {
 		wire string
-		kind DataKind
+		kind ValueKind
 	}{
 		{"+OK\r\n", KindSimpleStr},
 		{"-ERR bad command\r\n", KindSimpleErr},

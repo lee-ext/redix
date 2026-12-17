@@ -55,7 +55,7 @@ func TestResultReadUntilTake(t *testing.T) {
 }
 
 func TestResultGetCopiesBulkStrings(t *testing.T) {
-	reply := bulkData([]byte("hello"))
+	reply := bulkValue([]byte("hello"))
 	start := &reply.raw[0]
 	text, present, err := newBaseRes(reply, nil).Get[string]()
 	check.Require.NoError(t, err)
@@ -128,7 +128,7 @@ func TestValueGetAndTake(t *testing.T) {
 }
 
 func TestValueTakeNullAndError(t *testing.T) {
-	missing := _NullData
+	missing := _NullValue
 	data, present, err := missing.Take[[]byte]()
 	check.Require.NoError(t, err)
 	check.Require.False(t, present)
@@ -189,14 +189,14 @@ func TestResultReadAfterError(t *testing.T) {
 }
 
 func TestResultNullAndEmptyArrays(t *testing.T) {
-	null := newBaseRes(_NullData, nil)
+	null := newBaseRes(_NullValue, nil)
 	empty := Value{raw: []byte("*0\r\n")}
 
 	values, present, err := null.MGet[string]()
 	check.Require.NoError(t, err)
 	check.Require.Nil(t, values)
 	check.Require.Nil(t, present)
-	rows, rowFlags, err := newBaseRes(_NullData, nil).MGetT2[string, int64]()
+	rows, rowFlags, err := newBaseRes(_NullValue, nil).MGetT2[string, int64]()
 	check.Require.NoError(t, err)
 	check.Require.Nil(t, rows)
 	check.Require.Nil(t, rowFlags)
@@ -352,7 +352,7 @@ func TestResultJSONv2(t *testing.T) {
 	check.Require.Equal(t, user{Name: "Ada", Age: 36}, got)
 
 	// Null reply returns present=false
-	_, present, err = newBaseRes(_NullData, nil).GetJSON[user]()
+	_, present, err = newBaseRes(_NullValue, nil).GetJSON[user]()
 	check.Require.NoError(t, err)
 	check.Require.False(t, present)
 

@@ -111,7 +111,7 @@ func TestCancelClusterRetryDelay(t *testing.T) {
 			attempts++
 			return Value{}, Error("TRYAGAIN")
 		}}
-		conn := &_ClusterConn{cluster: &Cluster{}, rc: pooledTestConn(raw)}
+		conn := &_ClusterConn{cluster: &Cluster{}, conn: pooledTestConn(raw)}
 		defer conn.Close()
 		done := make(chan error, 1)
 		go func() {
@@ -235,7 +235,7 @@ func TestRetryConnAsk(t *testing.T) {
 
 	c := &Cluster{
 		startupNodes: []string{s.Addr},
-		opts:      []Option{WithProtocol(RESP2)},
+		opts:         []Option{WithProtocol(RESP2)},
 		createPool:   createAskTestPool,
 	}
 	defer func() { _ = c.Close() }()
@@ -313,7 +313,7 @@ func TestRetryConnAskDistinctServers(t *testing.T) {
 
 	c := &Cluster{
 		startupNodes: []string{s1.Addr},
-		opts:      []Option{WithProtocol(RESP2)},
+		opts:         []Option{WithProtocol(RESP2)},
 		createPool:   createAskTestPool,
 	}
 	defer func() { _ = c.Close() }()
@@ -377,7 +377,7 @@ func (c *_AskTestConn) DoWithCtx(_ context.Context, cmd string, _ ...any) (Value
 	return c.do(cmd)
 }
 
-func (*_AskTestConn) Do(string, ...any) (Value, error) { return _NullData, nil }
+func (*_AskTestConn) Do(string, ...any) (Value, error) { return _NullValue, nil }
 
 func (*_AskTestConn) Err() error { return nil }
 
@@ -397,7 +397,7 @@ func TestRetryConnAskDiscardsCanceledTarget(t *testing.T) {
 	target := &_AskTestConn{do: func(cmd string) (Value, error) {
 		check.Require.Equal(t, "ASKING", cmd)
 		cancel()
-		return _NullData, nil
+		return _NullValue, nil
 	}}
 	pool := &Pool{maxIdle: 1, dialFunc: func(context.Context) (_ConnWithCtx, error) { return target, nil }}
 	cluster := &Cluster{
@@ -407,7 +407,7 @@ func TestRetryConnAskDiscardsCanceledTarget(t *testing.T) {
 		},
 	}
 	t.Cleanup(func() { check.Require.NoError(t, cluster.Close()) })
-	conn := &_ClusterConn{cluster: cluster, rc: pooledTestConn(source), boundAddr: sourceAddr}
+	conn := &_ClusterConn{cluster: cluster, conn: pooledTestConn(source), boundAddr: sourceAddr}
 	t.Cleanup(func() { check.Require.NoError(t, conn.close()) })
 
 	retry := _RetryConn{c: conn, maxAttempts: 2}
@@ -418,7 +418,7 @@ func TestRetryConnAskDiscardsCanceledTarget(t *testing.T) {
 	check.Require.Zero(t, pool.ActiveCount())
 	check.Require.Zero(t, pool.IdleCount())
 	check.Require.False(t, source.closed)
-	check.Require.True(t, source == conn.rc.pc.c, "want identical pointers")
+	check.Require.True(t, source == conn.conn.pc.c, "want identical pointers")
 	check.Require.Equal(t, sourceAddr, conn.boundAddr)
 }
 
@@ -446,7 +446,7 @@ func TestRetryConnTryAgain(t *testing.T) {
 
 	c := &Cluster{
 		startupNodes: []string{s.Addr},
-		opts:      []Option{WithProtocol(RESP2)},
+		opts:         []Option{WithProtocol(RESP2)},
 	}
 	defer func() { _ = c.Close() }()
 	check.Require.NoError(t, c.Refresh(), "Refresh")
@@ -472,7 +472,7 @@ func TestRetryConnTryAgain(t *testing.T) {
 func testRetryConnTooManyAttempts(t *testing.T, ports []string) {
 	c := &Cluster{
 		startupNodes: ports,
-		opts:      []Option{WithConnectTimeout(2 * time.Second)},
+		opts:         []Option{WithConnectTimeout(2 * time.Second)},
 	}
 	defer func() { _ = c.Close() }()
 
@@ -495,7 +495,7 @@ func testRetryConnTooManyAttempts(t *testing.T, ports []string) {
 func testRetryConnMoved(t *testing.T, ports []string) {
 	c := &Cluster{
 		startupNodes: ports,
-		opts:      []Option{WithConnectTimeout(2 * time.Second)},
+		opts:         []Option{WithConnectTimeout(2 * time.Second)},
 	}
 	defer func() { _ = c.Close() }()
 
@@ -555,7 +555,7 @@ func testRetryConnTriggerRefreshes(t *testing.T, ports []string) {
 	done := make(chan bool, 1)
 	c := &Cluster{
 		startupNodes: []string{ports[0]},
-		opts:      []Option{WithConnectTimeout(2 * time.Second)},
+		opts:         []Option{WithConnectTimeout(2 * time.Second)},
 		createPool:   createPool,
 		layoutRefresh: func(old, new [HashSlots][]string) {
 			atomic.AddInt64(&count, 1)

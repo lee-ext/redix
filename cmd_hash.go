@@ -212,10 +212,10 @@ func (CmdAPI) HPersist(key string, fields ...string) CmdHashFieldTTL {
 
 // CmdHGetEx reads hash fields and optionally updates or clears their expiration.
 type CmdHGetEx struct {
-	key         string
-	fields      []string
-	expiry      _CmdFlags
-	expiryValue int64
+	key    string
+	fields []string
+	flags  _CmdFlags
+	expiry int64
 }
 
 func (CmdAPI) HGetEx(key string, fields ...string) CmdHGetEx {
@@ -240,16 +240,16 @@ func (c CmdHGetEx) PXAT(unixMilliseconds int64) CmdHGetEx {
 func (c CmdHGetEx) Persist() CmdHGetEx { return c.withExpiry(_ExpiryPersist, 0) }
 
 func (c CmdHGetEx) withExpiry(option _CmdFlags, value int64) CmdHGetEx {
-	c.expiry, c.expiryValue = option, value
+	c.flags, c.expiry = option, value
 	return c
 }
 
 func (c CmdHGetEx) rawCmd() _Command {
-	if c.expiry == _ExpiryOverflow {
+	if c.flags == _ExpiryOverflow {
 		return _Command{cmd: "HGETEX", flags: _ExpiryOverflow}
 	}
 	args := make([]any, 0, 4)
-	args = appendExpiry(args, c.expiry, c.expiryValue)
+	args = appendExpiry(args, c.flags, c.expiry)
 	args = append(args, "FIELDS", len(c.fields))
 	return _Command{key: c.key, flags: _CmdKey, words: c.fields, cmd: "HGETEX", args: args}
 }
@@ -268,11 +268,11 @@ func (c CmdHGetEx) Send(conn Conn) error {
 
 // CmdHSetEx writes hash fields with optional expiration and field conditions.
 type CmdHSetEx struct {
-	key         string
-	pairs       []any
-	condition   string
-	expiry      _CmdFlags
-	expiryValue int64
+	key       string
+	pairs     []any
+	condition string
+	flags     _CmdFlags
+	expiry    int64
 }
 
 // HSetEx accepts alternating field names and values.
@@ -310,12 +310,12 @@ func (c CmdHSetEx) PXAT(unixMilliseconds int64) CmdHSetEx {
 func (c CmdHSetEx) KeepTTL() CmdHSetEx { return c.withExpiry(_ExpiryKeepTTL, 0) }
 
 func (c CmdHSetEx) withExpiry(option _CmdFlags, value int64) CmdHSetEx {
-	c.expiry, c.expiryValue = option, value
+	c.flags, c.expiry = option, value
 	return c
 }
 
 func (c CmdHSetEx) rawCmd() _Command {
-	if c.expiry == _ExpiryOverflow {
+	if c.flags == _ExpiryOverflow {
 		return _Command{cmd: "HSETEX", flags: _ExpiryOverflow}
 	}
 	args := make([]any, 0, len(c.pairs)+6)
@@ -323,7 +323,7 @@ func (c CmdHSetEx) rawCmd() _Command {
 	if c.condition != "" {
 		args = append(args, c.condition)
 	}
-	args = appendExpiry(args, c.expiry, c.expiryValue)
+	args = appendExpiry(args, c.flags, c.expiry)
 	args = append(args, "FIELDS", len(c.pairs)/2)
 	args = append(args, c.pairs...)
 	return _Command{cmd: "HSETEX", args: args}

@@ -38,7 +38,7 @@ func (c *_Conn) streamReply(dst *_BulkStream, discard bool) (Value, error) {
 		if err != nil {
 			return Value{}, err
 		}
-		switch DataKind(prefix[0]) {
+		switch ValueKind(prefix[0]) {
 		case KindBulkStr:
 			return dst.readBulk(c.br, resp3, &frame)
 		case KindAttributes:
@@ -82,7 +82,7 @@ func (dst *_BulkStream) readBulk(reader *bufio.Reader, resp3 bool, frame *_RESPF
 	}
 	header := line[1 : len(line)-2]
 	if stringView(header) == "-1" {
-		return _NullData, nil
+		return _NullValue, nil
 	}
 	if resp3 && stringView(header) == "?" {
 		dst.present = true

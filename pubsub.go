@@ -129,7 +129,7 @@ func (m *PubSubMsg) Take[T OwnedType]() (T, error) {
 	if len(payload) == 0 {
 		payload = []byte{}
 	}
-	v := bulkData(payload)
+	v := bulkValue(payload)
 	result, _, err := v.Take[T]()
 	return result, err
 }

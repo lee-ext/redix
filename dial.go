@@ -258,10 +258,10 @@ func WithTLSConfig(c *tls.Config) Option {
 	}}
 }
 
-type _TLSHandshakeTimeoutError struct{}
+type _TLSTimeoutErr struct{}
 
-func (_TLSHandshakeTimeoutError) Timeout() bool { return true }
-func (_TLSHandshakeTimeoutError) Error() string { return "TLS handshake timeout" }
+func (_TLSTimeoutErr) Timeout() bool { return true }
+func (_TLSTimeoutErr) Error() string { return "TLS handshake timeout" }
 
 func buildOptions(options []Option) _Options {
 	o := _Options{
@@ -283,27 +283,27 @@ func buildOptions(options []Option) _Options {
 	return o
 }
 
-func (do _Options) dial(ctx context.Context, address string) (_ConnWithCtx, error) {
-	if do.maxActive < 0 {
+func (o _Options) dial(ctx context.Context, address string) (_ConnWithCtx, error) {
+	if o.maxActive < 0 {
 		return nil, errors.New("redix: negative pool limit")
 	}
-	if do.readBufferSize < 0 || do.writeBufferSize < 0 {
+	if o.readBufferSize < 0 || o.writeBufferSize < 0 {
 		return nil, errors.New("redix: negative buffer size")
 	}
-	if do.protocol != RESP2 && do.protocol != RESP3 {
-		return nil, fmt.Errorf("redix: invalid RESP version %d", do.protocol)
+	if o.protocol != RESP2 && o.protocol != RESP3 {
+		return nil, fmt.Errorf("redix: invalid RESP version %d", o.protocol)
 	}
-	if do.dialFunc == nil {
-		do.dialFunc = do.dialer.DialContext
+	if o.dialFunc == nil {
+		o.dialFunc = o.dialer.DialContext
 	}
 
-	netConn, err := do.dialFunc(ctx, do.network, address)
+	netConn, err := o.dialFunc(ctx, o.network, address)
 	if err != nil {
 		return nil, err
 	}
 
-	if do.tlsConfig != nil {
-		tlsConfig := do.tlsConfig.Clone()
+	if o.tlsConfig != nil {
+		tlsConfig := o.tlsConfig.Clone()
 		if tlsConfig.ServerName == "" {
 			host, _, err := net.SplitHostPort(address)
 			if err != nil {
@@ -315,15 +315,15 @@ func (do _Options) dial(ctx context.Context, address string) (_ConnWithCtx, erro
 
 		tlsConn := tls.Client(netConn, tlsConfig)
 		handshakeCtx := ctx
-		if d := do.tlsHandshakeTimeout; d != 0 {
+		if d := o.tlsHandshakeTimeout; d != 0 {
 			var cancel context.CancelFunc
-			handshakeCtx, cancel = context.WithTimeoutCause(ctx, d, _TLSHandshakeTimeoutError{})
+			handshakeCtx, cancel = context.WithTimeoutCause(ctx, d, _TLSTimeoutErr{})
 			defer cancel()
 		}
 		if err := tlsConn.HandshakeContext(handshakeCtx); err != nil {
 			reportErr(netConn.Close())
-			if context.Cause(handshakeCtx) == (_TLSHandshakeTimeoutError{}) {
-				return nil, _TLSHandshakeTimeoutError{}
+			if context.Cause(handshakeCtx) == (_TLSTimeoutErr{}) {
+				return nil, _TLSTimeoutErr{}
 			}
 			return nil, err
 		}
@@ -331,32 +331,32 @@ func (do _Options) dial(ctx context.Context, address string) (_ConnWithCtx, erro
 		netConn = tlsConn
 	}
 
-	c := newConnWithBuffers(netConn, do.protocol, do.readTimeout, do.writeTimeout, do.readBufferSize, do.writeBufferSize)
+	c := newConnWithBuffers(netConn, o.protocol, o.readTimeout, o.writeTimeout, o.readBufferSize, o.writeBufferSize)
 
-	if do.protocol == RESP3 {
-		if err := c.hello(ctx, do.username, do.password, do.clientName); err != nil {
+	if o.protocol == RESP3 {
+		if err := c.hello(ctx, o.username, o.password, o.clientName); err != nil {
 			return nil, c.fatal(err)
 		}
 	} else {
-		if do.password != "" {
+		if o.password != "" {
 			authArgs := make([]any, 0, 2)
-			if do.username != "" {
-				authArgs = append(authArgs, do.username)
+			if o.username != "" {
+				authArgs = append(authArgs, o.username)
 			}
-			authArgs = append(authArgs, do.password)
+			authArgs = append(authArgs, o.password)
 			if _, err := c.DoWithCtx(ctx, "AUTH", authArgs...); err != nil {
 				return nil, c.fatal(err)
 			}
 		}
-		if do.clientName != "" {
-			if _, err := c.DoWithCtx(ctx, "CLIENT", "SETNAME", do.clientName); err != nil {
+		if o.clientName != "" {
+			if _, err := c.DoWithCtx(ctx, "CLIENT", "SETNAME", o.clientName); err != nil {
 				return nil, c.fatal(err)
 			}
 		}
 	}
 
-	if do.db != 0 {
-		if _, err := c.DoWithCtx(ctx, "SELECT", do.db); err != nil {
+	if o.db != 0 {
+		if _, err := c.DoWithCtx(ctx, "SELECT", o.db); err != nil {
 			return nil, c.fatal(err)
 		}
 	}

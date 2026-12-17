@@ -22,7 +22,7 @@ type _ClusterConn struct {
 	readOnly  bool
 	boundAddr string
 	err       error
-	rc        *_ActiveConn
+	conn      *_ActiveConn
 }
 
 type _RedirError struct {
@@ -80,21 +80,21 @@ func parseRedir(err error) *_RedirError {
 func (c *_ClusterConn) bind(ctx context.Context, slot int) (*_ActiveConn, bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.err != nil || c.rc != nil {
-		return c.rc, false, c.err
+	if c.err != nil || c.conn != nil {
+		return c.conn, false, c.err
 	}
 	conn, addr, err := c.cluster.getConn(ctx, slot, c.readOnly)
 	if err != nil {
 		return nil, false, err
 	}
-	c.rc, c.boundAddr = conn, addr
+	c.conn, c.boundAddr = conn, addr
 	return conn, true, nil
 }
 
 func (c *_ClusterConn) unbound() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.rc == nil && c.err == nil
+	return c.conn == nil && c.err == nil
 }
 
 func (q *_Command) firstKey() (string, bool) {
@@ -417,7 +417,7 @@ func (c *_ClusterConn) ReadOnly() error {
 	if c.err != nil {
 		return c.err
 	}
-	if c.rc != nil {
+	if c.conn != nil {
 		return errors.New("redix: cluster connection already bound to a node")
 	}
 	c.readOnly = true
@@ -431,7 +431,7 @@ func (c *_ClusterConn) connForExec(context.Context) (Conn, bool, error) {
 func (c *_ClusterConn) doWithCtx(ctx context.Context, slot int, q *_Command) (Value, error) {
 	rc, err := c.bindCmd(ctx, slot, q)
 	if rc == nil || err != nil {
-		return _NullData, err
+		return _NullValue, err
 	}
 	reply, err := rc.exec(ctx, *q)
 	if q.stream == nil || !q.stream.present {
@@ -444,7 +444,7 @@ func (c *_ClusterConn) bindCmd(ctx context.Context, slot int, q *_Command) (*_Ac
 	// An empty command drains pending replies on an existing binding.
 	if q.cmd == "" && len(q.args) == 0 {
 		c.mu.Lock()
-		rc, err := c.rc, c.err
+		rc, err := c.conn, c.err
 		c.mu.Unlock()
 		return rc, err
 	}
@@ -539,8 +539,8 @@ func (c *_ClusterConn) Flush() error {
 func (c *_ClusterConn) flushWithCtx(ctx context.Context) error {
 	c.mu.Lock()
 	err := c.err
-	if err == nil && c.rc != nil {
-		err = c.rc.flushWithCtx(ctx)
+	if err == nil && c.conn != nil {
+		err = c.conn.flushWithCtx(ctx)
 	}
 	c.mu.Unlock()
 	return err
@@ -549,8 +549,8 @@ func (c *_ClusterConn) flushWithCtx(ctx context.Context) error {
 func (c *_ClusterConn) Err() error {
 	c.mu.Lock()
 	err := c.err
-	if err == nil && c.rc != nil {
-		err = c.rc.Err()
+	if err == nil && c.conn != nil {
+		err = c.conn.Err()
 	}
 	c.mu.Unlock()
 	return err
@@ -558,7 +558,7 @@ func (c *_ClusterConn) Err() error {
 
 func (c *_ClusterConn) abort(err error) {
 	c.mu.Lock()
-	rc := c.rc
+	rc := c.conn
 	c.mu.Unlock()
 	if rc != nil {
 		rc.abort(err)
@@ -580,8 +580,8 @@ func (c *_ClusterConn) close() error {
 }
 
 func (c *_ClusterConn) closeLocked() error {
-	rc := c.rc
-	c.rc = nil
+	rc := c.conn
+	c.conn = nil
 	if rc == nil {
 		return nil
 	}

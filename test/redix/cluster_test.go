@@ -178,14 +178,14 @@ func testClusterShardPubSub(t *testing.T, ports []string) {
 	ack("subscribe", second, 1)
 	publish(1)
 	conn := subConn.(*_ClusterConn)
-	previous := conn.rc.pc.c
+	previous := conn.conn.pc.c
 	subConn.Close()
 	subConn = nil
 
 	query := getConn(cluster)
 	t.Cleanup(query.CloseQuiet)
 	check.Require.NoError(t, query.Bind(first))
-	check.Require.True(t, previous == query.(*_ClusterConn).rc.pc.c, "want identical pointers")
+	check.Require.True(t, previous == query.(*_ClusterConn).conn.pc.c, "want identical pointers")
 	pingRes := Cmd.Raw("PING").Exec(query)
 	pong, _, err := pingRes.Get[string]()
 	check.Require.NoError(t, err)
@@ -419,7 +419,7 @@ func TestClusterRefreshAllFail(t *testing.T) {
 
 	c := &Cluster{
 		startupNodes: []string{s.Addr},
-		opts:      []Option{WithProtocol(RESP2)},
+		opts:         []Option{WithProtocol(RESP2)},
 	}
 	defer func() { _ = c.Close() }()
 
@@ -496,7 +496,7 @@ func testClusterNeedsRefresh(t *testing.T, ports []string) {
 func testClusterClose(t *testing.T, ports []string) {
 	c := &Cluster{
 		startupNodes: []string{ports[0]},
-		opts:      []Option{WithConnectTimeout(2 * time.Second)},
+		opts:         []Option{WithConnectTimeout(2 * time.Second)},
 		createPool:   createPool,
 	}
 	defer func() { _ = c.Close() }()
@@ -703,7 +703,7 @@ func TestClusterCommands(t *testing.T) {
 	}
 	c := &Cluster{
 		startupNodes: ports,
-		opts:      []Option{WithConnectTimeout(2 * time.Second)},
+		opts:         []Option{WithConnectTimeout(2 * time.Second)},
 		createPool:   createPool,
 	}
 	defer func() { _ = c.Close() }()

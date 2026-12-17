@@ -36,7 +36,7 @@ var (
 	_OkData        = Value{raw: []byte("+OK\r\n")}
 	_QueuedData    = Value{raw: []byte("+QUEUED\r\n")}
 	_PongData      = Value{raw: []byte("+PONG\r\n")}
-	_NullData      = Value{raw: []byte("$-1\r\n")}
+	_NullValue     = Value{raw: []byte("$-1\r\n")}
 	_RESP3NullData = Value{raw: []byte("_\r\n")}
 	_TrueData      = Value{raw: []byte("#t\r\n")}
 	_FalseData     = Value{raw: []byte("#f\r\n")}
@@ -60,7 +60,7 @@ func readRESPReply(reader *bufio.Reader, resp3 bool) (Value, error) {
 		case "+PONG\r\n":
 			return _PongData, nil
 		case "$-1\r\n":
-			return _NullData, nil
+			return _NullValue, nil
 		case ":0\r\n":
 			return _ZeroIntData, nil
 		case ":1\r\n":
@@ -118,7 +118,7 @@ func readRESPValue(reader *bufio.Reader, frame *_RESPFrame, line []byte, readErr
 		return err
 	}
 
-	kind, payload := DataKind(line[0]), line[1:]
+	kind, payload := ValueKind(line[0]), line[1:]
 	switch kind {
 	case KindSimpleStr, KindSimpleErr, KindInt64:
 		return nil
@@ -175,7 +175,7 @@ func readRESPLine(reader *bufio.Reader, frame *_RESPFrame, line []byte, err erro
 	if end <= start || frame.byteAt(end) != '\r' {
 		return nil, _ProtocolError("bad response line terminator")
 	}
-	switch DataKind(frame.byteAt(start)) {
+	switch ValueKind(frame.byteAt(start)) {
 	case KindSimpleStr, KindSimpleErr, KindInt64:
 		// These types need only the prefix while framing the reply.
 		end = start + 1
@@ -183,7 +183,7 @@ func readRESPLine(reader *bufio.Reader, frame *_RESPFrame, line []byte, err erro
 	return frame.copyBytes(start, end), nil
 }
 
-func readRESPItems(reader *bufio.Reader, frame *_RESPFrame, kind DataKind, count int, resp3 bool, depth int) error {
+func readRESPItems(reader *bufio.Reader, frame *_RESPFrame, kind ValueKind, count int, resp3 bool, depth int) error {
 	for i := 0; i < count || count == _RESP3Streamed; i++ {
 		if count == _RESP3Streamed {
 			prefix, err := reader.Peek(1)
@@ -226,7 +226,7 @@ func readBulkReply(reader *bufio.Reader, length int) (Value, error) {
 		if err := readRESPBlob(reader, &frame, length); err != nil {
 			return Value{}, err
 		}
-		return bulkData(frame.copyBytes(0, length)), nil
+		return bulkValue(frame.copyBytes(0, length)), nil
 	}
 	payload := make([]byte, length)
 	if _, err := io.ReadFull(reader, payload); err != nil {
@@ -235,7 +235,7 @@ func readBulkReply(reader *bufio.Reader, length int) (Value, error) {
 	if err := readRESPBlobEnd(reader); err != nil {
 		return Value{}, err
 	}
-	return bulkData(payload), nil
+	return bulkValue(payload), nil
 }
 
 func readRESPBlob(reader *bufio.Reader, frame *_RESPFrame, length int) error {

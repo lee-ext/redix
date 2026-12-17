@@ -309,7 +309,7 @@ func TestClusterDiscardsConnectionOnModeError(t *testing.T) {
 	check.Require.Nil(t, conn)
 	check.Require.Zero(t, p.ActiveCount())
 
-	bound := &_ClusterConn{rc: getPoolConn(p).(*_ActiveConn), readOnly: true}
+	bound := &_ClusterConn{conn: getPoolConn(p).(*_ActiveConn), readOnly: true}
 	check.Require.ErrorIs(t, bound.close(), modeErr)
 	check.Require.Zero(t, p.ActiveCount())
 }

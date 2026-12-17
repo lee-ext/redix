@@ -347,7 +347,7 @@ func testConnReadOnlyNoReplica(t *testing.T, ports []string) {
 func testConnBind(t *testing.T, ports []string) {
 	c := &Cluster{
 		startupNodes: ports,
-		opts:      []Option{WithConnectTimeout(2 * time.Second)},
+		opts:         []Option{WithConnectTimeout(2 * time.Second)},
 	}
 	defer func() { _ = c.Close() }()
 	check.Require.NoError(t, c.Refresh(), "Refresh")
@@ -372,7 +372,7 @@ func testConnBind(t *testing.T, ports []string) {
 func testConnBlankDo(t *testing.T, ports []string) {
 	c := &Cluster{
 		startupNodes: ports,
-		opts:      []Option{WithConnectTimeout(2 * time.Second)},
+		opts:         []Option{WithConnectTimeout(2 * time.Second)},
 	}
 	defer func() { _ = c.Close() }()
 	check.Require.NoError(t, c.Refresh(), "Refresh")
@@ -383,11 +383,11 @@ func testConnBlankDo(t *testing.T, ports []string) {
 
 	_, err := conn.doOnce("")
 	check.Assert.NoError(t, err)
-	check.Assert.Nil(t, cconn.rc)
+	check.Assert.Nil(t, cconn.conn)
 
 	err = cconn.BindWithCtx(baseCtx(), "A")
 	check.Assert.NoError(t, err, "Bind")
-	check.Assert.NotNil(t, cconn.rc)
+	check.Assert.NotNil(t, cconn.conn)
 }
 
 func testClusterReadTimeout(t *testing.T, ports []string) {

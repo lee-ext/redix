@@ -54,7 +54,7 @@ func (v Value) isCmdReply() bool {
 	return false
 }
 
-func readRESP3Extra(reader *bufio.Reader, frame *_RESPFrame, kind DataKind, payload []byte, depth int) error {
+func readRESP3Extra(reader *bufio.Reader, frame *_RESPFrame, kind ValueKind, payload []byte, depth int) error {
 	switch kind {
 	case KindNull:
 		if len(payload) != 0 {

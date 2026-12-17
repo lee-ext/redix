@@ -65,10 +65,10 @@ func connHook(conn Conn) (Hook, string) {
 		}
 	case *_ClusterConn:
 		c.mu.Lock()
-		rc := c.rc
+		conn := c.conn
 		c.mu.Unlock()
-		if rc != nil && rc.p != nil {
-			return rc.p.hook, rc.p.addr
+		if conn != nil && conn.p != nil {
+			return conn.p.hook, conn.p.addr
 		}
 	}
 	return nil, ""

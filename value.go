@@ -48,7 +48,7 @@ func (v Value) asArray() (_ArrayView, error) {
 	return array, err
 }
 
-func (v Value) indexItems(kind DataKind) (_ArrayView, error) {
+func (v Value) indexItems(kind ValueKind) (_ArrayView, error) {
 	if v.arrayOffsets != nil {
 		return _ArrayView{raw: v.raw, offsets: v.arrayOffsets[:]}, nil
 	}
@@ -56,7 +56,7 @@ func (v Value) indexItems(kind DataKind) (_ArrayView, error) {
 }
 
 // The view borrows offsets until the caller finishes decoding its elements.
-func (v Value) indexItemsInto(kind DataKind, offsets []uint32) (_ArrayView, error) {
+func (v Value) indexItemsInto(kind ValueKind, offsets []uint32) (_ArrayView, error) {
 	if uint64(len(v.raw)) > math.MaxUint32 {
 		return _ArrayView{}, _ProtocolError("RESP array exceeds index range")
 	}
@@ -142,8 +142,8 @@ func (v Value) appendTo(frame *_RESPFrame) {
 	frame.append(_RESPCRLF)
 }
 
-// bulkData takes ownership of a non-nil payload without its RESP framing.
-func bulkData(payload []byte) Value {
+// bulkValue takes ownership of a non-nil payload without its RESP framing.
+func bulkValue(payload []byte) Value {
 	return Value{raw: payload, arrayOffsets: &_BulkPayload}
 }
 
@@ -176,7 +176,7 @@ func convertPayload[T RedisType](payload []byte) (T, error) {
 	case *Value:
 		raw := make([]byte, len(payload))
 		copy(raw, payload)
-		*dst = bulkData(raw)
+		*dst = bulkValue(raw)
 	default:
 		panic("redix: missing RedisType converter")
 	}
@@ -199,30 +199,30 @@ func (v Value) serverError() error {
 	return nil
 }
 
-// DataKind identifies a RESP value. The constants match the wire prefixes,
+// ValueKind identifies a RESP value. The constants match the wire prefixes,
 // except that RESP2 null representations are normalized to KindNull.
-type DataKind byte
+type ValueKind byte
 
 const (
-	KindInvalid     DataKind = 0
-	KindSimpleStr   DataKind = '+'
-	KindSimpleErr   DataKind = '-'
-	KindInt64       DataKind = ':'
-	KindBulkStr     DataKind = '$'
-	KindArray       DataKind = '*'
-	KindNull        DataKind = '_'
-	KindBool        DataKind = '#'
-	KindFloat64     DataKind = ','
-	KindBigNum      DataKind = '('
-	KindBulkErr     DataKind = '!'
-	KindVerbatimStr DataKind = '='
-	KindMap         DataKind = '%'
-	KindAttributes  DataKind = '|'
-	KindSet         DataKind = '~'
-	KindPush        DataKind = '>'
+	KindInvalid     ValueKind = 0
+	KindSimpleStr   ValueKind = '+'
+	KindSimpleErr   ValueKind = '-'
+	KindInt64       ValueKind = ':'
+	KindBulkStr     ValueKind = '$'
+	KindArray       ValueKind = '*'
+	KindNull        ValueKind = '_'
+	KindBool        ValueKind = '#'
+	KindFloat64     ValueKind = ','
+	KindBigNum      ValueKind = '('
+	KindBulkErr     ValueKind = '!'
+	KindVerbatimStr ValueKind = '='
+	KindMap         ValueKind = '%'
+	KindAttributes  ValueKind = '|'
+	KindSet         ValueKind = '~'
+	KindPush        ValueKind = '>'
 )
 
-func (k DataKind) String() string {
+func (k ValueKind) String() string {
 	switch k {
 	case KindSimpleStr:
 		return "SimpleStr"
@@ -260,7 +260,7 @@ func (k DataKind) String() string {
 }
 
 // Kind reports the RESP type. The zero Value value has kind KindInvalid.
-func (v Value) Kind() DataKind {
+func (v Value) Kind() ValueKind {
 	if v.arrayOffsets != nil {
 		if v.arrayOffsets == &_BulkPayload {
 			return KindBulkStr
@@ -270,7 +270,7 @@ func (v Value) Kind() DataKind {
 	if len(v.raw) == 0 {
 		return KindInvalid
 	}
-	kind := DataKind(v.raw[0])
+	kind := ValueKind(v.raw[0])
 	switch kind {
 	case KindBulkStr, KindArray:
 		if stringView(v.raw[1:]) == "-1\r\n" {
@@ -306,7 +306,7 @@ func (v Value) Len() int {
 	return count
 }
 
-func (v Value) aggregate(kind DataKind) ([]byte, int, bool) {
+func (v Value) aggregate(kind ValueKind) ([]byte, int, bool) {
 	switch kind {
 	case KindArray, KindMap, KindSet, KindPush, KindAttributes:
 		header, remaining, ok := bytes.Cut(v.raw[1:], _RESPCRLF)
@@ -320,7 +320,7 @@ func (v Value) aggregate(kind DataKind) ([]byte, int, bool) {
 	}
 }
 
-func dataItemCount(kind DataKind, header []byte) (int, error) {
+func dataItemCount(kind ValueKind, header []byte) (int, error) {
 	allowStreamed := kind == KindArray || kind == KindMap || kind == KindSet
 	if allowStreamed && stringView(header) == "?" {
 		return _RESP3Streamed, nil
@@ -341,7 +341,7 @@ func dataItemCount(kind DataKind, header []byte) (int, error) {
 	return count, nil
 }
 
-func skipDataItems(raw []byte, kind DataKind, count, depth int) ([]byte, int, error) {
+func skipDataItems(raw []byte, kind ValueKind, count, depth int) ([]byte, int, error) {
 	for i := 0; i < count || count == _RESP3Streamed; i++ {
 		if count == _RESP3Streamed && bytes.HasPrefix(raw, _RESPStreamEnd) {
 			if kind == KindMap && i%2 != 0 {
@@ -367,7 +367,7 @@ func skipDataValue(raw []byte, depth int) ([]byte, error) {
 	if !ok || len(line) == 0 {
 		return nil, _ProtocolError("invalid RESP header")
 	}
-	kind, header := DataKind(line[0]), line[1:]
+	kind, header := ValueKind(line[0]), line[1:]
 	switch kind {
 	case KindSimpleStr, KindSimpleErr, KindInt64, KindNull, KindBool, KindFloat64, KindBigNum:
 		return remaining, nil
@@ -534,7 +534,7 @@ func (v Value) toFloat64() (float64, error) {
 	}
 }
 
-func (v Value) parseInt64(kind DataKind) (int64, error) {
+func (v Value) parseInt64(kind ValueKind) (int64, error) {
 	payload, err := v.payload(kind)
 	if err != nil {
 		return 0, err
@@ -550,7 +550,7 @@ func parseUint64(payload []byte) (uint64, error) {
 	return strconv.ParseUint(strings.TrimSpace(stringView(payload)), 10, 64)
 }
 
-func (v Value) parseFloat64(kind DataKind) (float64, error) {
+func (v Value) parseFloat64(kind ValueKind) (float64, error) {
 	payload, err := v.payload(kind)
 	if err != nil {
 		return 0, err
@@ -741,7 +741,7 @@ func (v Value) toBytesView() ([]byte, error) {
 	}
 }
 
-func (v Value) convErr(kind DataKind, target string) error {
+func (v Value) convErr(kind ValueKind, target string) error {
 	if kind == KindInvalid && v.raw == nil {
 		return ErrResultRead
 	}
@@ -760,7 +760,7 @@ func (v Value) convErr(kind DataKind, target string) error {
 }
 
 // payload returns a scalar's contents, unwrapping its RESP frame if present.
-func (v Value) payload(kind DataKind) ([]byte, error) {
+func (v Value) payload(kind ValueKind) ([]byte, error) {
 	if v.arrayOffsets == &_BulkPayload {
 		return v.raw, nil
 	}

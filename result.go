@@ -52,7 +52,7 @@ func (r BaseRes) reply() (Value, error) {
 		return Value{}, ErrResultRead
 	}
 	if errors.Is(r.err, _ErrNil) {
-		return _NullData, nil
+		return _NullValue, nil
 	}
 	return r.data, r.err
 }

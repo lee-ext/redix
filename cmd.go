@@ -45,15 +45,15 @@ type CmdRaw struct{ _AnyArgs }
 // _Command is the transient wire description. Builders and pipelines can
 // store a smaller representation until the command is actually sent.
 type _Command struct {
-	cmd         string
-	key         string
-	args        []any
-	words       []string
-	value       any
-	expiryValue int64
-	stream      *_BulkStream
-	flags       _CmdFlags
-	info        _CmdInfo
+	cmd    string
+	key    string
+	args   []any
+	words  []string
+	value  any
+	expiry int64
+	stream *_BulkStream
+	flags  _CmdFlags
+	info   _CmdInfo
 }
 
 // Builders keep keys and strings in their native form until the wire write.
@@ -252,7 +252,7 @@ func (c *_Command) sendArgs() []any {
 		args = append(args, c.args...)
 	}
 	if c.flags&_ExpiryWithValue != 0 {
-		args = append(args, c.expiryValue)
+		args = append(args, c.expiry)
 	}
 	return args
 }

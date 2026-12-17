@@ -116,7 +116,7 @@ func (c *_ClusterConn) doAsk(ctx context.Context, addr string, q *_Command) (rep
 		return Value{}, nil, ctx.Err()
 	}
 	c.mu.Lock()
-	conn, source, err := c.rc, c.boundAddr, c.err
+	conn, source, err := c.conn, c.boundAddr, c.err
 	c.mu.Unlock()
 	if err != nil {
 		return Value{}, nil, err
@@ -195,7 +195,7 @@ func (c *_ClusterConn) move(ctx context.Context, redirect *_RedirError) error {
 		conn.CloseQuiet()
 		return err
 	}
-	c.rc, c.boundAddr, c.readOnly = conn, addr, readOnly
+	c.conn, c.boundAddr, c.readOnly = conn, addr, readOnly
 	c.mu.Unlock()
 	return nil
 }

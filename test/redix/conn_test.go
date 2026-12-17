@@ -879,7 +879,7 @@ func TestWithTLSHandshakeTimeout(t *testing.T) {
 		_, err := borrowTestConn(baseCtx(), "tcp", "example.com:6379", WithTLSConfig(&tls.Config{}),
 			WithTLSHandshakeTimeout(time.Millisecond),
 			WithDialFunc(func(_ context.Context, _, _ string) (net.Conn, error) { return client, nil }))
-		check.Require.ErrorIs(t, err, _TLSHandshakeTimeoutError{})
+		check.Require.ErrorIs(t, err, _TLSTimeoutErr{})
 	})
 }
 

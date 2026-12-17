@@ -249,7 +249,7 @@ func (c *_Conn) writeCmd(q *_Command) error {
 		}
 	}
 	if q.flags&_ExpiryWithValue != 0 {
-		return c.writeInt64(q.expiryValue)
+		return c.writeInt64(q.expiry)
 	}
 	return nil
 }
@@ -553,7 +553,7 @@ func (c *_Conn) takePending() _PendingReplies {
 func (c *_Conn) do(readTimeout, writeTimeout time.Duration, q _Command) (Value, error) {
 	pending := c.takePending()
 	if q.cmd == "" && pending.count == 0 {
-		return _NullData, nil
+		return _NullValue, nil
 	}
 
 	if err := c.setWriteTimeout(writeTimeout); err != nil {
@@ -669,7 +669,7 @@ func (c *_Conn) discardCmdReply(frame *_RESPFrame) error {
 		if err != nil {
 			return err
 		}
-		switch DataKind(prefix[0]) {
+		switch ValueKind(prefix[0]) {
 		case KindPush, KindAttributes:
 			// Attributes can decorate pushes. Use the ordinary reply reader
 			// to identify and skip out-of-band frames in either case.

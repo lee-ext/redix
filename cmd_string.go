@@ -8,10 +8,10 @@ import (
 // CmdSet holds the key, value, and options for a SET command. Each option
 // method returns a copy. The last write condition and expiration take effect.
 type CmdSet struct {
-	key         string
-	value       any
-	expiryValue int64
-	flags       _CmdFlags
+	key    string
+	value  any
+	expiry int64
+	flags  _CmdFlags
 }
 
 // Set prepares a SET command for key and value.
@@ -53,7 +53,7 @@ func (s CmdSet) PXAT(unixMilliseconds int64) CmdSet {
 func (s CmdSet) KeepTTL() CmdSet { return s.withExpiry(_ExpiryKeepTTL, 0) }
 
 func (s CmdSet) withExpiry(option _CmdFlags, value int64) CmdSet {
-	s.flags, s.expiryValue = s.flags&^_SetExpiry|option, value
+	s.flags, s.expiry = s.flags&^_SetExpiry|option, value
 	return s
 }
 
@@ -64,7 +64,7 @@ func (s CmdSet) Get() CmdSet {
 }
 
 func (s CmdSet) rawCmd() _Command {
-	return _Command{cmd: "SET", key: s.key, value: s.value, expiryValue: s.expiryValue, flags: _CmdKey | _CmdSet | s.flags}
+	return _Command{cmd: "SET", key: s.key, value: s.value, expiry: s.expiry, flags: _CmdKey | _CmdSet | s.flags}
 }
 
 func (s CmdSet) Exec(ex Executor) OneRes {
@@ -127,10 +127,10 @@ func (CmdAPI) MSetNX(pairs ...any) CmdMSetNX {
 // CmdMSetEx sets multiple keys atomically with an optional shared expiration.
 // Each option returns a copy. The last condition and expiration take effect.
 type CmdMSetEx struct {
-	pairs       []any
-	condition   string
-	expiry      _CmdFlags
-	expiryValue int64
+	pairs     []any
+	condition string
+	flags     _CmdFlags
+	expiry    int64
 }
 
 // MSetEx accepts alternating keys and values and calculates numkeys from the pairs.
@@ -173,12 +173,12 @@ func (c CmdMSetEx) PXAT(unixMilliseconds int64) CmdMSetEx {
 func (c CmdMSetEx) KeepTTL() CmdMSetEx { return c.withExpiry(_ExpiryKeepTTL, 0) }
 
 func (c CmdMSetEx) withExpiry(option _CmdFlags, value int64) CmdMSetEx {
-	c.expiry, c.expiryValue = option, value
+	c.flags, c.expiry = option, value
 	return c
 }
 
 func (c CmdMSetEx) rawCmd() _Command {
-	if c.expiry == _ExpiryOverflow {
+	if c.flags == _ExpiryOverflow {
 		return _Command{cmd: "MSETEX", flags: _ExpiryOverflow}
 	}
 	if len(c.pairs)%2 != 0 {
@@ -191,7 +191,7 @@ func (c CmdMSetEx) rawCmd() _Command {
 	if c.condition != "" {
 		args = append(args, c.condition)
 	}
-	args = appendExpiry(args, c.expiry, c.expiryValue)
+	args = appendExpiry(args, c.flags, c.expiry)
 	return rawCommand("MSETEX", args...)
 }
 

@@ -19,7 +19,7 @@ func appendTestData(raw []byte, reply any) []byte {
 		}
 		return append(raw, value.raw...)
 	case nil:
-		return append(raw, _NullData.raw...)
+		return append(raw, _NullValue.raw...)
 	case string:
 		return fmt.Appendf(raw, "+%s\r\n", value)
 	case []byte:
