@@ -2,11 +2,11 @@ package redix
 
 import "slices"
 
-// TimeSeriesSampleRes decodes the latest sample returned by TS.GET. This API is experimental.
-type TimeSeriesSampleRes struct{ _CmdReply }
+// TSSampleRes decodes the latest sample returned by TS.GET. This API is experimental.
+type TSSampleRes struct{ _CmdReply }
 
 // GetT2 decodes the timestamp and value. An empty series has no present fields.
-func (r TimeSeriesSampleRes) GetT2[R0, R1 RedisType]() (T2[R0, R1], [2]bool, error) {
+func (r TSSampleRes) GetT2[R0, R1 RedisType]() (T2[R0, R1], [2]bool, error) {
 	reply, err := r.base.reply()
 	if err != nil {
 		return T2[R0, R1]{}, [2]bool{}, err
@@ -18,13 +18,13 @@ func (r TimeSeriesSampleRes) GetT2[R0, R1 RedisType]() (T2[R0, R1], [2]bool, err
 	return getT2(row, valueConverter[R0](), valueConverter[R1]())
 }
 
-// TimeSeriesRowsRes decodes range or read replies. Use Get[Value] for rows
+// TSRowsRes decodes range or read replies. Use Get[Value] for rows
 // with multiple aggregators or MGetT2[int64, Value] for TS.NRANGE values.
 // This API is experimental.
-type TimeSeriesRowsRes struct{ _CmdReply }
+type TSRowsRes struct{ _CmdReply }
 
 // MGetT2 decodes two-field rows in reply order with parallel presence flags.
-func (r TimeSeriesRowsRes) MGetT2[R0, R1 RedisType]() ([]T2[R0, R1], [][2]bool, error) {
+func (r TSRowsRes) MGetT2[R0, R1 RedisType]() ([]T2[R0, R1], [][2]bool, error) {
 	return r.base.MGetT2[R0, R1]()
 }
 
@@ -107,44 +107,44 @@ func (CmdAPI) TSDeleteRule(source, destination string) CmdTSDeleteRule {
 
 // CmdTSGet prepares TS.GET. This API is experimental.
 type CmdTSGet struct {
-	_StrCmd[TimeSeriesSampleRes]
+	_StrCmd[TSSampleRes]
 }
 
 // TSGet reads the sample with the highest timestamp. Pass "LATEST" to include
 // the latest possibly partial compaction bucket.
 // This API is experimental.
 func (CmdAPI) TSGet(key string, options ...string) CmdTSGet {
-	return CmdTSGet{newKeyStrCmd[TimeSeriesSampleRes]("TS.GET", key, options...)}
+	return CmdTSGet{newKeyStrCmd[TSSampleRes]("TS.GET", key, options...)}
 }
 
 // CmdTSRange prepares TS.RANGE. This API is experimental.
-type CmdTSRange struct{ _AnyCmd[TimeSeriesRowsRes] }
+type CmdTSRange struct{ _AnyCmd[TSRowsRes] }
 
 // TSRange reads samples in increasing timestamp order. Use milliseconds or
 // "-" and "+" for the range boundaries.
 // This API is experimental.
 func (CmdAPI) TSRange(key string, from, to any, options ...any) CmdTSRange {
-	return CmdTSRange{newAnyCmd[TimeSeriesRowsRes]("TS.RANGE", concatArgs([]any{key, from, to}, options)...)}
+	return CmdTSRange{newAnyCmd[TSRowsRes]("TS.RANGE", concatArgs([]any{key, from, to}, options)...)}
 }
 
 // CmdTSRevRange prepares TS.REVRANGE. This API is experimental.
-type CmdTSRevRange struct{ _AnyCmd[TimeSeriesRowsRes] }
+type CmdTSRevRange struct{ _AnyCmd[TSRowsRes] }
 
 // TSRevRange reads samples in decreasing timestamp order. Pass the lower
 // boundary first.
 // This API is experimental.
 func (CmdAPI) TSRevRange(key string, from, to any, options ...any) CmdTSRevRange {
-	return CmdTSRevRange{newAnyCmd[TimeSeriesRowsRes]("TS.REVRANGE", concatArgs([]any{key, from, to}, options)...)}
+	return CmdTSRevRange{newAnyCmd[TSRowsRes]("TS.REVRANGE", concatArgs([]any{key, from, to}, options)...)}
 }
 
 // CmdTSRead prepares TS.READ. This API is experimental.
-type CmdTSRead struct{ _AnyCmd[TimeSeriesRowsRes] }
+type CmdTSRead struct{ _AnyCmd[TSRowsRes] }
 
 // TSRead reads samples from a timestamp, with optional blocking. It requires
 // Redis 8.10 or later.
 // This API is experimental.
 func (CmdAPI) TSRead(key string, timestamp any, options ...any) CmdTSRead {
-	return CmdTSRead{newAnyCmd[TimeSeriesRowsRes]("TS.READ", concatArgs([]any{key, timestamp}, options)...)}
+	return CmdTSRead{newAnyCmd[TSRowsRes]("TS.READ", concatArgs([]any{key, timestamp}, options)...)}
 }
 
 // TSMGet reads the latest sample of each series matching the supplied FILTER.
@@ -165,7 +165,7 @@ func (CmdAPI) TSMRevRange(from, to any, options ...any) CmdRaw {
 }
 
 // CmdTSNRange prepares TS.NRANGE. This API is experimental.
-type CmdTSNRange struct{ _MixedCmd[TimeSeriesRowsRes] }
+type CmdTSNRange struct{ _MixedCmd[TSRowsRes] }
 
 // TSNRange reads a range across explicit keys and groups values by timestamp.
 // It requires Redis 8.10 or later. Cluster keys must share a slot.
@@ -175,15 +175,15 @@ func (CmdAPI) TSNRange(keys []string, from, to any, options ...any) CmdTSNRange 
 }
 
 // CmdTSNRevRange prepares TS.NREVRANGE. This API is experimental.
-type CmdTSNRevRange struct{ _MixedCmd[TimeSeriesRowsRes] }
+type CmdTSNRevRange struct{ _MixedCmd[TSRowsRes] }
 
 // TSNRevRange is like TSNRange with timestamps in decreasing order. This API is experimental.
 func (CmdAPI) TSNRevRange(keys []string, from, to any, options ...any) CmdTSNRevRange {
 	return CmdTSNRevRange{newTSNRangeCmd("TS.NREVRANGE", keys, from, to, options)}
 }
 
-func newTSNRangeCmd(cmd string, keys []string, from, to any, options []any) _MixedCmd[TimeSeriesRowsRes] {
-	return _MixedCmd[TimeSeriesRowsRes]{args: _MixedArgs{
+func newTSNRangeCmd(cmd string, keys []string, from, to any, options []any) _MixedCmd[TSRowsRes] {
+	return _MixedCmd[TSRowsRes]{args: _MixedArgs{
 		cmd: cmd, words: slices.Clone(keys), flags: _CmdWordsFirst | _CmdKeyCount,
 		args: concatArgs([]any{from, to}, options), info: lookupCmdInfo(cmd),
 	}}
