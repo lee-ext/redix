@@ -149,14 +149,11 @@ func (p Pipeline) ExecWithCtx(ctx context.Context, ex Executor) ([]BaseRes, erro
 		slot := -1
 		for _, item := range p.cmds {
 			q := item.rawCmd()
-			s := q.slot()
-			if s < 0 {
-				continue
-			}
-			if slot >= 0 && slot != s {
+			var same bool
+			slot, same = q.mergeSlot(slot)
+			if !same {
 				return nil, Error("CROSSSLOT pipeline keys must share a hash slot")
 			}
-			slot = s
 		}
 		if _, _, err := cluster.bind(ctx, slot); err != nil {
 			return nil, err

@@ -107,14 +107,11 @@ func (b TxBatch) prepareConn(ctx context.Context, conn Conn) error {
 		slot := -1
 		for _, item := range b.pipe.cmds[1 : len(b.pipe.cmds)-1] {
 			q := item.rawCmd()
-			s := q.slot()
-			if s < 0 {
-				continue
-			}
-			if slot >= 0 && slot != s {
+			var same bool
+			slot, same = q.mergeSlot(slot)
+			if !same {
 				return Error("CROSSSLOT transaction keys must share a hash slot")
 			}
-			slot = s
 		}
 		var err error
 		ac, _, err = cluster.bind(ctx, slot)

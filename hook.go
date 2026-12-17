@@ -45,33 +45,10 @@ func chainHooks(hooks []Hook) Hook {
 	}
 }
 
-func commandKey(q _Command) string {
-	if q.flags&_CmdKey != 0 {
-		return q.key
-	}
-	if q.info.route == _RouteNoKey {
-		return ""
-	}
-	if len(q.words) > 0 {
-		if q.info.route == _RouteBitOp {
-			if len(q.words) > 1 {
-				return q.words[1]
-			}
-			return ""
-		}
-		return q.words[0]
-	}
-	if len(q.args) > 0 {
-		if s, ok := q.args[0].(string); ok {
-			return s
-		}
-	}
-	return ""
-}
-
 func (ac *_ActiveConn) execWithHook(ctx context.Context, q _Command) (Value, error) {
 	var reply Value
-	info := HookInfo{Addr: ac.p.addr, Cmd: q.cmd, Key: commandKey(q), Args: q.args}
+	key, _ := q.firstKey()
+	info := HookInfo{Addr: ac.p.addr, Cmd: q.cmd, Key: key, Args: q.args}
 	err := ac.p.hook(func(ctx context.Context, _ HookInfo) error {
 		var err error
 		reply, err = ac.pc.c.doCommand(ctx, q)

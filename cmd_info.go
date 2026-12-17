@@ -11,14 +11,22 @@ const (
 )
 
 // The zero route uses the first argument. Resolve dynamic key counts and
-// subcommands only on a cluster, where they affect the selected node.
+// subcommands from a single source of truth shared by cluster routing,
+// pipeline/tx cross-slot checks, and HookInfo.Key extraction.
 type _CmdRoute uint8
 
 const (
 	_RouteFirst _CmdRoute = iota
 	_RouteNoKey
+	_RouteAllKeys
+	_RouteTwoKeys
+	_RouteKeyPairs
+	_RouteCountedPairs
+	_RouteKeyTriples
+	_RouteTailOne
 	_RouteScript
 	_RouteCounted
+	_RouteStoreCounted
 	_RouteBitOp
 	_RouteXGroup
 	_RouteXInfo
@@ -36,15 +44,31 @@ type _CmdInfo struct {
 // this metadata. Pub/Sub commands can produce more than one reply per send.
 func lookupCmdInfo(cmd string) _CmdInfo {
 	switch strings.ToUpper(cmd) {
-	case "PING", "ECHO", "INFO", "SCAN", "SCRIPT", "FUNCTION", "COMMAND", "CONFIG", "CLUSTER", "PUBSUB",
+	case "PING", "ECHO", "INFO", "DBSIZE", "SCAN", "SCRIPT", "FUNCTION", "COMMAND", "CONFIG", "CLUSTER", "PUBSUB",
 		"FT.CREATE", "FT.SEARCH", "FT.INFO",
 		"TS.MGET", "TS.MRANGE", "TS.MREVRANGE", "TS.QUERYINDEX", "TS.QUERYLABELS":
 		return _CmdInfo{route: _RouteNoKey}
+	case "MGET", "DEL", "UNLINK", "EXISTS", "TOUCH",
+		"SDIFF", "SINTER", "SUNION", "SDIFFSTORE", "SINTERSTORE", "SUNIONSTORE",
+		"PFCOUNT", "PFMERGE", "RENAME", "RENAMENX":
+		return _CmdInfo{route: _RouteAllKeys}
+	case "LMOVE", "BLMOVE", "SMOVE", "GEOSEARCHSTORE", "COPY", "TS.CREATERULE", "TS.DELETERULE":
+		return _CmdInfo{route: _RouteTwoKeys}
+	case "MSET", "MSETNX":
+		return _CmdInfo{route: _RouteKeyPairs}
+	case "MSETEX":
+		return _CmdInfo{route: _RouteCountedPairs}
+	case "TS.MADD":
+		return _CmdInfo{route: _RouteKeyTriples}
+	case "BLPOP", "BRPOP":
+		return _CmdInfo{route: _RouteTailOne}
 	case "EVAL", "EVALSHA", "EVAL_RO", "EVALSHA_RO", "FCALL", "FCALL_RO":
 		return _CmdInfo{route: _RouteScript}
-	case "LMPOP", "ZMPOP", "MSETEX", "SINTERCARD", "ZINTERCARD", "ZINTER", "ZUNION", "ZDIFF",
+	case "LMPOP", "ZMPOP", "SINTERCARD", "ZINTERCARD", "ZINTER", "ZUNION", "ZDIFF",
 		"TS.NRANGE", "TS.NREVRANGE":
 		return _CmdInfo{route: _RouteCounted}
+	case "ZINTERSTORE", "ZUNIONSTORE", "ZDIFFSTORE":
+		return _CmdInfo{route: _RouteStoreCounted}
 	case "BITOP":
 		return _CmdInfo{route: _RouteBitOp}
 	case "XGROUP":
@@ -54,21 +78,21 @@ func lookupCmdInfo(cmd string) _CmdInfo {
 	case "XREAD", "XREADGROUP":
 		return _CmdInfo{route: _RouteXRead}
 	case "WATCH":
-		return _CmdInfo{Set: _ConnWatchState}
+		return _CmdInfo{route: _RouteAllKeys, Set: _ConnWatchState}
 	case "UNWATCH":
-		return _CmdInfo{Clear: _ConnWatchState}
+		return _CmdInfo{route: _RouteNoKey, Clear: _ConnWatchState}
 	case "MULTI":
-		return _CmdInfo{Set: _ConnMultiState}
+		return _CmdInfo{route: _RouteNoKey, Set: _ConnMultiState}
 	case "EXEC", "DISCARD":
-		return _CmdInfo{Clear: _ConnWatchState | _ConnMultiState}
+		return _CmdInfo{route: _RouteNoKey, Clear: _ConnWatchState | _ConnMultiState}
 	case "PSUBSCRIBE", "SUBSCRIBE":
 		return _CmdInfo{Set: _ConnSubscribeState, pubSub: true}
 	case "SSUBSCRIBE":
-		return _CmdInfo{Set: _ConnShardSubscribeState, pubSub: true}
+		return _CmdInfo{route: _RouteAllKeys, Set: _ConnShardSubscribeState, pubSub: true}
 	case "UNSUBSCRIBE", "PUNSUBSCRIBE", "SUNSUBSCRIBE":
 		return _CmdInfo{pubSub: true}
 	case "MONITOR", "SELECT", "AUTH", "HELLO", "QUIT", "RESET", "READONLY", "READWRITE", "ASKING":
-		return _CmdInfo{Set: _ConnDiscardState}
+		return _CmdInfo{route: _RouteNoKey, Set: _ConnDiscardState}
 	case "CLIENT":
 		return _CmdInfo{route: _RouteNoKey, client: true}
 	}

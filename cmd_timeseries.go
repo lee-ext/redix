@@ -185,7 +185,7 @@ func (CmdAPI) TSNRevRange(keys []string, from, to any, options ...any) CmdTSNRev
 func newTSNRangeCmd(cmd string, keys []string, from, to any, options []any) _MixedCmd[TimeSeriesRowsRes] {
 	return _MixedCmd[TimeSeriesRowsRes]{args: _MixedArgs{
 		cmd: cmd, words: slices.Clone(keys), flags: _CmdWordsFirst | _CmdKeyCount,
-		args: concatArgs([]any{from, to}, options),
+		args: concatArgs([]any{from, to}, options), info: lookupCmdInfo(cmd),
 	}}
 }
 

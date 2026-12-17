@@ -86,7 +86,7 @@ func (a _StrArgs) rawCmd() _Command {
 }
 
 func newKeyStrCmd[R _CmdResType](cmd, key string, tail ...string) _StrCmd[R] {
-	return _StrCmd[R]{args: _StrArgs{cmd: cmd, key: key, flags: _CmdKey, words: slices.Clone(tail)}}
+	return _StrCmd[R]{args: _StrArgs{cmd: cmd, key: key, flags: _CmdKey, words: slices.Clone(tail), info: lookupCmdInfo(cmd)}}
 }
 
 func newStrCmd[R _CmdResType](cmd string, words []string) _StrCmd[R] {
@@ -106,10 +106,11 @@ type _MixedArgs struct {
 	args     []any
 	words    []string
 	flags    _CmdFlags
+	info     _CmdInfo
 }
 
 func (a _MixedArgs) rawCmd() _Command {
-	return _Command{cmd: a.cmd, key: a.key, args: a.args, words: a.words, flags: a.flags}
+	return _Command{cmd: a.cmd, key: a.key, args: a.args, words: a.words, flags: a.flags, info: a.info}
 }
 
 func (c _TypedCmd[R, A]) rawCmd() _Command { return c.args.rawCmd() }

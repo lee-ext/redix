@@ -71,7 +71,7 @@ func (CmdAPI) RPop(key string, count ...int64) CmdRPop {
 func newPopCmd(cmd string, keys []string, timeout time.Duration) _MixedCmd[ListPopRes] {
 	return _MixedCmd[ListPopRes]{args: _MixedArgs{
 		cmd: cmd, words: slices.Clone(keys), flags: _CmdWordsFirst,
-		args: []any{timeout.Seconds()},
+		args: []any{timeout.Seconds()}, info: lookupCmdInfo(cmd),
 	}}
 }
 
@@ -118,7 +118,7 @@ func (c CmdLMPop) rawCmd() _Command {
 	if c.hasCount {
 		args = append(args, "COUNT", c.count)
 	}
-	return _Command{cmd: "LMPOP", words: c.keys, flags: _CmdWordsFirst | _CmdKeyCount, args: args}
+	return _Command{cmd: "LMPOP", words: c.keys, flags: _CmdWordsFirst | _CmdKeyCount, args: args, info: _CmdInfo{route: _RouteCounted}}
 }
 
 func (c CmdLMPop) Exec(ex Executor) ListMPopRes {

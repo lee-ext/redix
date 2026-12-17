@@ -141,3 +141,48 @@ func TestWithHookPipelineAndTx(t *testing.T) {
 	check.Require.Equal(t, []string{"PIPELINE", "TX"}, cmds)
 	check.Require.Equal(t, []string{"10.0.0.1:6379", "10.0.0.2:6379"}, addrs)
 }
+
+func TestWithHookKeyExtraction(t *testing.T) {
+	var seen []HookInfo
+	pool := newDialPool("127.0.0.1:6379",
+		WithHook(func(next HookFunc) HookFunc {
+			return func(ctx context.Context, info HookInfo) error {
+				seen = append(seen, info)
+				return next(ctx, info)
+			}
+		}),
+	)
+	pool.dialFunc = func(context.Context) (_ConnWithCtx, error) {
+		return _HookCtxConn{onDo: func(context.Context) {}}, nil
+	}
+	defer pool.Close()
+
+	script := Script.Lua("return 1")
+	fn := Script.Func("my_fn")
+	cases := []struct {
+		wantCmd string
+		wantKey string
+		run     func()
+	}{
+		{"XREAD", "orders", func() { Cmd.XRead("COUNT", 2, "STREAMS", "orders", "0").Exec(pool) }},
+		{"XREADGROUP", "orders", func() { Cmd.XReadGroup("g", "c", "COUNT", 1, "STREAMS", "orders", ">").Exec(pool) }},
+		{"XGROUP", "orders", func() { Cmd.XGroup("CREATE", "orders", "g", "0").Exec(pool) }},
+		{"XINFO", "orders", func() { Cmd.XInfo("STREAM", "orders").Exec(pool) }},
+		{"EVAL", "orders", func() { script.Eval("orders").Args(1).Exec(pool) }},
+		{"FCALL", "orders", func() { fn.Call("orders").Args(1).Exec(pool) }},
+		{"LMPOP", "orders", func() { Cmd.LMPop("LEFT", "orders", "orders2").Exec(pool) }},
+		{"MSETEX", "orders", func() { Cmd.MSetEx("orders", "v1", "orders2", "v2").Exec(pool) }},
+		{"BITOP", "dest", func() { Cmd.BitOp("AND", "dest", "src1", "src2").Exec(pool) }},
+		{"MGET", "orders", func() { Cmd.MGet("orders", "orders2").Exec(pool) }},
+		{"RENAME", "old", func() { Cmd.Rename("old", "new").Exec(pool) }},
+		{"PING", "", func() { Cmd.Ping().Exec(pool) }},
+	}
+	for _, tc := range cases {
+		tc.run()
+	}
+	check.Require.Equal(t, len(cases), len(seen))
+	for i, tc := range cases {
+		check.Require.Equal(t, tc.wantCmd, seen[i].Cmd, "case %d", i)
+		check.Require.Equal(t, tc.wantKey, seen[i].Key, "case %d (%s)", i, tc.wantCmd)
+	}
+}

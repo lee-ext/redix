@@ -476,3 +476,62 @@ func TestIsRedisError(t *testing.T) {
 	check.Assert.False(t, IsCrossSlot(err), "ERR")
 	check.Assert.False(t, isTryAgain(err), "ERR")
 }
+
+func TestBatchMultiKeyCrossSlot(t *testing.T) {
+	// A Cluster with empty pools ensures any unexpected network dial fails loudly,
+	// proving CROSSSLOT is rejected client-side before sending a request.
+	cluster := &Cluster{}
+	script := Script.Lua("return 1")
+	fn := Script.Func("my_fn")
+
+	crossSlotCmds := []struct {
+		name string
+		cmd  PipeCmd
+	}{
+		{"MGet", Cmd.MGet("{a}:1", "{b}:2")},
+		{"Del", Cmd.Del("{a}:1", "{b}:2")},
+		{"MSet", Cmd.MSet("{a}:1", "v1", "{b}:2", "v2")},
+		{"MSetEx", Cmd.MSetEx("{a}:1", "v1", "{b}:2", "v2")},
+		{"Rename", Cmd.Rename("{a}:1", "{b}:2")},
+		{"LMove", Cmd.LMove("{a}:1", "{b}:2", "LEFT", "RIGHT")},
+		{"SMove", Cmd.SMove("{a}:1", "{b}:2", "m")},
+		{"BLPop", Cmd.BLPop(time.Second, "{a}:1", "{b}:2")},
+		{"LMPop", Cmd.LMPop("LEFT", "{a}:1", "{b}:2")},
+		{"BitOp", Cmd.BitOp("AND", "{a}:dest", "{b}:src")},
+		{"XRead", Cmd.XRead("COUNT", 2, "STREAMS", "{a}:1", "{b}:2", "0", "0")},
+		{"Eval", script.Eval("{a}:1", "{b}:2").Args("arg")},
+		{"FCall", fn.Call("{a}:1", "{b}:2").Args("arg")},
+		{"ZUnionStore", Cmd.Raw("ZUNIONSTORE", "{a}:dest", 2, "{a}:1", "{b}:2")},
+		{"TSMAdd", Cmd.TSMAdd("{a}:1", 1, 1.0, "{b}:2", 2, 2.0)},
+		{"GeoSearchStore", Cmd.GeoSearchStore("{a}:dest", "{b}:src")},
+		{"PFMerge", Cmd.PFMerge("{a}:dest", "{b}:src")},
+	}
+
+	for _, tc := range crossSlotCmds {
+		t.Run("Pipe/"+tc.name, func(t *testing.T) {
+			_, err := Pipe.Batch(tc.cmd).Exec(cluster)
+			check.Require.True(t, IsCrossSlot(err), "got %v", err)
+		})
+		t.Run("Tx/"+tc.name, func(t *testing.T) {
+			err := Tx.Batch(tc.cmd).Exec(cluster).Err()
+			check.Require.True(t, IsCrossSlot(err), "got %v", err)
+		})
+	}
+
+	// Same-slot multi-key commands must pass mergeSlot cleanly (including MSetEx values that differ in slot).
+	for _, cmd := range []PipeCmd{
+		Cmd.MGet("{a}:1", "{a}:2"),
+		Cmd.MSet("{a}:1", "{b}:val", "{a}:2", "{c}:val"),
+		Cmd.MSetEx("{a}:1", "{b}:val", "{a}:2", "{c}:val"),
+		Cmd.XRead("COUNT", 2, "STREAMS", "{a}:1", "{a}:2", "0", "0"),
+		script.Eval("{a}:1", "{a}:2").Args("{b}:arg"),
+		fn.Call("{a}:1", "{a}:2").Args("{b}:arg"),
+		Cmd.BitOp("AND", "{a}:dest", "{a}:src1", "{a}:src2"),
+		Cmd.Raw("ZUNIONSTORE", "{a}:dest", 2, "{a}:1", "{a}:2"),
+	} {
+		q := cmd.rawCmd()
+		slot, ok := q.mergeSlot(-1)
+		check.Require.True(t, ok, q.cmd)
+		check.Require.Equal(t, Slot("{a}:1"), slot, q.cmd)
+	}
+}

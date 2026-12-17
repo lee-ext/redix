@@ -97,84 +97,252 @@ func (c *_ClusterConn) unbound() bool {
 	return c.rc == nil && c.err == nil
 }
 
+func (q *_Command) firstKey() (string, bool) {
+	var first string
+	var ok bool
+	q.visitKeys(func(key string) bool {
+		first, ok = key, true
+		return false
+	})
+	return first, ok
+}
+
 func (q *_Command) slot() int {
-	if q.info.route == _RouteNoKey {
-		return -1
+	if key, ok := q.firstKey(); ok {
+		return Slot(key)
 	}
-	if q.flags&_CmdKey != 0 {
-		return Slot(q.key)
-	}
-	if len(q.words) > 0 {
-		if q.info.route == _RouteBitOp {
-			if len(q.words) < 3 {
-				return -1
-			}
-			return Slot(q.words[1])
+	return -1
+}
+
+func (q *_Command) mergeSlot(slot int) (int, bool) {
+	ok := true
+	q.visitKeys(func(key string) bool {
+		s := Slot(key)
+		if slot >= 0 && slot != s {
+			ok = false
+			return false
 		}
-		return Slot(q.words[0])
-	}
-	if q.flags&_CmdKeyCount != 0 {
-		return -1
-	}
-	args := q.args
+		slot = s
+		return true
+	})
+	return slot, ok
+}
+
+// visitKeys visits every routable key carried by q in wire order until fn
+// returns false. Cluster routing, pipeline/tx cross-slot validation, and
+// HookInfo.Key all share this single key-extraction source of truth.
+func (q *_Command) visitKeys(fn func(string) bool) {
 	switch q.info.route {
+	case _RouteNoKey:
+		return
+	case _RouteFirst:
+		if q.flags&_CmdKey != 0 {
+			fn(q.key)
+			return
+		}
+		if len(q.words) > 0 {
+			fn(q.words[0])
+			return
+		}
+		if q.flags&_CmdKeyCount != 0 || len(q.args) == 0 {
+			return
+		}
+		visitAnyKey(q.args[0], fn)
+	case _RouteAllKeys:
+		if q.flags&_CmdKey != 0 && !fn(q.key) {
+			return
+		}
+		for _, w := range q.words {
+			if !fn(w) {
+				return
+			}
+		}
+		for _, a := range q.args {
+			if !visitAnyKey(a, fn) {
+				return
+			}
+		}
+	case _RouteTwoKeys:
+		if q.flags&_CmdKey != 0 {
+			if !fn(q.key) {
+				return
+			}
+			if len(q.words) > 0 {
+				fn(q.words[0])
+			} else if len(q.args) > 0 {
+				visitAnyKey(q.args[0], fn)
+			}
+			return
+		}
+		if len(q.words) > 0 {
+			for i := 0; i < 2 && i < len(q.words); i++ {
+				if !fn(q.words[i]) {
+					return
+				}
+			}
+			return
+		}
+		for i := 0; i < 2 && i < len(q.args); i++ {
+			if !visitAnyKey(q.args[i], fn) {
+				return
+			}
+		}
+	case _RouteKeyPairs:
+		for i := 0; i < len(q.args); i += 2 {
+			if !visitAnyKey(q.args[i], fn) {
+				return
+			}
+		}
+	case _RouteCountedPairs:
+		if len(q.args) < 3 {
+			return
+		}
+		n, ok := parseKeyCount(q.args[0])
+		if !ok {
+			return
+		}
+		for i := 0; i < n && 1+2*i < len(q.args); i++ {
+			if !visitAnyKey(q.args[1+2*i], fn) {
+				return
+			}
+		}
+	case _RouteKeyTriples:
+		for i := 0; i < len(q.args); i += 3 {
+			if !visitAnyKey(q.args[i], fn) {
+				return
+			}
+		}
+	case _RouteTailOne:
+		if q.flags&_CmdWordsFirst != 0 {
+			for _, w := range q.words {
+				if !fn(w) {
+					return
+				}
+			}
+			return
+		}
+		for i := 0; i < len(q.args)-1; i++ {
+			if !visitAnyKey(q.args[i], fn) {
+				return
+			}
+		}
 	case _RouteScript:
-		if len(args) < 3 || !hasKeyCount(args[1]) {
-			return -1
+		if len(q.args) < 3 {
+			return
 		}
-		args = args[2:]
+		n, ok := parseKeyCount(q.args[1])
+		if !ok {
+			return
+		}
+		for i := 0; i < n && 2+i < len(q.args); i++ {
+			if !visitAnyKey(q.args[2+i], fn) {
+				return
+			}
+		}
 	case _RouteCounted:
-		if len(args) < 2 || !hasKeyCount(args[0]) {
-			return -1
+		if q.flags&_CmdKeyCount != 0 {
+			for _, w := range q.words {
+				if !fn(w) {
+					return
+				}
+			}
+			return
 		}
-		args = args[1:]
-	case _RouteXRead:
-		args = streamKeys(args)
+		if len(q.args) < 2 {
+			return
+		}
+		n, ok := parseKeyCount(q.args[0])
+		if !ok {
+			return
+		}
+		for i := 0; i < n && 1+i < len(q.args); i++ {
+			if !visitAnyKey(q.args[1+i], fn) {
+				return
+			}
+		}
+	case _RouteStoreCounted:
+		if len(q.args) < 3 {
+			return
+		}
+		if !visitAnyKey(q.args[0], fn) {
+			return
+		}
+		n, ok := parseKeyCount(q.args[1])
+		if !ok {
+			return
+		}
+		for i := 0; i < n && 2+i < len(q.args); i++ {
+			if !visitAnyKey(q.args[2+i], fn) {
+				return
+			}
+		}
 	case _RouteBitOp:
-		if len(args) < 3 {
-			return -1
+		if len(q.words) >= 3 {
+			for _, w := range q.words[1:] {
+				if !fn(w) {
+					return
+				}
+			}
+			return
 		}
-		args = args[1:]
+		if len(q.args) >= 3 {
+			for _, a := range q.args[1:] {
+				if !visitAnyKey(a, fn) {
+					return
+				}
+			}
+		}
 	case _RouteXGroup:
-		if len(args) < 2 {
-			break
+		if len(q.args) < 2 {
+			return
 		}
-		switch subCmd, _ := args[0].(string); strings.ToUpper(subCmd) {
-		case "CREATE", "CREATECONSUMER", "DELCONSUMER", "DESTROY", "SETID":
-			args = args[1:]
+		if sub, ok := argAsString(q.args[0]); ok {
+			switch strings.ToUpper(sub) {
+			case "CREATE", "CREATECONSUMER", "DELCONSUMER", "DESTROY", "SETID":
+				visitAnyKey(q.args[1], fn)
+			}
 		}
 	case _RouteXInfo:
-		if len(args) < 2 {
-			return -1
+		if len(q.args) < 2 {
+			return
 		}
-		switch subCmd, _ := args[0].(string); strings.ToUpper(subCmd) {
-		case "STREAM", "GROUPS", "CONSUMERS":
-			args = args[1:]
+		if sub, ok := argAsString(q.args[0]); ok {
+			switch strings.ToUpper(sub) {
+			case "STREAM", "GROUPS", "CONSUMERS":
+				visitAnyKey(q.args[1], fn)
+			}
+		}
+	case _RouteXRead:
+		for _, a := range streamKeys(q.args) {
+			if !visitAnyKey(a, fn) {
+				return
+			}
 		}
 	}
-	if len(args) == 0 {
-		return -1
-	}
-	switch key := args[0].(type) {
+}
+
+func argAsString(arg any) (string, bool) {
+	switch s := arg.(type) {
 	case string:
-		return Slot(key)
+		return s, true
 	case []byte:
-		return Slot(string(key))
+		return string(s), true
 	default:
-		return -1
+		return "", false
 	}
+}
+
+func visitAnyKey(arg any, fn func(string) bool) bool {
+	if s, ok := argAsString(arg); ok {
+		return fn(s)
+	}
+	return true
 }
 
 // Skip options by arity. A group or consumer can itself be named STREAMS.
 func streamKeys(args []any) []any {
 	for len(args) > 0 {
-		var option string
-		switch arg := args[0].(type) {
-		case string:
-			option = arg
-		case []byte:
-			option = string(arg)
-		}
+		option, _ := argAsString(args[0])
 		switch strings.ToUpper(option) {
 		case "STREAMS":
 			if len(args) < 3 || len(args)%2 == 0 {
@@ -200,17 +368,17 @@ func streamKeys(args []any) []any {
 	return nil
 }
 
-func hasKeyCount(count any) bool {
+func parseKeyCount(count any) (int, bool) {
 	switch value := count.(type) {
 	case int:
-		return value > 0
+		return value, value > 0
 	case int64:
-		return value > 0
+		return int(value), value > 0
 	case []byte:
 		count = string(value)
 	}
 	n, err := strconv.ParseInt(fmt.Sprint(count), 10, 64)
-	return err == nil && n > 0
+	return int(n), err == nil && n > 0
 }
 
 func (c *_ClusterConn) Bind(keys ...string) error {
