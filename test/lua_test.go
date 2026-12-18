@@ -112,3 +112,87 @@ func TestScriptFallbackConcurrent(t *testing.T) {
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, int64(8), n)
 }
+
+func TestGetStruct(t *testing.T) {
+	type userInfo struct {
+		Age   int `json:"age"`
+		Level int `json:"level"`
+	}
+	type user struct {
+		Name   string   `json:"name"`
+		Score  float64  `json:"score"`
+		Active bool     `json:"active"`
+		Items  []string `json:"items"`
+		Info   userInfo `json:"info"`
+	}
+
+	mapScript := redix.Script.Lua(`
+redis.setresp(3)
+return {
+	map = {
+		name = "Lee",
+		score = {double = 99.5},
+		active = true,
+		items = {},
+		info = {
+			map = {
+				age = 20,
+				level = 10
+			}
+		}
+	}
+}
+`)
+	arrayScript := redix.Script.Lua(`
+redis.setresp(3)
+return {
+	{map = {age = 20, level = 1}},
+	{map = {age = 30, level = 2}}
+}
+`)
+	nullScript := redix.Script.Lua(`
+redis.setresp(3)
+return nil
+`)
+
+	pool3 := integrationPool(t, redix.RESP3)
+	got, present, err := mapScript.EvalSHA().Fallback().Exec(pool3).GetStruct[user]()
+	check.Require.NoError(t, err)
+	check.Require.True(t, present)
+	check.Require.Equal(t, user{
+		Name:   "Lee",
+		Score:  99.5,
+		Active: true,
+		Items:  []string{},
+		Info:   userInfo{Age: 20, Level: 10},
+	}, got)
+
+	list, present, err := arrayScript.Eval().Exec(pool3).GetStruct[[]userInfo]()
+	check.Require.NoError(t, err)
+	check.Require.True(t, present)
+	check.Require.Equal(t, []userInfo{{Age: 20, Level: 1}, {Age: 30, Level: 2}}, list)
+
+	zero, present, err := nullScript.Eval().Exec(pool3).GetStruct[user]()
+	check.Require.NoError(t, err)
+	check.Require.False(t, present)
+	check.Require.Equal(t, user{}, zero)
+
+	// HGETALL returns string-encoded numbers in RESP3 maps; GetStruct decodes them directly.
+	hashKey := integrationKey("struct_hash")
+	t.Cleanup(func() { check.Require.NoError(t, redix.Cmd.Del(hashKey).Exec(pool3).Err()) })
+	check.Require.NoError(t, redix.Cmd.HSet(hashKey, "name", "Lee", "score", "99.5").Exec(pool3).Err())
+	type hashUser struct {
+		Name  string  `json:"name"`
+		Score float64 `json:"score"`
+	}
+	hGot, present, err := redix.Cmd.HGetAll(hashKey).Exec(pool3).GetStruct[hashUser]()
+	check.Require.NoError(t, err)
+	check.Require.True(t, present)
+	check.Require.Equal(t, hashUser{Name: "Lee", Score: 99.5}, hGot)
+
+	pool2 := integrationPool(t, redix.RESP2)
+	_, _, err = mapScript.Eval().Exec(pool2).GetStruct[user]()
+	check.Require.ErrorContains(t, err, "GetStruct requires RESP3")
+	_, _, err = redix.Cmd.HGetAll(hashKey).Exec(pool2).GetStruct[hashUser]()
+	check.Require.ErrorContains(t, err, "GetStruct requires RESP3")
+}

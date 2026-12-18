@@ -243,7 +243,7 @@ func (f ScriptFallback) ExecWithCtx(ctx context.Context, ex Executor) BaseRes {
 	}
 	reply, err := run()
 	if err == nil || !isRedisErr(err, "NOSCRIPT") {
-		return newBaseRes(reply, err)
+		return newConnBaseRes(conn, reply, err)
 	}
 	// The hash and argument slice belong to the reusable EVALSHA builder.
 	args := slices.Clone(q.args)
@@ -253,7 +253,8 @@ func (f ScriptFallback) ExecWithCtx(ctx context.Context, ex Executor) BaseRes {
 		fallbackCmd = "EVAL_RO"
 	}
 	q = rawCommand(fallbackCmd, args...)
-	return newBaseRes(run())
+	reply, err = run()
+	return newConnBaseRes(conn, reply, err)
 }
 
 // CmdScriptLoad prepares SCRIPT LOAD.

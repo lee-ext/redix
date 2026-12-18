@@ -473,7 +473,8 @@ func (c *_ClusterConn) ReceiveWithCtx(ctx context.Context) BaseRes {
 	if ctx == nil {
 		ctx = baseCtx()
 	}
-	return newBaseRes(c.receiveWithCtx(ctx))
+	reply, err := c.receiveWithCtx(ctx)
+	return newConnBaseRes(c, reply, err)
 }
 
 func (c *_ClusterConn) receiveWithCtx(ctx context.Context) (Value, error) {

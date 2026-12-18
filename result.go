@@ -1,14 +1,19 @@
 package redix
 
 import (
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"math"
+	"strconv"
 	"sync"
 )
 
 // ErrResultRead means a result has been consumed or a Value has no reply left.
 var ErrResultRead = errors.New("redix: result already read")
+
+var _ErrStructRequiresRESP3 = errors.New("redix: GetStruct requires RESP3")
 
 // BaseRes holds a command reply. Read-only decoders use value receivers and can
 // be called repeatedly, concurrently, or chained directly after Exec, including
@@ -16,6 +21,7 @@ var ErrResultRead = errors.New("redix: result already read")
 // all views of its data.
 type BaseRes struct {
 	state _ResState
+	resp2 bool
 	data  Value
 	err   error
 }
@@ -41,6 +47,36 @@ func newBaseRes(reply Value, err error) BaseRes {
 		err = _ErrNoConn
 	}
 	return BaseRes{state: _ResPending, data: reply, err: err}
+}
+
+func newConnBaseRes(conn Conn, reply Value, err error) BaseRes {
+	res := newBaseRes(reply, err)
+	res.resp2 = connProtocol(conn) == RESP2
+	return res
+}
+
+func activeConnProtocol(ac *_ActiveConn) Protocol {
+	if ac != nil && ac.pc != nil {
+		if c, ok := ac.pc.c.(*_Conn); ok && c != nil {
+			return c.protocol
+		}
+	}
+	return 0
+}
+
+func connProtocol(conn Conn) Protocol {
+	switch c := conn.(type) {
+	case *_ActiveConn:
+		return activeConnProtocol(c)
+	case *_ClusterConn:
+		if c != nil {
+			c.mu.Lock()
+			ac := c.conn
+			c.mu.Unlock()
+			return activeConnProtocol(ac)
+		}
+	}
+	return 0
 }
 
 // reply normalizes _ErrNil to RESP null without transferring ownership.
@@ -168,6 +204,32 @@ func (r BaseRes) GetJSON[T any](opts ...json.Options) (T, bool, error) {
 		return *new(T), false, err
 	}
 	return reply.GetJSON[T](opts...)
+}
+
+// GetStruct decodes a RESP3 map, array, or set (such as HGETALL or a Lua
+// script returning {map = ...} after redis.setresp(3)) into T using `json`
+// struct tags for field mapping. A null reply returns (zero, false, nil).
+//
+// Pitfalls:
+//   - Requires RESP3; calling GetStruct on a RESP2 connection returns an error.
+//   - Numeric fields accept both string-valued hashes (HGETALL) and typed RESP3
+//     numbers (int64/float64/bignum) without losing int64/uint64 precision.
+//     When decoding into any or map[string]any, numbers therefore arrive as
+//     string.
+//   - Boolean fields require RESP3 booleans; string values like "true" from a
+//     Redis hash do not decode into bool.
+//   - Struct field matching is case-sensitive.
+//
+// This API is experimental.
+func (r BaseRes) GetStruct[T any]() (T, bool, error) {
+	if r.resp2 {
+		return *new(T), false, _ErrStructRequiresRESP3
+	}
+	reply, err := r.reply()
+	if err != nil {
+		return *new(T), false, err
+	}
+	return reply.GetStruct[T]()
 }
 
 // MGetJSON decodes an array of JSON bulk strings into []T using encoding/json/v2.
@@ -317,6 +379,132 @@ func (v Value) GetJSON[T any](opts ...json.Options) (T, bool, error) {
 		return *new(T), false, fmt.Errorf("redix: decode JSON: %w", err)
 	}
 	return result, true, nil
+}
+
+// GetStruct decodes a RESP3 map, array, or set into T using `json` struct tags.
+// See BaseRes.GetStruct for caveats. A null value returns (zero, false, nil).
+// This API is experimental.
+func (v Value) GetStruct[T any]() (T, bool, error) {
+	var result T
+	v, err := v.withoutAttributes()
+	if err != nil {
+		return result, false, err
+	}
+	kind := v.Kind()
+	if kind == KindNull {
+		return result, false, nil
+	}
+	if kind != KindMap && kind != KindArray && kind != KindSet {
+		return result, false, v.convErr(kind, "struct")
+	}
+	buf, err := appendValueJSON(make([]byte, 0, len(v.raw)), v, 0)
+	if err != nil {
+		return result, false, err
+	}
+	if err := json.Unmarshal(buf, &result, json.StringifyNumbers(true)); err != nil {
+		return *new(T), false, fmt.Errorf("redix: decode struct: %w", err)
+	}
+	return result, true, nil
+}
+
+func appendValueJSON(dst []byte, v Value, depth int) ([]byte, error) {
+	if depth > _MaxRESPDepth {
+		return nil, _ProtocolError("reply nesting is too deep")
+	}
+	v, err := v.withoutAttributes()
+	if err != nil {
+		return nil, err
+	}
+	kind := v.Kind()
+	switch kind {
+	case KindNull:
+		return append(dst, "null"...), nil
+	case KindBool:
+		b, err := v.toBool()
+		if err != nil {
+			return nil, err
+		}
+		return strconv.AppendBool(dst, b), nil
+	case KindInt64:
+		n, err := v.toInt64()
+		if err != nil {
+			return nil, err
+		}
+		dst = append(dst, '"')
+		dst = strconv.AppendInt(dst, n, 10)
+		return append(dst, '"'), nil
+	case KindFloat64:
+		f, err := v.toFloat64()
+		if err != nil {
+			return nil, err
+		}
+		if math.IsNaN(f) || math.IsInf(f, 0) {
+			return nil, fmt.Errorf("redix: cannot encode %v as JSON number", f)
+		}
+		dst = append(dst, '"')
+		dst = strconv.AppendFloat(dst, f, 'g', -1, 64)
+		return append(dst, '"'), nil
+	case KindBigNum:
+		payload, err := v.payload(kind)
+		if err != nil {
+			return nil, err
+		}
+		dst = append(dst, '"')
+		dst = append(dst, payload...)
+		return append(dst, '"'), nil
+	case KindSimpleStr, KindBulkStr, KindVerbatimStr:
+		b, err := v.toBytesView()
+		if err != nil {
+			return nil, err
+		}
+		return jsontext.AppendQuote(dst, b)
+	case KindArray, KindSet:
+		items, err := v.indexItems(kind)
+		if err != nil {
+			return nil, err
+		}
+		dst = append(dst, '[')
+		for i := range items.Len() {
+			if i > 0 {
+				dst = append(dst, ',')
+			}
+			dst, err = appendValueJSON(dst, items.at(i), depth+1)
+			if err != nil {
+				return nil, err
+			}
+		}
+		return append(dst, ']'), nil
+	case KindMap:
+		items, err := v.indexItems(kind)
+		if err != nil {
+			return nil, err
+		}
+		if items.Len()%2 != 0 {
+			return nil, _ProtocolError("RESP map has an unmatched key")
+		}
+		dst = append(dst, '{')
+		for i := 0; i < items.Len(); i += 2 {
+			if i > 0 {
+				dst = append(dst, ',')
+			}
+			key, err := items.at(i).toString()
+			if err != nil {
+				return nil, fmt.Errorf("redix: map key %d: %w", i/2, err)
+			}
+			dst, err = jsontext.AppendQuote(dst, key)
+			if err != nil {
+				return nil, err
+			}
+			dst = append(dst, ':')
+			dst, err = appendValueJSON(dst, items.at(i+1), depth+1)
+			if err != nil {
+				return nil, err
+			}
+		}
+		return append(dst, '}'), nil
+	default:
+		return nil, v.convErr(kind, "struct")
+	}
 }
 
 // MGetJSON decodes an array of JSON text values into []T using encoding/json/v2.

@@ -158,7 +158,7 @@ func (c _Command) writeTo(ctx context.Context, ex Executor, w io.Writer) (int64,
 	}
 	dst := &_BulkStream{ctx: ctx, w: w}
 	c.stream = dst
-	reply, err := c.run(ctx, ex)
+	reply, _, err := c.run(ctx, ex)
 	if err == nil && !dst.present && reply.Kind() != KindNull {
 		err = reply.convErr(reply.Kind(), "bulk string")
 	}
@@ -166,7 +166,10 @@ func (c _Command) writeTo(ctx context.Context, ex Executor, w io.Writer) (int64,
 }
 
 func (c _Command) exec(ctx context.Context, ex Executor) BaseRes {
-	return newBaseRes(c.run(ctx, ex))
+	reply, resp2, err := c.run(ctx, ex)
+	res := newBaseRes(reply, err)
+	res.resp2 = resp2
+	return res
 }
 
 func (c *_Command) sendError() error {
@@ -179,18 +182,18 @@ func (c *_Command) sendError() error {
 	return nil
 }
 
-func (c _Command) run(ctx context.Context, ex Executor) (Value, error) {
+func (c _Command) run(ctx context.Context, ex Executor) (Value, bool, error) {
 	if ex == nil {
-		return Value{}, _ErrNoConn
+		return Value{}, false, _ErrNoConn
 	}
 	if err := c.sendError(); err != nil {
-		return Value{}, err
+		return Value{}, false, err
 	}
 	// Reject session commands before waiting for a pool slot.
 	c.resolveClient()
 	if c.cmd == "" || c.info.Set|c.info.Clear != 0 {
 		if _, ok := ex.(Conn); !ok {
-			return Value{}, _ErrNeedsConn
+			return Value{}, false, _ErrNeedsConn
 		}
 	}
 	if ctx == nil {
@@ -198,12 +201,13 @@ func (c _Command) run(ctx context.Context, ex Executor) (Value, error) {
 	}
 	conn, release, err := ex.connForExec(ctx)
 	if err != nil {
-		return Value{}, err
+		return Value{}, false, err
 	}
 	if release {
 		defer conn.CloseQuiet()
 	}
-	return conn.exec(ctx, c)
+	reply, err := conn.exec(ctx, c)
+	return reply, connProtocol(conn) == RESP2, err
 }
 
 // Send writes the command to the connection's output buffer.
@@ -320,6 +324,13 @@ func (r _CmdReply) Get[T RedisType]() (T, bool, error) { return r.base.Get[T]() 
 // A null Redis reply returns (zero, false, nil). JSON null is decoded as present.
 func (r _CmdReply) GetJSON[T any](opts ...json.Options) (T, bool, error) {
 	return r.base.GetJSON[T](opts...)
+}
+
+// GetStruct decodes a RESP3 map, array, or set into T using `json` struct tags.
+// See BaseRes.GetStruct for caveats. Calling GetStruct on a RESP2 connection
+// returns an error. This API is experimental.
+func (r _CmdReply) GetStruct[T any]() (T, bool, error) {
+	return r.base.GetStruct[T]()
 }
 
 // Take consumes the result even on error and transfers a bulk string as a string

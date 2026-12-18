@@ -279,3 +279,34 @@ func TestRESP3Malformed(t *testing.T) {
 	_, err := readRESP3(bufio.NewReader(strings.NewReader("|0\r\n")))
 	check.Require.ErrorIs(t, err, io.EOF)
 }
+
+func TestRESP3GetStructEdgeCases(t *testing.T) {
+	// Set decodes into a slice.
+	setRes := newBaseRes(readRESP3(bufio.NewReader(strings.NewReader("~2\r\n+a\r\n+b\r\n"))))
+	tags, present, err := setRes.GetStruct[[]string]()
+	check.Require.NoError(t, err)
+	check.Require.True(t, present)
+	check.Require.Equal(t, []string{"a", "b"}, tags)
+
+	// Null returns present=false.
+	nullRes := newBaseRes(readRESP3(bufio.NewReader(strings.NewReader("_\r\n"))))
+	_, present, err = nullRes.GetStruct[map[string]any]()
+	check.Require.NoError(t, err)
+	check.Require.False(t, present)
+
+	// Scalar is rejected.
+	scalarRes := newBaseRes(readRESP3(bufio.NewReader(strings.NewReader("+OK\r\n"))))
+	_, _, err = scalarRes.GetStruct[string]()
+	check.Require.ErrorContains(t, err, "cannot convert")
+
+	// NaN float is rejected as invalid JSON number.
+	nanRes := newBaseRes(readRESP3(bufio.NewReader(strings.NewReader("%1\r\n+x\r\n,nan\r\n"))))
+	_, _, err = nanRes.GetStruct[map[string]float64]()
+	check.Require.ErrorContains(t, err, "JSON number")
+
+	// RESP2-flagged BaseRes is rejected.
+	resp2Res := newBaseRes(readRESP3(bufio.NewReader(strings.NewReader("%0\r\n"))))
+	resp2Res.resp2 = true
+	_, _, err = resp2Res.GetStruct[map[string]any]()
+	check.Require.ErrorIs(t, err, _ErrStructRequiresRESP3)
+}

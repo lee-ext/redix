@@ -177,7 +177,7 @@ func (p *PipeReceiver) receiveTx() BaseRes {
 	if queueErr != nil {
 		err = errors.Join(queueErr, err)
 	}
-	return newBaseRes(reply.data, err)
+	return newConnBaseRes(p.conn, reply.data, err)
 }
 
 // CmdWatch prepares WATCH.

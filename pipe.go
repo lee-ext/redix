@@ -239,7 +239,7 @@ func (p *PipeReceiver) receive() BaseRes {
 		if !data.isCmdReply() {
 			continue
 		}
-		reply := newBaseRes(data, err)
+		reply := newConnBaseRes(p.conn, data, err)
 		if err := reply.Err(); err != nil && !isServerError(err) {
 			p.remaining = 0
 			p.conn.abort(err)

@@ -644,7 +644,8 @@ func (ac *_ActiveConn) ReceiveWithCtx(ctx context.Context) BaseRes {
 	if ctx == nil {
 		ctx = baseCtx()
 	}
-	return newBaseRes(ac.receiveWithCtx(ctx))
+	reply, err := ac.receiveWithCtx(ctx)
+	return newConnBaseRes(ac, reply, err)
 }
 
 func (ac *_ActiveConn) receiveWithCtx(ctx context.Context) (Value, error) {
