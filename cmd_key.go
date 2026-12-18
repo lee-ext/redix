@@ -9,20 +9,6 @@ func (CmdAPI) Ping(msg ...string) CmdPing {
 	return CmdPing{newStrCmd[OneRes]("PING", msg)}
 }
 
-// CmdEcho prepares ECHO.
-type CmdEcho struct{ _AnyCmd[OneRes] }
-
-func (CmdAPI) Echo(msg any) CmdEcho {
-	return CmdEcho{newAnyCmd[OneRes]("ECHO", msg)}
-}
-
-// CmdSelect prepares SELECT.
-type CmdSelect struct{ _AnyCmd[OneRes] }
-
-func (CmdAPI) Select(database int) CmdSelect {
-	return CmdSelect{newAnyCmd[OneRes]("SELECT", database)}
-}
-
 // CmdInfo prepares INFO.
 type CmdInfo struct{ _StrCmd[OneRes] }
 

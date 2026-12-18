@@ -70,9 +70,9 @@ func testSlotMigration(t *testing.T, ports []string) {
 	check.Require.NoError(t, err)
 	check.Require.True(t, isRedisErr(batch.Receive().Err(), "ASK"))
 	check.Require.NoError(t, batch.Receive().Err())
-	check.Require.NoError(t, Cmd.Multi().Exec(conn).Err())
+	check.Require.NoError(t, Tx.Multi().Exec(conn).Err())
 	queued := Cmd.Get(key).Exec(conn)
-	exec := Cmd.TxExec().Exec(conn)
+	exec := Tx.Exec().Exec(conn)
 	check.Require.True(t, isRedisErr(queued.Err(), "ASK") || isRedisErr(exec.Err(), "ASK"),
 		"bound transaction: GET %v, EXEC %v", queued.Err(), exec.Err())
 	check.Require.Equal(t, source, conn.(*_ClusterConn).boundAddr)
@@ -322,7 +322,7 @@ func TestRetryConnAskDistinctServers(t *testing.T) {
 	// WATCH cannot carry its state back from a temporary ASK connection.
 	watch, err := c.GetConn()
 	check.Require.NoError(t, err)
-	watchErr := Cmd.Watch("x").Exec(watch).Err()
+	watchErr := Tx.Watch("x").Exec(watch).Err()
 	watch.Close()
 	check.Require.True(t, isRedisErr(watchErr, "ASK"), "%v", watchErr)
 	check.Require.Equal(t, 1, len(c.Stats()))

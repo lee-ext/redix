@@ -204,8 +204,9 @@ func (r BaseRes) MGet[T RedisType]() ([]T, []bool, error) {
 	return decodeWithPresence(r, Value.MGet[T])
 }
 
-// GetMap decodes an RESP map or an array of nested key-value pairs. Null
-// replies return an empty map. Pairs with a null key or value are omitted.
+// GetMap decodes an RESP map, an array of nested key-value pairs, or a flat
+// array of alternating keys and values. Null replies return an empty map.
+// Pairs with a null key or value are omitted.
 func (r BaseRes) GetMap[K interface {
 	comparable
 	RedisType
@@ -213,29 +214,16 @@ func (r BaseRes) GetMap[K interface {
 	return decodeResult(r, Value.GetMap[K, V])
 }
 
-// GetMapFlat decodes an array of alternating keys and values into a map.
-// Null replies, keys, and values are handled as in GetMap.
-func (r BaseRes) GetMapFlat[K interface {
-	comparable
-	RedisType
-}, V RedisType]() (map[K]V, error) {
-	return decodeResult(r, Value.GetMapFlat[K, V])
-}
-
 // GetT2 decodes one 2-field tuple and its presence flags.
 func (r BaseRes) GetT2[R0, R1 RedisType]() (T2[R0, R1], [2]bool, error) {
 	return decodeWithPresence(r, Value.GetT2[R0, R1])
 }
 
-// MGetT2 decodes an RESP map or nested 2-field tuples in reply order,
-// returning parallel slices of tuples and per-field presence flags.
+// MGetT2 decodes an RESP map, nested 2-field tuples, or a flat array of
+// alternating pairs in reply order, returning parallel slices of tuples and
+// per-field presence flags.
 func (r BaseRes) MGetT2[R0, R1 RedisType]() ([]T2[R0, R1], [][2]bool, error) {
 	return decodeWithPresence(r, Value.MGetT2[R0, R1])
-}
-
-// MGetT2Flat groups a flat reply into 2-field tuples with parallel presence flags.
-func (r BaseRes) MGetT2Flat[R0, R1 RedisType]() ([]T2[R0, R1], [][2]bool, error) {
-	return decodeWithPresence(r, Value.MGetT2Flat[R0, R1])
 }
 
 // GetT3 decodes one 3-field tuple and its presence flags.
@@ -248,11 +236,6 @@ func (r BaseRes) MGetT3[R0, R1, R2 RedisType]() ([]T3[R0, R1, R2], [][3]bool, er
 	return decodeWithPresence(r, Value.MGetT3[R0, R1, R2])
 }
 
-// MGetT3Flat groups a flat reply into 3-field tuples with parallel presence flags.
-func (r BaseRes) MGetT3Flat[R0, R1, R2 RedisType]() ([]T3[R0, R1, R2], [][3]bool, error) {
-	return decodeWithPresence(r, Value.MGetT3Flat[R0, R1, R2])
-}
-
 // GetT4 decodes one 4-field tuple and its presence flags.
 func (r BaseRes) GetT4[R0, R1, R2, R3 RedisType]() (T4[R0, R1, R2, R3], [4]bool, error) {
 	return decodeWithPresence(r, Value.GetT4[R0, R1, R2, R3])
@@ -261,11 +244,6 @@ func (r BaseRes) GetT4[R0, R1, R2, R3 RedisType]() (T4[R0, R1, R2, R3], [4]bool,
 // MGetT4 decodes nested 4-field tuples and their parallel presence flags.
 func (r BaseRes) MGetT4[R0, R1, R2, R3 RedisType]() ([]T4[R0, R1, R2, R3], [][4]bool, error) {
 	return decodeWithPresence(r, Value.MGetT4[R0, R1, R2, R3])
-}
-
-// MGetT4Flat groups a flat reply into 4-field tuples with parallel presence flags.
-func (r BaseRes) MGetT4Flat[R0, R1, R2, R3 RedisType]() ([]T4[R0, R1, R2, R3], [][4]bool, error) {
-	return decodeWithPresence(r, Value.MGetT4Flat[R0, R1, R2, R3])
 }
 
 // GetT5 decodes one 5-field tuple and its presence flags.
@@ -278,11 +256,6 @@ func (r BaseRes) MGetT5[R0, R1, R2, R3, R4 RedisType]() ([]T5[R0, R1, R2, R3, R4
 	return decodeWithPresence(r, Value.MGetT5[R0, R1, R2, R3, R4])
 }
 
-// MGetT5Flat groups a flat reply into 5-field tuples with parallel presence flags.
-func (r BaseRes) MGetT5Flat[R0, R1, R2, R3, R4 RedisType]() ([]T5[R0, R1, R2, R3, R4], [][5]bool, error) {
-	return decodeWithPresence(r, Value.MGetT5Flat[R0, R1, R2, R3, R4])
-}
-
 // GetT6 decodes one 6-field tuple and its presence flags.
 func (r BaseRes) GetT6[R0, R1, R2, R3, R4, R5 RedisType]() (T6[R0, R1, R2, R3, R4, R5], [6]bool, error) {
 	return decodeWithPresence(r, Value.GetT6[R0, R1, R2, R3, R4, R5])
@@ -291,11 +264,6 @@ func (r BaseRes) GetT6[R0, R1, R2, R3, R4, R5 RedisType]() (T6[R0, R1, R2, R3, R
 // MGetT6 decodes nested 6-field tuples and their parallel presence flags.
 func (r BaseRes) MGetT6[R0, R1, R2, R3, R4, R5 RedisType]() ([]T6[R0, R1, R2, R3, R4, R5], [][6]bool, error) {
 	return decodeWithPresence(r, Value.MGetT6[R0, R1, R2, R3, R4, R5])
-}
-
-// MGetT6Flat groups a flat reply into 6-field tuples with parallel presence flags.
-func (r BaseRes) MGetT6Flat[R0, R1, R2, R3, R4, R5 RedisType]() ([]T6[R0, R1, R2, R3, R4, R5], [][6]bool, error) {
-	return decodeWithPresence(r, Value.MGetT6Flat[R0, R1, R2, R3, R4, R5])
 }
 
 // GetT7 decodes one 7-field tuple and its presence flags.
@@ -308,11 +276,6 @@ func (r BaseRes) MGetT7[R0, R1, R2, R3, R4, R5, R6 RedisType]() ([]T7[R0, R1, R2
 	return decodeWithPresence(r, Value.MGetT7[R0, R1, R2, R3, R4, R5, R6])
 }
 
-// MGetT7Flat groups a flat reply into 7-field tuples with parallel presence flags.
-func (r BaseRes) MGetT7Flat[R0, R1, R2, R3, R4, R5, R6 RedisType]() ([]T7[R0, R1, R2, R3, R4, R5, R6], [][7]bool, error) {
-	return decodeWithPresence(r, Value.MGetT7Flat[R0, R1, R2, R3, R4, R5, R6])
-}
-
 // GetT8 decodes one 8-field tuple and its presence flags.
 func (r BaseRes) GetT8[R0, R1, R2, R3, R4, R5, R6, R7 RedisType]() (T8[R0, R1, R2, R3, R4, R5, R6, R7], [8]bool, error) {
 	return decodeWithPresence(r, Value.GetT8[R0, R1, R2, R3, R4, R5, R6, R7])
@@ -321,11 +284,6 @@ func (r BaseRes) GetT8[R0, R1, R2, R3, R4, R5, R6, R7 RedisType]() (T8[R0, R1, R
 // MGetT8 decodes nested 8-field tuples and their parallel presence flags.
 func (r BaseRes) MGetT8[R0, R1, R2, R3, R4, R5, R6, R7 RedisType]() ([]T8[R0, R1, R2, R3, R4, R5, R6, R7], [][8]bool, error) {
 	return decodeWithPresence(r, Value.MGetT8[R0, R1, R2, R3, R4, R5, R6, R7])
-}
-
-// MGetT8Flat groups a flat reply into 8-field tuples with parallel presence flags.
-func (r BaseRes) MGetT8Flat[R0, R1, R2, R3, R4, R5, R6, R7 RedisType]() ([]T8[R0, R1, R2, R3, R4, R5, R6, R7], [][8]bool, error) {
-	return decodeWithPresence(r, Value.MGetT8Flat[R0, R1, R2, R3, R4, R5, R6, R7])
 }
 
 // Get decodes a value without consuming it. Null returns present=false.
@@ -414,11 +372,15 @@ func (v Value) arrayReply() (_ArrayView, error) {
 	return array, err
 }
 
-func (v Value) flatArrayReply() (_ArrayView, error) {
-	if v.Kind() == KindMap {
-		return _ArrayView{}, v.convErr(KindMap, "array")
+func isNestedRows(rows _ArrayView) bool {
+	for i := range rows.Len() {
+		kind := rows.at(i).Kind()
+		if kind == KindNull {
+			continue
+		}
+		return kind == KindArray || kind == KindMap || kind == KindSet || kind == KindPush
 	}
-	return v.arrayReply()
+	return false
 }
 
 const _MaxPooledOffsets = 8192 // 32 KiB of uint32 offsets.
@@ -564,43 +526,31 @@ func (v Value) GetMap[K interface {
 	}
 
 	convertKey, convertValue := valueConverter[K](), valueConverter[V]()
-	result := make(map[K]V, rows.Len())
-	for i := range rows.Len() {
-		row, err := rows.at(i).asArray()
-		if err != nil {
-			return nil, fmt.Errorf("redix: map row %d: %w", i, err)
+	if v.Kind() == KindMap || isNestedRows(rows) {
+		result := make(map[K]V, rows.Len())
+		for i := range rows.Len() {
+			row, err := rows.at(i).asArray()
+			if err != nil {
+				return nil, fmt.Errorf("redix: map row %d: %w", i, err)
+			}
+			pair, present, err := getT2(row, convertKey, convertValue)
+			if err != nil {
+				return nil, fmt.Errorf("redix: map row %d: %w", i, err)
+			}
+			if present[0] && present[1] {
+				result[pair.V0] = pair.V1
+			}
 		}
-		pair, present, err := getT2(row, convertKey, convertValue)
-		if err != nil {
-			return nil, fmt.Errorf("redix: map row %d: %w", i, err)
-		}
-		if present[0] && present[1] {
-			result[pair.V0] = pair.V1
-		}
+		return result, nil
 	}
-	return result, nil
-}
-
-// GetMapFlat decodes an array of alternating keys and values into a map.
-// Null replies, keys, and values are handled as in GetMap.
-func (v Value) GetMapFlat[K interface {
-	comparable
-	RedisType
-}, V RedisType]() (map[K]V, error) {
-	values, err := v.flatArrayReply()
-	if err != nil {
-		return nil, err
+	if rows.Len()%2 != 0 {
+		return nil, fmt.Errorf("redix: expected a multiple of 2 tuple elements, got %d", rows.Len())
 	}
-	if values.Len()%2 != 0 {
-		return nil, fmt.Errorf("redix: expected a multiple of 2 tuple elements, got %d", values.Len())
-	}
-	count := values.Len() / 2
-
-	convertKey, convertValue := valueConverter[K](), valueConverter[V]()
+	count := rows.Len() / 2
 	result := make(map[K]V, count)
 	for i := range count {
 		start := i * 2
-		pair, present, err := getT2(values.slice(start, start+2), convertKey, convertValue)
+		pair, present, err := getT2(rows.slice(start, start+2), convertKey, convertValue)
 		if err != nil {
 			return nil, fmt.Errorf("redix: map row %d: %w", i, err)
 		}
@@ -620,52 +570,43 @@ func (v Value) GetT2[R0, R1 RedisType]() (T2[R0, R1], [2]bool, error) {
 	return getT2(values, valueConverter[R0](), valueConverter[R1]())
 }
 
-// MGetT2 decodes an RESP map or nested 2-field tuples in reply order,
-// returning parallel slices of tuples and per-field presence flags.
+// MGetT2 decodes an RESP map, nested 2-field tuples, or a flat array of
+// alternating pairs in reply order, returning parallel slices of tuples and
+// per-field presence flags.
 func (v Value) MGetT2[R0, R1 RedisType]() ([]T2[R0, R1], [][2]bool, error) {
 	rows, err := v.arrayReply()
 	if err != nil || len(rows.offsets) == 0 {
 		return nil, nil, err
 	}
-	convert0 := valueConverter[R0]()
-	convert1 := valueConverter[R1]()
-	result := make([]T2[R0, R1], rows.Len())
-	present := make([][2]bool, rows.Len())
-	var errs []error
-	for i := range result {
-		row, err := rows.at(i).asArray()
-		if err == nil {
-			result[i], present[i], err = getT2(row, convert0, convert1)
+	convert0, convert1 := valueConverter[R0](), valueConverter[R1]()
+	if v.Kind() == KindMap || isNestedRows(rows) {
+		result := make([]T2[R0, R1], rows.Len())
+		present := make([][2]bool, rows.Len())
+		var errs []error
+		for i := range result {
+			row, err := rows.at(i).asArray()
+			if err == nil {
+				result[i], present[i], err = getT2(row, convert0, convert1)
+			}
+			if err != nil {
+				errs = append(errs, fmt.Errorf("redix: tuple row %d: %w", i, err))
+			}
 		}
-		if err != nil {
-			errs = append(errs, fmt.Errorf("redix: tuple row %d: %w", i, err))
+		if len(errs) != 0 {
+			return nil, nil, errors.Join(errs...)
 		}
+		return result, present, nil
 	}
-	if len(errs) != 0 {
-		return nil, nil, errors.Join(errs...)
+	if rows.Len()%2 != 0 {
+		return nil, nil, fmt.Errorf("redix: expected a multiple of 2 tuple elements, got %d", rows.Len())
 	}
-	return result, present, nil
-}
-
-// MGetT2Flat groups a flat reply into 2-field tuples with parallel presence flags.
-func (v Value) MGetT2Flat[R0, R1 RedisType]() ([]T2[R0, R1], [][2]bool, error) {
-	values, err := v.flatArrayReply()
-	if err != nil || len(values.offsets) == 0 {
-		return nil, nil, err
-	}
-	if values.Len()%2 != 0 {
-		return nil, nil, fmt.Errorf("redix: expected a multiple of 2 tuple elements, got %d", values.Len())
-	}
-	convert0 := valueConverter[R0]()
-	convert1 := valueConverter[R1]()
-	count := values.Len() / 2
+	count := rows.Len() / 2
 	result := make([]T2[R0, R1], count)
 	present := make([][2]bool, count)
 	var errs []error
 	for i := range result {
 		start := i * 2
-		row := values.slice(start, start+2)
-		result[i], present[i], err = getT2(row, convert0, convert1)
+		result[i], present[i], err = getT2(rows.slice(start, start+2), convert0, convert1)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("redix: tuple row %d: %w", i, err))
 		}
@@ -728,36 +669,6 @@ func (v Value) MGetT3[R0, R1, R2 RedisType]() ([]T3[R0, R1, R2], [][3]bool, erro
 	return result, present, nil
 }
 
-// MGetT3Flat groups a flat reply into 3-field tuples with parallel presence flags.
-func (v Value) MGetT3Flat[R0, R1, R2 RedisType]() ([]T3[R0, R1, R2], [][3]bool, error) {
-	values, err := v.flatArrayReply()
-	if err != nil || len(values.offsets) == 0 {
-		return nil, nil, err
-	}
-	if values.Len()%3 != 0 {
-		return nil, nil, fmt.Errorf("redix: expected a multiple of 3 tuple elements, got %d", values.Len())
-	}
-	convert0 := valueConverter[R0]()
-	convert1 := valueConverter[R1]()
-	convert2 := valueConverter[R2]()
-	count := values.Len() / 3
-	result := make([]T3[R0, R1, R2], count)
-	present := make([][3]bool, count)
-	var errs []error
-	for i := range result {
-		start := i * 3
-		row := values.slice(start, start+3)
-		result[i], present[i], err = getT3(row, convert0, convert1, convert2)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("redix: tuple row %d: %w", i, err))
-		}
-	}
-	if len(errs) != 0 {
-		return nil, nil, errors.Join(errs...)
-	}
-	return result, present, nil
-}
-
 func getT3[R0, R1, R2 RedisType](row _ArrayView, convert0 _ConvFunc[R0], convert1 _ConvFunc[R1], convert2 _ConvFunc[R2]) (T3[R0, R1, R2], [3]bool, error) {
 	var tuple T3[R0, R1, R2]
 	var present [3]bool
@@ -802,37 +713,6 @@ func (v Value) MGetT4[R0, R1, R2, R3 RedisType]() ([]T4[R0, R1, R2, R3], [][4]bo
 		if err == nil {
 			result[i], present[i], err = getT4(row, convert0, convert1, convert2, convert3)
 		}
-		if err != nil {
-			errs = append(errs, fmt.Errorf("redix: tuple row %d: %w", i, err))
-		}
-	}
-	if len(errs) != 0 {
-		return nil, nil, errors.Join(errs...)
-	}
-	return result, present, nil
-}
-
-// MGetT4Flat groups a flat reply into 4-field tuples with parallel presence flags.
-func (v Value) MGetT4Flat[R0, R1, R2, R3 RedisType]() ([]T4[R0, R1, R2, R3], [][4]bool, error) {
-	values, err := v.flatArrayReply()
-	if err != nil || len(values.offsets) == 0 {
-		return nil, nil, err
-	}
-	if values.Len()%4 != 0 {
-		return nil, nil, fmt.Errorf("redix: expected a multiple of 4 tuple elements, got %d", values.Len())
-	}
-	convert0 := valueConverter[R0]()
-	convert1 := valueConverter[R1]()
-	convert2 := valueConverter[R2]()
-	convert3 := valueConverter[R3]()
-	count := values.Len() / 4
-	result := make([]T4[R0, R1, R2, R3], count)
-	present := make([][4]bool, count)
-	var errs []error
-	for i := range result {
-		start := i * 4
-		row := values.slice(start, start+4)
-		result[i], present[i], err = getT4(row, convert0, convert1, convert2, convert3)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("redix: tuple row %d: %w", i, err))
 		}
@@ -905,38 +785,6 @@ func (v Value) MGetT5[R0, R1, R2, R3, R4 RedisType]() ([]T5[R0, R1, R2, R3, R4],
 	return result, present, nil
 }
 
-// MGetT5Flat groups a flat reply into 5-field tuples with parallel presence flags.
-func (v Value) MGetT5Flat[R0, R1, R2, R3, R4 RedisType]() ([]T5[R0, R1, R2, R3, R4], [][5]bool, error) {
-	values, err := v.flatArrayReply()
-	if err != nil || len(values.offsets) == 0 {
-		return nil, nil, err
-	}
-	if values.Len()%5 != 0 {
-		return nil, nil, fmt.Errorf("redix: expected a multiple of 5 tuple elements, got %d", values.Len())
-	}
-	convert0 := valueConverter[R0]()
-	convert1 := valueConverter[R1]()
-	convert2 := valueConverter[R2]()
-	convert3 := valueConverter[R3]()
-	convert4 := valueConverter[R4]()
-	count := values.Len() / 5
-	result := make([]T5[R0, R1, R2, R3, R4], count)
-	present := make([][5]bool, count)
-	var errs []error
-	for i := range result {
-		start := i * 5
-		row := values.slice(start, start+5)
-		result[i], present[i], err = getT5(row, convert0, convert1, convert2, convert3, convert4)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("redix: tuple row %d: %w", i, err))
-		}
-	}
-	if len(errs) != 0 {
-		return nil, nil, errors.Join(errs...)
-	}
-	return result, present, nil
-}
-
 func getT5[R0, R1, R2, R3, R4 RedisType](
 	row _ArrayView,
 	convert0 _ConvFunc[R0],
@@ -993,39 +841,6 @@ func (v Value) MGetT6[R0, R1, R2, R3, R4, R5 RedisType]() ([]T6[R0, R1, R2, R3, 
 		if err == nil {
 			result[i], present[i], err = getT6(row, convert0, convert1, convert2, convert3, convert4, convert5)
 		}
-		if err != nil {
-			errs = append(errs, fmt.Errorf("redix: tuple row %d: %w", i, err))
-		}
-	}
-	if len(errs) != 0 {
-		return nil, nil, errors.Join(errs...)
-	}
-	return result, present, nil
-}
-
-// MGetT6Flat groups a flat reply into 6-field tuples with parallel presence flags.
-func (v Value) MGetT6Flat[R0, R1, R2, R3, R4, R5 RedisType]() ([]T6[R0, R1, R2, R3, R4, R5], [][6]bool, error) {
-	values, err := v.flatArrayReply()
-	if err != nil || len(values.offsets) == 0 {
-		return nil, nil, err
-	}
-	if values.Len()%6 != 0 {
-		return nil, nil, fmt.Errorf("redix: expected a multiple of 6 tuple elements, got %d", values.Len())
-	}
-	convert0 := valueConverter[R0]()
-	convert1 := valueConverter[R1]()
-	convert2 := valueConverter[R2]()
-	convert3 := valueConverter[R3]()
-	convert4 := valueConverter[R4]()
-	convert5 := valueConverter[R5]()
-	count := values.Len() / 6
-	result := make([]T6[R0, R1, R2, R3, R4, R5], count)
-	present := make([][6]bool, count)
-	var errs []error
-	for i := range result {
-		start := i * 6
-		row := values.slice(start, start+6)
-		result[i], present[i], err = getT6(row, convert0, convert1, convert2, convert3, convert4, convert5)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("redix: tuple row %d: %w", i, err))
 		}
@@ -1105,40 +920,6 @@ func (v Value) MGetT7[R0, R1, R2, R3, R4, R5, R6 RedisType]() ([]T7[R0, R1, R2, 
 	return result, present, nil
 }
 
-// MGetT7Flat groups a flat reply into 7-field tuples with parallel presence flags.
-func (v Value) MGetT7Flat[R0, R1, R2, R3, R4, R5, R6 RedisType]() ([]T7[R0, R1, R2, R3, R4, R5, R6], [][7]bool, error) {
-	values, err := v.flatArrayReply()
-	if err != nil || len(values.offsets) == 0 {
-		return nil, nil, err
-	}
-	if values.Len()%7 != 0 {
-		return nil, nil, fmt.Errorf("redix: expected a multiple of 7 tuple elements, got %d", values.Len())
-	}
-	convert0 := valueConverter[R0]()
-	convert1 := valueConverter[R1]()
-	convert2 := valueConverter[R2]()
-	convert3 := valueConverter[R3]()
-	convert4 := valueConverter[R4]()
-	convert5 := valueConverter[R5]()
-	convert6 := valueConverter[R6]()
-	count := values.Len() / 7
-	result := make([]T7[R0, R1, R2, R3, R4, R5, R6], count)
-	present := make([][7]bool, count)
-	var errs []error
-	for i := range result {
-		start := i * 7
-		row := values.slice(start, start+7)
-		result[i], present[i], err = getT7(row, convert0, convert1, convert2, convert3, convert4, convert5, convert6)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("redix: tuple row %d: %w", i, err))
-		}
-	}
-	if len(errs) != 0 {
-		return nil, nil, errors.Join(errs...)
-	}
-	return result, present, nil
-}
-
 func getT7[R0, R1, R2, R3, R4, R5, R6 RedisType](
 	row _ArrayView,
 	convert0 _ConvFunc[R0],
@@ -1201,41 +982,6 @@ func (v Value) MGetT8[R0, R1, R2, R3, R4, R5, R6, R7 RedisType]() ([]T8[R0, R1, 
 		if err == nil {
 			result[i], present[i], err = getT8(row, convert0, convert1, convert2, convert3, convert4, convert5, convert6, convert7)
 		}
-		if err != nil {
-			errs = append(errs, fmt.Errorf("redix: tuple row %d: %w", i, err))
-		}
-	}
-	if len(errs) != 0 {
-		return nil, nil, errors.Join(errs...)
-	}
-	return result, present, nil
-}
-
-// MGetT8Flat groups a flat reply into 8-field tuples with parallel presence flags.
-func (v Value) MGetT8Flat[R0, R1, R2, R3, R4, R5, R6, R7 RedisType]() ([]T8[R0, R1, R2, R3, R4, R5, R6, R7], [][8]bool, error) {
-	values, err := v.flatArrayReply()
-	if err != nil || len(values.offsets) == 0 {
-		return nil, nil, err
-	}
-	if values.Len()%8 != 0 {
-		return nil, nil, fmt.Errorf("redix: expected a multiple of 8 tuple elements, got %d", values.Len())
-	}
-	convert0 := valueConverter[R0]()
-	convert1 := valueConverter[R1]()
-	convert2 := valueConverter[R2]()
-	convert3 := valueConverter[R3]()
-	convert4 := valueConverter[R4]()
-	convert5 := valueConverter[R5]()
-	convert6 := valueConverter[R6]()
-	convert7 := valueConverter[R7]()
-	count := values.Len() / 8
-	result := make([]T8[R0, R1, R2, R3, R4, R5, R6, R7], count)
-	present := make([][8]bool, count)
-	var errs []error
-	for i := range result {
-		start := i * 8
-		row := values.slice(start, start+8)
-		result[i], present[i], err = getT8(row, convert0, convert1, convert2, convert3, convert4, convert5, convert6, convert7)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("redix: tuple row %d: %w", i, err))
 		}

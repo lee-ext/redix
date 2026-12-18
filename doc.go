@@ -21,7 +21,7 @@
 // # Commands and pipelines
 //
 // Cmd.Raw prepares a command whose Exec method returns a BaseRes. Convert its
-// reply with Get, MGet, GetJSON, MGetJSON, GetMap, GetMapFlat, or a tuple
+// reply with Get, MGet, GetJSON, MGetJSON, GetMap, or a tuple
 // method. All read-only decoders use value receivers and can be chained
 // directly after Exec or ExecWithCtx.
 //

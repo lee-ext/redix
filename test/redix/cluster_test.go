@@ -47,7 +47,7 @@ func TestClusterRedis(t *testing.T) {
 		defer cluster.Close()
 		for _, key := range []string{"tx:{a}", "tx:{b}"} {
 			// The first command has no key. MULTI must still go to the owner.
-			tx := Tx.Batch(Cmd.Echo("hello"), Cmd.Set(key, "42"), Cmd.Get(key), Cmd.Del(key))
+			tx := Tx.Batch(Cmd.Raw("ECHO", "hello"), Cmd.Set(key, "42"), Cmd.Get(key), Cmd.Del(key))
 			values, _, err := tx.ExecWithCtx(t.Context(), cluster).MGet[string]()
 			check.Require.NoError(t, err)
 			check.Require.Equal(t, []string{"hello", "OK", "42", "1"}, values)

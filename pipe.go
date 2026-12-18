@@ -45,7 +45,7 @@ func newPipeline(cmds []PipeCmd, tx bool) Pipeline {
 	p := Pipeline{cmds: make([]PipeCmd, n)}
 	dst := p.cmds
 	if tx {
-		dst[0], dst[n-1] = Cmd.Multi(), Cmd.TxExec()
+		dst[0], dst[n-1] = Tx.Multi(), Tx.Exec()
 		dst = dst[1 : n-1]
 	}
 	for i, cmd := range cmds {

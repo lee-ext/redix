@@ -181,7 +181,7 @@ func TestTakeBulkBytes(t *testing.T) {
 	check.Require.Equal(t, []byte("PONG"), value)
 	check.Require.True(t, &_PongData.raw[1] != &value[0], "want distinct pointers")
 
-	pipe, err := Pipe.Batch(Cmd.JSONGet("key", "$"), Cmd.Echo("message")).Send(conn)
+	pipe, err := Pipe.Batch(Cmd.JSONGet("key", "$"), Cmd.Raw("ECHO", "message")).Send(conn)
 	check.Require.NoError(t, err)
 	first := pipe.Receive()
 	owned = first.data.raw
@@ -950,8 +950,7 @@ func TestDialTLSSkipVerify(t *testing.T) {
 func TestDialUseACL(t *testing.T) {
 	var buf bytes.Buffer
 	_, err := dial("tcp", "localhost:6379",
-		WithUsername("user"),
-		WithPassword("password"),
+		WithAuth("user", "password"),
 		WithProtocol(RESP2), dialTestConn(_PingResponse, &buf))
 	if err != nil {
 		t.Fatal("dial error:", err)

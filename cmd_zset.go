@@ -11,14 +11,7 @@ type ScoredRes struct{ _CmdReply }
 func (r ScoredRes) MGet[T RedisType]() ([]T, []bool, error) { return r.base.MGet[T]() }
 
 func (r ScoredRes) MGetT2[R0, R1 RedisType]() ([]T2[R0, R1], [][2]bool, error) {
-	if r.base.data.nestedPairs() {
-		return r.base.MGetT2[R0, R1]()
-	}
-	return r.base.MGetT2Flat[R0, R1]()
-}
-
-func (r ScoredRes) MGetT2Flat[R0, R1 RedisType]() ([]T2[R0, R1], [][2]bool, error) {
-	return r.base.MGetT2Flat[R0, R1]()
+	return r.base.MGetT2[R0, R1]()
 }
 
 // GetMap decodes a member-score reply. Use WithScores when building a ZRange.
@@ -26,15 +19,7 @@ func (r ScoredRes) GetMap[K interface {
 	comparable
 	RedisType
 }, V RedisType]() (map[K]V, error) {
-	if r.base.data.nestedPairs() {
-		return r.base.GetMap[K, V]()
-	}
-	return r.base.GetMapFlat[K, V]()
-}
-
-func (v Value) nestedPairs() bool {
-	items, _, ok := v.aggregate(v.Kind())
-	return ok && len(items) > 0 && items[0] == byte(KindArray)
+	return r.base.GetMap[K, V]()
 }
 
 // Sorted sets.

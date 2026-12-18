@@ -179,3 +179,40 @@ func (p *PipeReceiver) receiveTx() BaseRes {
 	}
 	return newBaseRes(reply.data, err)
 }
+
+// CmdWatch prepares WATCH.
+type CmdWatch struct{ _StrCmd[OneRes] }
+
+func (TxAPI) Watch(keys ...string) CmdWatch {
+	return CmdWatch{newStrCmd[OneRes]("WATCH", keys)}
+}
+
+// CmdUnwatch prepares UNWATCH.
+type CmdUnwatch struct{ _AnyCmd[OneRes] }
+
+func (TxAPI) Unwatch() CmdUnwatch {
+	return CmdUnwatch{newAnyCmd[OneRes]("UNWATCH")}
+}
+
+// CmdMulti prepares MULTI.
+type CmdMulti struct{ _AnyCmd[OneRes] }
+
+func (TxAPI) Multi() CmdMulti {
+	return CmdMulti{newAnyCmd[OneRes]("MULTI")}
+}
+
+// CmdTxExec prepares EXEC.
+type CmdTxExec struct{ _AnyCmd[MGetRes] }
+
+// Exec builds the Redis EXEC command. Call Tx.Exec().Exec(conn) on the
+// same connection that issued MULTI to execute the queued commands.
+func (TxAPI) Exec() CmdTxExec {
+	return CmdTxExec{newAnyCmd[MGetRes]("EXEC")}
+}
+
+// CmdDiscard prepares DISCARD.
+type CmdDiscard struct{ _AnyCmd[OneRes] }
+
+func (TxAPI) Discard() CmdDiscard {
+	return CmdDiscard{newAnyCmd[OneRes]("DISCARD")}
+}

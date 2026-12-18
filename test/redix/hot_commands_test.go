@@ -34,7 +34,7 @@ func TestHotCommandsReuse(t *testing.T) {
 	set := Cmd.Set(keys[0], value).NX().PX(10_000)
 	update := Cmd.Set(keys[1], _DurationArg{2500 * time.Millisecond}).NX().XX().EX(1).KeepTTL().Get()
 	exists := Cmd.Exists(keys...)
-	watch := Cmd.Watch(keys...)
+	watch := Tx.Watch(keys...)
 	mutable := set
 	batch := Pipe.Batch(&mutable, get, update, exists, Cmd.MGet(keys...))
 	mutable = Cmd.Set("other", "changed")
@@ -86,7 +86,7 @@ func TestHotCommandsSlot(t *testing.T) {
 		{Cmd.MGet(key, "{items}:2"), Slot(key)},
 		{Cmd.MGet(), -1},
 		{Cmd.HMGet(key, "a", "b"), Slot(key)},
-		{Cmd.Watch(key), Slot(key)},
+		{Tx.Watch(key), Slot(key)},
 		{Cmd.BitOp("NOT", key, "{items}:2"), Slot(key)},
 		{Cmd.BitOp("AND", key), -1},
 		{Cmd.LMPop("RIGHT", key), Slot(key)},

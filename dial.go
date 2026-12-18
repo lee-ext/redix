@@ -222,21 +222,8 @@ func WithDatabase(db int) Option {
 	}}
 }
 
-// WithPassword specifies the password to use when connecting to the server.
-func WithPassword(password string) Option {
-	return Option{func(o *_Options) {
-		o.password = password
-	}}
-}
-
-// WithUsername specifies the ACL username. WithPassword must also be set.
-func WithUsername(username string) Option {
-	return Option{func(o *_Options) {
-		o.username = username
-	}}
-}
-
-// WithAuth specifies the ACL username and password.
+// WithAuth specifies the authentication username and password.
+// Pass an empty username for password-only authentication.
 func WithAuth(username, password string) Option {
 	return Option{func(o *_Options) {
 		o.username, o.password = username, password

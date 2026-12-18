@@ -121,7 +121,7 @@ func TestDialRESP3Handshake(t *testing.T) {
 	const hello = "%1\r\n+proto\r\n:3\r\n"
 	var written bytes.Buffer
 	query, err := borrowTestConn(baseCtx(), "tcp", "", dialTestConn(hello+"+OK\r\n", &written),
-		WithPassword("test"), WithClientName("redix"), WithDatabase(2))
+		WithAuth("", "test"), WithClientName("redix"), WithDatabase(2))
 	check.Require.NoError(t, err)
 	t.Cleanup(query.CloseQuiet)
 	check.Require.Equal(t,
@@ -213,10 +213,6 @@ func TestRESP3MapResult(t *testing.T) {
 		{V0: "age", V1: "42"},
 	}, pairs)
 
-	_, err = newBaseRes(data, nil).GetMapFlat[string, string]()
-	check.Require.ErrorContains(t, err, "cannot convert Map to array")
-	_, _, err = newBaseRes(data, nil).MGetT2Flat[string, string]()
-	check.Require.ErrorContains(t, err, "cannot convert Map to array")
 	_, _, err = newBaseRes(data, nil).MGetT3[string, string, string]()
 	check.Require.ErrorContains(t, err, "expected 3 tuple fields, got 2")
 	entries, flags, err := newBaseRes(data, nil).MGet[Value]()

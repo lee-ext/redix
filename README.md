@@ -123,7 +123,7 @@ written, present, err := redix.Cmd.MSetEx(firstKey, "Ada", secondKey, "Grace").N
 
 `redix` integrates `encoding/json/v2` across ordinary Redis commands, Pub/Sub messages, Stream entries, and RedisJSON commands:
 
-- **Write JSON anywhere**: wrap any Go value with `redix.JSON(v, opts...)` (implements `redix.Argument`) and pass it to `Cmd.Set`, `Cmd.HSet`, `Cmd.LPush`, `Cmd.Publish`, `Cmd.JSONSet`, and more.
+- **Write JSON anywhere**: wrap any Go value with `redix.JSON(v, opts...)` (implements `redix.Argument`) and pass it to `Cmd.Set`, `Cmd.HSet`, `Cmd.LPush`, `PubSub.Publish`, `Cmd.JSONSet`, and more.
 - **Read JSON anywhere**: call `GetJSON[T](opts...)` on any command result (`OneRes`, `BaseRes`, `Value`), `MGetJSON[T](opts...)` on `MGetRes`/`BaseRes`/`Value`, `msg.GetJSON[T](opts...)` on `PubSubMsg`, or `msg.GetFieldJSON[T](name, opts...)` on `StreamMsg`. Any `encoding/json/v2` `json.Options` can be passed through.
 
 ```go
@@ -174,7 +174,7 @@ The handler runs synchronously and can be called concurrently. Keep it short and
 
 `RedisType` supports `int`, `int32`, `int64`, `uint`, `uint32`, `uint64`, `float64`, `bool`, `string`, `[]byte`, `GeoPos`, and `Value`.
 
-`Get[T]` returns a value and a presence flag. `MGet[T]` decodes an array of values with per-item presence flags. `GetT2` through `GetT8` decode one tuple. `MGetT2` through `MGetT8` decode nested rows into parallel slices `([]T2[...], [][2]bool, error)`, while `MGetT2Flat` through `MGetT8Flat` group a flat array into rows with parallel presence flags. For `LMPOP`, use `result.GetKeyValues[T]()` to read the list key and the popped elements together.
+`Get[T]` returns a value and a presence flag. `MGet[T]` decodes an array of values with per-item presence flags. `GetT2` through `GetT8` decode one tuple. `MGetT2` through `MGetT8` decode nested rows into parallel slices `([]T2[...], [][2]bool, error)`; `MGetT2` also accepts RESP3 maps and flat arrays of alternating pairs. For `LMPOP`, use `result.GetKeyValues[T]()` to read the list key and the popped elements together.
 
 You can decode the same result repeatedly, even after a conversion error. Each call reads the saved reply without contacting Redis again. Read-only decoders can run concurrently.
 
@@ -200,7 +200,7 @@ fmt.Println(number, text)
 - `Get[redix.Value]()` returns a read-only view that keeps the reply alive. Use the same decoders on a `Value` as often as needed. `MGet[redix.Value]()` exposes individual elements, including embedded errors. Check the presence flags for nulls.
 - `Take[string]()` and `Take[[]byte]()` require a pointer receiver (assign the result to a variable first), consume the result or `Value` even on error, and transfer a contiguous bulk string without copying. Further decoding on that receiver returns `redix.ErrResultRead`. `result.Err()` still reports the original command error. Before calling `Take`, stop using all other copies and views of the payload. A nested payload may keep the entire reply alive.
 
-Use `GetMap[K, V]` for RESP3 maps or nested key-value pairs. `MGetT2[A, B]` also accepts a RESP3 map and returns its pairs in reply order. Use `GetMapFlat[K, V]` for flat arrays of alternating keys and values, such as RESP2 `HGETALL`. `MGetT2Flat` retains the order of flat replies such as RESP2 `ZRANGE ... WITHSCORES`.
+Use `GetMap[K, V]` for RESP3 maps, nested key-value pairs, or flat arrays of alternating keys and values (such as RESP2 `HGETALL`). `MGetT2[A, B]` accepts the same shapes and retains reply order (such as `ZRANGE ... WITHSCORES` or `ZSCAN`).
 
 `ZSCAN` returns a cursor and a flat list of member-score pairs in both RESP versions. For `SCAN`, `HSCAN`, `SSCAN`, and `ZSCAN`, you can use Go's `range` loop directly via `redix.Iter`:
 
@@ -315,9 +315,9 @@ fmt.Println(values[0], values[1]) // New count and EXPIRE status
 
 Use `tx.Exec(pool)` without a context. Each execution on a pool or cluster borrows and returns one connection. A cluster selects a node using the first routable key. All keys must share one hash slot. The client never replays the transaction after a redirect, timeout or cancellation. Once sent, its outcome may be unknown.
 
-- To use `WATCH`, run `redix.Cmd.Watch(key).Exec(conn)` first, check its error, then call `tx.Exec(conn)` on that same borrowed connection. The caller retains the connection. On a conflict, `result.Get[redix.Value]()` returns `present=false` and a nil error.
+- To use `WATCH`, run `redix.Tx.Watch(key).Exec(conn)` first, check its error, then call `tx.Exec(conn)` on that same borrowed connection. The caller retains the connection. On a conflict, `result.Get[redix.Value]()` returns `present=false` and a nil error.
 - `result.Err()` reports failures to queue or execute the batch. Errors inside the `EXEC` array stay in their original positions. Use `result.MGet[redix.Value]()` to decode each reply separately. Redis does not roll back successful commands after a runtime error.
-- The server must permit `MULTI`. If Redis rejects it, the commands already sent can execute outside the transaction. To verify acceptance before sending any writes, call `redix.Cmd.Multi().Exec(conn).Err()` first and finish with `redix.Cmd.TxExec().Exec(conn)`.
+- The server must permit `MULTI`. If Redis rejects it, the commands already sent can execute outside the transaction. To verify acceptance before sending any writes, call `redix.Tx.Multi().Exec(conn).Err()` first and finish with `redix.Tx.Exec().Exec(conn)`.
 
 ## Pub/Sub
 
@@ -364,7 +364,7 @@ for {
 }
 ```
 
-For sharded Pub/Sub, start with `redix.PubSub.SSubscribe`, use `SUnsubscribe` on the receiver, and publish with `redix.Cmd.SPublish(channel, payload).Exec(conn)` on a separate query connection. In a cluster, call `SSubscribe` first on a fresh subscription connection to route it by channel slot. Pass channels from one slot per call and use separate connections for channels served by different nodes. [Redis sharded Pub/Sub](https://redis.io/docs/latest/develop/pubsub/#sharded-pubsub)
+For sharded Pub/Sub, start with `redix.PubSub.SSubscribe`, use `SUnsubscribe` on the receiver, and publish with `redix.PubSub.SPublish(channel, payload).Exec(conn)` on a separate query connection. In a cluster, call `SSubscribe` first on a fresh subscription connection to route it by channel slot. Pass channels from one slot per call and use separate connections for channels served by different nodes. [Redis sharded Pub/Sub](https://redis.io/docs/latest/develop/pubsub/#sharded-pubsub)
 
 ## Lua scripts & Redis Functions
 
@@ -431,6 +431,8 @@ val, _, err := lib.Func("peek").CallRO("counter").Exec(pool).Get[int64]()
 ```
 
 ## Streams
+
+`redix.Stream` provides stateful long-lived consumer receivers built on `XREAD` / `XREADGROUP` (analogous to `redix.Iter` for `SCAN`). Because Streams are a core Redis data structure, all stateless Stream commands (`XAdd`, `XRange`, `XAck`, `XTrim`, etc.) stay under `redix.Cmd.X*`, whereas protocol-level mechanisms (`Tx`, `PubSub`, `Script`) keep all of their commands under their own namespaces.
 
 ```go
 conn, err := pool.GetConnWithCtx(ctx)

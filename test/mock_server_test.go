@@ -55,7 +55,7 @@ func TestPoolExecutor(t *testing.T) {
 	check.Require.NoError(t, err)
 	defer func() { check.Require.NoError(t, pool.Close()) }()
 
-	first := redix.Cmd.Echo("first").Exec(pool)
+	first := redix.Cmd.Raw("ECHO", "first").Exec(pool)
 	check.Require.Equal(t, 1, pool.IdleCount())
 	failed := redix.Cmd.Raw("FAIL").Exec(pool)
 	check.Require.ErrorContains(t, failed.Err(), "unexpected command")
@@ -87,7 +87,7 @@ func TestPoolExecutor(t *testing.T) {
 	conn, err := pool.GetConn()
 	check.Require.NoError(t, err)
 	defer conn.CloseQuiet()
-	multi := redix.Cmd.Multi().Exec(conn)
+	multi := redix.Tx.Multi().Exec(conn)
 	_, _, err = multi.Get[string]()
 	check.Require.NoError(t, err)
 	exhausted := redix.Cmd.Raw("PING").Exec(pool)

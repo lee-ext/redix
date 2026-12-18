@@ -519,22 +519,16 @@ func (r MapRes) GetMap[K interface {
 	comparable
 	RedisType
 }, V RedisType]() (map[K]V, error) {
-	if r.base.data.Kind() == KindMap {
-		return r.base.GetMap[K, V]()
-	}
-	return r.base.GetMapFlat[K, V]()
+	return r.base.GetMap[K, V]()
 }
 
 // MGetT2 returns each key-value pair and its parallel presence flags in reply order.
 func (r MapRes) MGetT2[R0, R1 RedisType]() ([]T2[R0, R1], [][2]bool, error) {
-	if r.base.data.Kind() == KindMap {
-		return r.base.MGetT2[R0, R1]()
-	}
-	return r.base.MGetT2Flat[R0, R1]()
+	return r.base.MGetT2[R0, R1]()
 }
 
 // ScanRes decodes a cursor and a collection with GetT2[uint64, Value].
-// For ZSCAN, decode the second field with MGetT2Flat[string, float64].
+// For ZSCAN, decode the second field with MGetT2[string, float64].
 type ScanRes struct{ _CmdReply }
 
 func (r ScanRes) GetT2[R0, R1 RedisType]() (T2[R0, R1], [2]bool, error) {

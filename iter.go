@@ -88,7 +88,7 @@ func (IterAPI) HScanWithCtx[V RedisType](ctx context.Context, ex Executor, key, 
 				yield(T2[string, V]{}, err)
 				return
 			}
-			pairs, _, err := page.V1.MGetT2Flat[string, V]()
+			pairs, _, err := page.V1.MGetT2[string, V]()
 			if err != nil {
 				yield(T2[string, V]{}, err)
 				return
@@ -172,7 +172,7 @@ func (IterAPI) ZScanWithCtx[T RedisType](ctx context.Context, ex Executor, key, 
 				yield(T2[T, float64]{}, err)
 				return
 			}
-			entries, _, err := page.V1.MGetT2Flat[T, float64]()
+			entries, _, err := page.V1.MGetT2[T, float64]()
 			if err != nil {
 				yield(T2[T, float64]{}, err)
 				return

@@ -286,7 +286,7 @@ func respFieldMap(v Value) (map[string]Value, error) {
 	if v.Kind() == KindMap {
 		return v.GetMap[string, Value]()
 	}
-	return v.GetMapFlat[string, Value]()
+	return v.GetMap[string, Value]()
 }
 
 func optionalMapString(fields map[string]Value, key string) (string, bool) {

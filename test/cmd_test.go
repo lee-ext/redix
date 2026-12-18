@@ -191,14 +191,14 @@ func TestCmdExamples(t *testing.T) {
 				check.Require.NoError(t, err)
 				check.Require.Equal(t, [2]bool{true, true}, flags)
 				check.Require.Zero(t, page.V0)
-				members, memberFlags, err := page.V1.MGetT2Flat[string, float64]()
+				members, memberFlags, err := page.V1.MGetT2[string, float64]()
 				check.Require.NoError(t, err)
 				check.Require.Equal(t, len(byMember), len(members))
 				for i, member := range members {
 					check.Require.Equal(t, [2]bool{true, true}, memberFlags[i])
 					check.Require.Equal(t, byMember[member.V0], member.V1)
 				}
-				scores, err := page.V1.GetMapFlat[string, float64]()
+				scores, err := page.V1.GetMap[string, float64]()
 				check.Require.NoError(t, err)
 				check.Require.Equal(t, byMember, scores)
 			})

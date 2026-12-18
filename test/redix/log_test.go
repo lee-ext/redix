@@ -167,7 +167,7 @@ func TestDebugLevelAndCommandPrivacy(t *testing.T) {
 	output := captureLogs(t, &level)
 	exec := func() {
 		pool, err := DialPool("localhost:6379", WithProtocol(RESP2),
-			WithUsername("secret-user"), WithPassword("secret-password"),
+			WithAuth("secret-user", "secret-password"),
 			dialTestConn("+OK\r\n-NOSCRIPT secret-error\r\n+secret-result\r\n", io.Discard))
 		check.Require.NoError(t, err)
 		defer func() { check.Require.NoError(t, pool.Close()) }()

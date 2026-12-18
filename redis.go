@@ -118,7 +118,7 @@ func (a _JSONArg) AppendRedisArg(dst []byte) ([]byte, error) {
 
 // JSON wraps a Go value for encoding as a JSON bulk string using encoding/json/v2.
 // Pass it anywhere a command accepts a value argument, such as Cmd.Set, Cmd.HSet,
-// Cmd.Publish, or Cmd.JSONSet.
+// PubSub.Publish, or Cmd.JSONSet.
 func JSON(value any, opts ...json.Options) Argument {
 	return _JSONArg{value: value, opts: opts}
 }

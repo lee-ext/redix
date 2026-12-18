@@ -64,7 +64,7 @@ func TestTxBatch(t *testing.T) {
 			conn, err := pool.GetConn()
 			check.Require.NoError(t, err)
 			defer conn.CloseQuiet()
-			check.Require.NoError(t, cmd.Watch(key).Exec(conn).Err())
+			check.Require.NoError(t, redix.Tx.Watch(key).Exec(conn).Err())
 			check.Require.NoError(t, cmd.Set(key, "42").Exec(pool).Err())
 			_, committed, err = tx.Exec(conn).Get[redix.Value]()
 			check.Require.NoError(t, err)
@@ -74,10 +74,10 @@ func TestTxBatch(t *testing.T) {
 			check.Require.Equal(t, []int64{43, 1}, values)
 
 			// A batch must leave a caller's existing transaction untouched.
-			check.Require.NoError(t, cmd.Multi().Exec(conn).Err())
+			check.Require.NoError(t, redix.Tx.Multi().Exec(conn).Err())
 			check.Require.NoError(t, cmd.Incr(key).Exec(conn).Err())
 			check.Require.Error(t, tx.Exec(conn).Err())
-			check.Require.NoError(t, cmd.Discard().Exec(conn).Err())
+			check.Require.NoError(t, redix.Tx.Discard().Exec(conn).Err())
 			check.Require.NoError(t, cmd.Get(key).Send(conn))
 			check.Require.Error(t, tx.Exec(conn).Err())
 			check.Require.NoError(t, conn.Flush())
@@ -112,9 +112,9 @@ func TestTxBatchValidation(t *testing.T) {
 	var nilCmd *redix.CmdGet
 	var nilScript *redix.LuaScript
 	for _, cmd := range []redix.PipeCmd{
-		nil, nilCmd, redix.Cmd.Raw(""), redix.Cmd.Raw("mUlTi"), redix.Cmd.TxExec(),
-		redix.Cmd.Watch("key"), redix.Cmd.Unwatch(), redix.Cmd.Discard(),
-		redix.Cmd.Select(1), redix.Cmd.Raw("SUBSCRIBE", "ch"), nilScript.Eval(), nilScript.EvalSHA(),
+		nil, nilCmd, redix.Cmd.Raw(""), redix.Cmd.Raw("mUlTi"), redix.Tx.Exec(),
+		redix.Tx.Watch("key"), redix.Tx.Unwatch(), redix.Tx.Discard(),
+		redix.Cmd.Raw("SELECT", 1), redix.Cmd.Raw("SUBSCRIBE", "ch"), nilScript.Eval(), nilScript.EvalSHA(),
 	} {
 		result := redix.Tx.Batch(redix.Cmd.Ping(), cmd).Exec(pool)
 		check.Require.ErrorContains(t, result.Err(), "tx command 2")

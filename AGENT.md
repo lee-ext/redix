@@ -13,8 +13,8 @@
 - Build a command with `redix.Cmd`, then call `Exec(conn)` or `ExecWithCtx(ctx, conn)`. Read-only decoders use value receivers, so you can chain `.Get[T]()`, `.GetJSON[T](opts...)`, `.MGet[T]()`, `.GetMap[K, V]()`, or `.Err()` directly. Assign the result to a variable only when calling `Take[T]()` or decoding multiple times.
 - `RedisType` includes `int`, `int32`, `int64`, `uint`, `uint32`, `uint64`, `float64`, `bool`, `string`, `[]byte`, `GeoPos`, and `Value`.
 - Use `redix.JSON(v, opts...)` to marshal Go values with `encoding/json/v2` for any command argument, and `GetJSON[T](opts...)` / `MGetJSON[T](opts...)` / `PubSubMsg.GetJSON[T](opts...)` / `StreamMsg.GetFieldJSON[T](name, opts...)` to decode JSON replies.
-- Use `result.Err()` for execution errors. Read-only decoders can be called repeatedly, including after conversion errors. Check the presence flag from `Get[T]()` for null. Use `MGet[T]()` for arrays, `GetT2` through `GetT8` for tuples, `MGetT2` through `MGetT8` for nested rows (returning parallel slices `([]T*, [][N]bool, error)`), `MGetT2Flat` through `MGetT8Flat` for flat rows, and `GetMap` or `GetMapFlat` for maps.
-- Use `redix.Value` for a nested field and reuse the same decoders on it. For `ZSCAN`, call `page, _, err := redix.Cmd.ZScan("rank", cursor).Exec(conn).GetT2[uint64, redix.Value]()`, then `members, _, err := page.V1.MGetT2Flat[string, float64]()`. Continue with `page.V0` until it is zero.
+- Use `result.Err()` for execution errors. Read-only decoders can be called repeatedly, including after conversion errors. Check the presence flag from `Get[T]()` for null. Use `MGet[T]()` for arrays, `GetT2` through `GetT8` for tuples, `MGetT2` through `MGetT8` for nested rows (returning parallel slices `([]T*, [][N]bool, error)`), and `GetMap` or `MGetT2` for maps and flat alternating pairs.
+- Use `redix.Value` for a nested field and reuse the same decoders on it. For `ZSCAN`, call `page, _, err := redix.Cmd.ZScan("rank", cursor).Exec(conn).GetT2[uint64, redix.Value]()`, then `members, _, err := page.V1.MGetT2[string, float64]()`. Continue with `page.V0` until it is zero.
 - `Get[string]()` and `Get[[]byte]()` copy. `Take[string]()` and `Take[[]byte]()` consume the result or value even on error and can transfer bulk data without copying. Take requires exclusive ownership, including all parent views and aliases.
 - Stream a single bulk string with `n, present, err := redix.Cmd.Get(key).WriteTo(ex, w)` or `WriteToWithCtx(ctx, ex, w)`. Check `err` first, as `n` includes partial writes.
 - Use `redix.Iter.Scan` / `HScan[V]` / `SScan[T]` / `ZScan[T]` (and their `WithCtx` variants) for `iter.Seq2` range iteration over `SCAN`-family commands.
@@ -38,7 +38,7 @@
 | Connections | `conn.go` for dialing and wire I/O, `pool.go` for borrowing and returning connections |
 | Cluster | `cluster.go` for node pools and slot hashing, `cluster_topology.go` for discovery, `cluster_conn.go` for routing and binding, `cluster_retry.go` for retries |
 | RESP and replies | `resp.go` for RESP2/RESP3 parsing and frame storage, `value.go` for reply views, `result.go` and `tuple.go` for typed conversion |
-| Stateful APIs | `pipe.go`, `tx.go`, `script.go`, `pubsub.go`, and `stream.go` |
+| Stateful APIs | `pipe.go`, `transaction.go`, `script.go`, `pubsub.go`, and `stream.go` |
 
 ## Implementation checks
 

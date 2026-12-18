@@ -52,7 +52,7 @@ func testPubSub(t *testing.T, protocol redix.Protocol) {
 	}
 	publish := func(channel string, payload []byte, want int64) {
 		t.Helper()
-		publishRes := redix.Cmd.Publish(channel, payload).Exec(publisher)
+		publishRes := redix.PubSub.Publish(channel, payload).Exec(publisher)
 		count, present, err := publishRes.Get[int64]()
 		check.Require.NoError(t, err)
 		check.Require.True(t, present)

@@ -25,12 +25,10 @@ func defaultServerAddr() string {
 }
 
 func defaultServerOptions(options ...Option) []Option {
-	base := make([]Option, 0, len(options)+2)
-	if username := os.Getenv("REDIX_TEST_USERNAME"); username != "" {
-		base = append(base, WithUsername(username))
-	}
-	if password := os.Getenv("REDIX_TEST_PASSWORD"); password != "" {
-		base = append(base, WithPassword(password))
+	base := make([]Option, 0, len(options)+1)
+	username, password := os.Getenv("REDIX_TEST_USERNAME"), os.Getenv("REDIX_TEST_PASSWORD")
+	if username != "" || password != "" {
+		base = append(base, WithAuth(username, password))
 	}
 	return append(base, options...)
 }

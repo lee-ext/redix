@@ -77,9 +77,9 @@ func TestScriptFallbackConn(t *testing.T) {
 			check.Require.NoError(t, conn.Flush())
 			check.Require.ErrorContains(t, conn.Receive().Err(), "NOSCRIPT")
 
-			check.Require.NoError(t, redix.Cmd.Multi().Exec(conn).Err())
+			check.Require.NoError(t, redix.Tx.Multi().Exec(conn).Err())
 			check.Require.ErrorContains(t, call.Exec(conn).Err(), "MULTI")
-			check.Require.NoError(t, redix.Cmd.Discard().Exec(conn).Err())
+			check.Require.NoError(t, redix.Tx.Discard().Exec(conn).Err())
 
 			check.Require.ErrorContains(t, sha.Exec(conn).Err(), "NOSCRIPT")
 			res := call.ExecWithCtx(t.Context(), conn)

@@ -136,7 +136,7 @@ func TestPoolPipeline(t *testing.T) {
 	check.Require.NoError(t, err)
 	check.Require.False(t, present)
 	check.Require.Equal(t, 0, len(empty))
-	fields, err := missing.GetMapFlat[string, string]()
+	fields, err := missing.GetMap[string, string]()
 	check.Require.NoError(t, err)
 	check.Require.Zero(t, len(fields))
 
@@ -998,7 +998,7 @@ func TestBufferedCleanupTracksOnlyCommandReplies(t *testing.T) {
 	defer p.Close()
 	conn, err := p.GetConn()
 	check.Require.NoError(t, err)
-	recv, err := Pipe.Batch(Cmd.Watch("k"), Cmd.Raw("INVALID"), Cmd.Unwatch(), Cmd.Multi(), Cmd.Discard()).Send(conn)
+	recv, err := Pipe.Batch(Tx.Watch("k"), Cmd.Raw("INVALID"), Tx.Unwatch(), Tx.Multi(), Tx.Discard()).Send(conn)
 	check.Require.NoError(t, err)
 	check.Require.NoError(t, recv.Receive().Err())
 	check.Require.ErrorIs(t, recv.Receive().Err(), Error("ERR unrelated"))

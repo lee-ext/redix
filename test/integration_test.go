@@ -28,8 +28,7 @@ func integrationPool(t testing.TB, protocol redix.Protocol) *redix.Pool {
 	check.Require.True(t, password != "", "REDIX_TEST_PASSWORD")
 
 	options := []redix.Option{
-		redix.WithUsername(username),
-		redix.WithPassword(password),
+		redix.WithAuth(username, password),
 		redix.WithConnectTimeout(_IntegrationTimeout),
 		redix.WithReadTimeout(_IntegrationTimeout),
 		redix.WithWriteTimeout(_IntegrationTimeout),

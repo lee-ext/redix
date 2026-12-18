@@ -34,8 +34,6 @@ func TestCommandBuilderWire(t *testing.T) {
 	conn := mockConn(t, server.Addr)
 
 	checkCmd(t, conn, requests, redix.Cmd.Ping("ready").Exec, "PING", "ready")
-	checkCmd(t, conn, requests, redix.Cmd.Echo("message").Exec, "ECHO", "message")
-	checkCmd(t, conn, requests, redix.Cmd.Select(2).Exec, "SELECT", "2")
 	checkCmd(t, conn, requests, redix.Cmd.Info("server", "memory").Exec, "INFO", "server", "memory")
 	checkCmd(t, conn, requests, redix.Cmd.DBSize().Exec, "DBSIZE")
 	checkCmd(t, conn, requests, redix.Cmd.Del("a", "b").Exec, "DEL", "a", "b")
@@ -278,13 +276,13 @@ func TestCommandBuilderWire(t *testing.T) {
 	checkCmd(t, conn, requests, redix.Cmd.XGroup("CREATE", "x", "g", "0", "MKSTREAM").Exec, "XGROUP", "CREATE", "x", "g", "0", "MKSTREAM")
 	checkCmd(t, conn, requests, redix.Cmd.XInfo("CONSUMERS", "x", "g").Exec, "XINFO", "CONSUMERS", "x", "g")
 
-	checkCmd(t, conn, requests, redix.Cmd.Watch("a", "b").Exec, "WATCH", "a", "b")
-	checkCmd(t, conn, requests, redix.Cmd.Unwatch().Exec, "UNWATCH")
-	checkCmd(t, conn, requests, redix.Cmd.Multi().Exec, "MULTI")
-	checkCmd(t, conn, requests, redix.Cmd.TxExec().Exec, "EXEC")
-	checkCmd(t, conn, requests, redix.Cmd.Discard().Exec, "DISCARD")
-	checkCmd(t, conn, requests, redix.Cmd.Publish("channel", "message").Exec, "PUBLISH", "channel", "message")
-	checkCmd(t, conn, requests, redix.Cmd.SPublish("channel", "message").Exec, "SPUBLISH", "channel", "message")
+	checkCmd(t, conn, requests, redix.Tx.Watch("a", "b").Exec, "WATCH", "a", "b")
+	checkCmd(t, conn, requests, redix.Tx.Unwatch().Exec, "UNWATCH")
+	checkCmd(t, conn, requests, redix.Tx.Multi().Exec, "MULTI")
+	checkCmd(t, conn, requests, redix.Tx.Exec().Exec, "EXEC")
+	checkCmd(t, conn, requests, redix.Tx.Discard().Exec, "DISCARD")
+	checkCmd(t, conn, requests, redix.PubSub.Publish("channel", "message").Exec, "PUBLISH", "channel", "message")
+	checkCmd(t, conn, requests, redix.PubSub.SPublish("channel", "message").Exec, "SPUBLISH", "channel", "message")
 
 	script := redix.Script.Lua("return #KEYS")
 	checkCmd(t, conn, requests, script.Load().Exec, "SCRIPT", "LOAD", "return #KEYS")
@@ -613,7 +611,7 @@ func TestCommandBuilderReplies(t *testing.T) {
 					page, present, err := hScanRes.GetT2[uint64, redix.Value]()
 					check.Require.NoError(t, err)
 					check.Require.Equal(t, [2]bool{true, true}, present)
-					items, err := page.V1.GetMapFlat[string, uint32]()
+					items, err := page.V1.GetMap[string, uint32]()
 					check.Require.NoError(t, err)
 					maps.Copy(fields, items)
 					cursor = page.V0
@@ -657,7 +655,7 @@ func TestCommandBuilderReplies(t *testing.T) {
 				entries, err := batches[stream].GetMap[string, redix.Value]()
 				check.Require.NoError(t, err)
 				check.Require.Equal(t, 1, len(entries))
-				fields, err := entries[id].GetMapFlat[string, string]()
+				fields, err := entries[id].GetMap[string, string]()
 				check.Require.NoError(t, err)
 				check.Require.Equal(t, map[string]string{"name": "Ada"}, fields)
 
@@ -668,7 +666,7 @@ func TestCommandBuilderReplies(t *testing.T) {
 			})
 
 			t.Run("transaction and Lua", func(t *testing.T) {
-				multiRes := redix.Cmd.Multi().Exec(conn)
+				multiRes := redix.Tx.Multi().Exec(conn)
 				status, _, err := multiRes.Get[string]()
 				check.Require.NoError(t, err)
 				check.Require.Equal(t, "OK", status)
@@ -680,7 +678,7 @@ func TestCommandBuilderReplies(t *testing.T) {
 				queued, _, err = getRes.Get[string]()
 				check.Require.NoError(t, err)
 				check.Require.Equal(t, "QUEUED", queued)
-				txExecRes := redix.Cmd.TxExec().Exec(conn)
+				txExecRes := redix.Tx.Exec().Exec(conn)
 				values, present, err := txExecRes.MGet[int64]()
 				check.Require.NoError(t, err)
 				check.Require.Equal(t, []int64{4, 4}, values)
