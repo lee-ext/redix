@@ -34,7 +34,7 @@
 
 | Area | Start here |
 | --- | --- |
-| Commands | `cmd_*.go` for builders by family, `cmd_base.go` for shared builders, typed results, and session/routing metadata, `cmd.go` for command encoding inputs |
+| Commands | `cmd_*.go` for builders by family, `cmd.go` for shared builders, execution, typed results, and session/routing metadata |
 | Connections | `conn.go` for dialing and wire I/O, `pool.go` for borrowing and returning connections |
 | Cluster | `cluster.go` for node pools, `cluster_topology.go` for discovery, `cluster_slot.go` for hashing, `cluster_conn.go` for routing and binding, `cluster_retry.go` for retries |
 | RESP and replies | `resp2.go` and `resp3.go` for parsing, `resp_frame.go` for frame storage, `value.go` for reply views, `result.go` and `tuple.go` for typed conversion |
