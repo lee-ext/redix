@@ -459,7 +459,7 @@ for _, batch := range batches {
 }
 ```
 
-`Stream.Read` and `Stream.ReadGroup` create stateful consumer receivers. Their `WithCtx` variants apply the supplied context to each read. Each `Receive` issues one read, updates the cursors after a successful reply, and returns a nil slice when the server returns no entries. Use `SetBlock` to change the wait time for the next read. Zero skips waiting and a negative duration waits indefinitely. For a consumer group, use cursor ID `>` to read new entries and call `redix.Cmd.XAck(key, group, ids...).ExecWithCtx(ctx, conn)` after processing. In a cluster, streams read together must share a slot. [XREAD](https://redis.io/docs/latest/commands/xread/) · [XREADGROUP](https://redis.io/docs/latest/commands/xreadgroup/)
+`Stream.Read` and `Stream.ReadGroup` create stateful consumer receivers. Their `WithCtx` variants apply the supplied context to each read. Each `Receive` issues one read, updates the cursors after a successful reply, and returns a nil slice when the server returns no entries. Use `SetBlock` to change the wait time for the next read. Zero skips waiting and a negative duration waits indefinitely. For a consumer group, use cursor ID `>` to read new entries and call `stream.Ack(batch).ExecWithCtx(ctx, conn)` (or `redix.Cmd.XAck(key, group, ids...).ExecWithCtx(ctx, conn)`) after processing. In a cluster, streams read together must share a slot. [XREAD](https://redis.io/docs/latest/commands/xread/) · [XREADGROUP](https://redis.io/docs/latest/commands/xreadgroup/)
 
 Use `msg.GetField[int]("user_id")` or `msg.GetFieldJSON[Order]("payload")` to decode the first field with that name. A missing or null field returns the zero value, `false`, and a nil error.
 

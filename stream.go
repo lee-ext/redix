@@ -34,6 +34,11 @@ type StreamReceiver struct {
 // a positive duration bounds the wait, and a negative duration waits indefinitely.
 func (s *StreamReceiver) SetBlock(block time.Duration) { s.block.Store(int64(block)) }
 
+// Ack prepares XACK for all entries in batch using this receiver's group.
+func (s *StreamReceiver) Ack(batch StreamBatch) CmdXAck {
+	return Cmd.XAck(batch.Key, s.group, batch.IDs()...)
+}
+
 // StreamCursor identifies a stream and the starting ID for a read.
 type StreamCursor struct {
 	Key string
@@ -396,6 +401,15 @@ func (s *StreamReceiver) Receive() ([]StreamBatch, error) {
 type StreamBatch struct {
 	Key  string
 	Msgs []StreamMsg
+}
+
+// IDs returns the entry IDs in batch order.
+func (b StreamBatch) IDs() []string {
+	ids := make([]string, len(b.Msgs))
+	for i, msg := range b.Msgs {
+		ids[i] = msg.ID
+	}
+	return ids
 }
 
 // StreamMsg contains an entry ID and ordered field-value pairs.
