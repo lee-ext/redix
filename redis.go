@@ -19,6 +19,8 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"log/slog"
+	"sync/atomic"
 )
 
 // Error represents an error returned in a command reply.
@@ -119,4 +121,44 @@ func (a _JSONArg) AppendRedisArg(dst []byte) ([]byte, error) {
 // Cmd.Publish, or Cmd.JSONSet.
 func JSON(value any, opts ...json.Options) Argument {
 	return _JSONArg{value: value, opts: opts}
+}
+
+// A nil pointer selects slog. A stored nil function disables reporting.
+var _ErrHandler atomic.Pointer[func(error)]
+
+// SetErrHandler sets a global handler for cleanup and background errors that
+// cannot be returned to the caller. By default, redix logs them with slog.Error.
+// Pass nil to disable global error reporting. Debug logs follow slog.Default().
+//
+// The handler runs synchronously and may be called concurrently. Return
+// promptly and avoid calling back into the same connection, pool or cluster.
+// It is safe to replace the handler concurrently.
+func SetErrHandler(handler func(error)) {
+	_ErrHandler.Store(&handler)
+}
+
+// Check before building fields. The handler can change levels at runtime.
+func debugLogger(ctx context.Context) *slog.Logger {
+	logger := slog.Default()
+	if logger.Enabled(ctx, slog.LevelDebug) {
+		return logger
+	}
+	return nil
+}
+
+func debugDiscard(ctx context.Context, reason string) {
+	if log := debugLogger(ctx); log != nil {
+		log.DebugContext(ctx, "redix: connection discarded", "reason", reason)
+	}
+}
+
+func reportErr(err error) {
+	if err == nil {
+		return
+	}
+	if handlerPtr := _ErrHandler.Load(); handlerPtr == nil {
+		slog.Error("redix", "err", err)
+	} else if handler := *handlerPtr; handler != nil {
+		handler(err)
+	}
 }
