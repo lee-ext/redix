@@ -306,7 +306,7 @@ func TestRESP3GetStructEdgeCases(t *testing.T) {
 
 	// RESP2-flagged BaseRes is rejected.
 	resp2Res := newBaseRes(readRESP3(bufio.NewReader(strings.NewReader("%0\r\n"))))
-	resp2Res.resp2 = true
+	resp2Res.proto = RESP2
 	_, _, err = resp2Res.GetStruct[map[string]any]()
 	check.Require.ErrorIs(t, err, _ErrStructRequiresRESP3)
 }

@@ -21,7 +21,7 @@ var _ErrStructRequiresRESP3 = errors.New("redix: GetStruct requires RESP3")
 // all views of its data.
 type BaseRes struct {
 	state _ResState
-	resp2 bool
+	proto Protocol // Zero when the connection protocol is unknown.
 	data  Value
 	err   error
 }
@@ -51,7 +51,7 @@ func newBaseRes(reply Value, err error) BaseRes {
 
 func newConnBaseRes(conn Conn, reply Value, err error) BaseRes {
 	res := newBaseRes(reply, err)
-	res.resp2 = connProtocol(conn) == RESP2
+	res.proto = connProtocol(conn)
 	return res
 }
 
@@ -222,7 +222,7 @@ func (r BaseRes) GetJSON[T any](opts ...json.Options) (T, bool, error) {
 //
 // This API is experimental.
 func (r BaseRes) GetStruct[T any]() (T, bool, error) {
-	if r.resp2 {
+	if r.proto == RESP2 {
 		return *new(T), false, _ErrStructRequiresRESP3
 	}
 	reply, err := r.reply()

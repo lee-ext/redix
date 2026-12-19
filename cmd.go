@@ -166,9 +166,9 @@ func (c _Command) writeTo(ctx context.Context, ex Executor, w io.Writer) (int64,
 }
 
 func (c _Command) exec(ctx context.Context, ex Executor) BaseRes {
-	reply, resp2, err := c.run(ctx, ex)
+	reply, proto, err := c.run(ctx, ex)
 	res := newBaseRes(reply, err)
-	res.resp2 = resp2
+	res.proto = proto
 	return res
 }
 
@@ -182,18 +182,18 @@ func (c *_Command) sendError() error {
 	return nil
 }
 
-func (c _Command) run(ctx context.Context, ex Executor) (Value, bool, error) {
+func (c _Command) run(ctx context.Context, ex Executor) (Value, Protocol, error) {
 	if ex == nil {
-		return Value{}, false, _ErrNoConn
+		return Value{}, 0, _ErrNoConn
 	}
 	if err := c.sendError(); err != nil {
-		return Value{}, false, err
+		return Value{}, 0, err
 	}
 	// Reject session commands before waiting for a pool slot.
 	c.resolveClient()
 	if c.cmd == "" || c.info.Set|c.info.Clear != 0 {
 		if _, ok := ex.(Conn); !ok {
-			return Value{}, false, _ErrNeedsConn
+			return Value{}, 0, _ErrNeedsConn
 		}
 	}
 	if ctx == nil {
@@ -201,13 +201,13 @@ func (c _Command) run(ctx context.Context, ex Executor) (Value, bool, error) {
 	}
 	conn, release, err := ex.connForExec(ctx)
 	if err != nil {
-		return Value{}, false, err
+		return Value{}, 0, err
 	}
 	if release {
 		defer conn.CloseQuiet()
 	}
 	reply, err := conn.exec(ctx, c)
-	return reply, connProtocol(conn) == RESP2, err
+	return reply, connProtocol(conn), err
 }
 
 // Send writes the command to the connection's output buffer.
