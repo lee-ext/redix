@@ -84,17 +84,6 @@ func decodeStreamMsgs(reply Value) ([]StreamMsg, error) {
 	return decodeStreamItems(items, "message", decodeStreamMsg)
 }
 
-func decodeStreamBatches(reply Value) ([]StreamBatch, error) {
-	items, err := reply.asArray()
-	if err != nil {
-		if err == _ErrNil {
-			return nil, nil
-		}
-		return nil, err
-	}
-	return decodeStreamItems(items, "batch", decodeStreamBatch)
-}
-
 func decodeStreamPending(reply Value) (StreamPending, error) {
 	summary, present, err := reply.GetT4[int64, string, string, Value]()
 	if err != nil {
