@@ -2,6 +2,7 @@ package redix
 
 import (
 	"context"
+	"io"
 	"slices"
 )
 
@@ -92,11 +93,64 @@ func (CmdAPI) GetDel(key string) CmdGetDel {
 	return CmdGetDel{withWriteTo(newKeyCmd[OneRes]("GETDEL", key))}
 }
 
-// CmdGetEx prepares GETEX.
-type CmdGetEx struct{ _BulkCmd[OneRes, _AnyArgs] }
+// CmdGetEx reads a key and optionally updates or clears its expiration.
+// Each option returns a copy; the last expiration option takes effect.
+type CmdGetEx struct {
+	key    string
+	flags  _CmdFlags
+	expiry int64
+}
 
-func (CmdAPI) GetEx(key string, options ...any) CmdGetEx {
-	return CmdGetEx{withWriteTo(newAnyCmd[OneRes]("GETEX", concatArgs([]any{key}, options)...))}
+func (CmdAPI) GetEx(key string) CmdGetEx {
+	return CmdGetEx{key: key}
+}
+
+func (c CmdGetEx) EX(seconds int64) CmdGetEx {
+	return c.withExpiry(checkedExpirySeconds(_ExpiryEX, seconds))
+}
+
+func (c CmdGetEx) PX(milliseconds int64) CmdGetEx { return c.withExpiry(_ExpiryPX, milliseconds) }
+
+func (c CmdGetEx) EXAT(unixSeconds int64) CmdGetEx {
+	return c.withExpiry(checkedExpirySeconds(_ExpiryEXAT, unixSeconds))
+}
+
+func (c CmdGetEx) PXAT(unixMilliseconds int64) CmdGetEx {
+	return c.withExpiry(_ExpiryPXAT, unixMilliseconds)
+}
+
+// Persist clears the key's expiration when reading it.
+func (c CmdGetEx) Persist() CmdGetEx { return c.withExpiry(_ExpiryPersist, 0) }
+
+func (c CmdGetEx) withExpiry(option _CmdFlags, value int64) CmdGetEx {
+	c.flags, c.expiry = option, value
+	return c
+}
+
+func (c CmdGetEx) rawCmd() _Command {
+	if c.flags == _ExpiryOverflow {
+		return _Command{cmd: "GETEX", flags: _ExpiryOverflow}
+	}
+	args := appendExpiry(make([]any, 0, 2), c.flags, c.expiry)
+	return _Command{cmd: "GETEX", key: c.key, flags: _CmdKey, args: args}
+}
+
+func (c CmdGetEx) Exec(ex Executor) OneRes {
+	return OneRes{_CmdReply{base: c.rawCmd().exec(baseCtx(), ex)}}
+}
+
+func (c CmdGetEx) ExecWithCtx(ctx context.Context, ex Executor) OneRes {
+	return OneRes{_CmdReply{base: c.rawCmd().exec(ctx, ex)}}
+}
+
+// WriteTo streams the payload to w.
+func (c CmdGetEx) WriteTo(ex Executor, w io.Writer) (int64, bool, error) {
+	return c.WriteToWithCtx(baseCtx(), ex, w)
+}
+
+// WriteToWithCtx is WriteTo with cancellation.
+func (c CmdGetEx) WriteToWithCtx(ctx context.Context, ex Executor, w io.Writer) (int64, bool, error) {
+	return c.rawCmd().writeTo(ctx, ex, w)
 }
 
 // CmdMGet prepares MGET.

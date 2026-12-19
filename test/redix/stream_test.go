@@ -150,11 +150,11 @@ func TestStreamManagement(t *testing.T) {
 			check.Require.Equal(t, "worker-1", consumers[0].Name)
 			check.Require.EqualValues(t, 2, consumers[0].Pending)
 
-			claimed, err := Cmd.XAutoClaim(key, group, "worker-2", 0, "0-0", "COUNT", 1).Exec(stream).AutoClaim()
+			claimed, err := Cmd.XAutoClaim(key, group, "worker-2", 0, "0-0").Count(1).Exec(stream).AutoClaim()
 			check.Require.NoError(t, err)
 			check.Require.Equal(t, "2-0", claimed.NextID)
 			check.Require.Equal(t, []StreamMsg{*info.FirstEntry}, claimed.Entries)
-			ids, err := Cmd.XAutoClaim(key, group, "worker-2", 0, claimed.NextID, "JUSTID").Exec(stream).AutoClaimIDs()
+			ids, err := Cmd.XAutoClaim(key, group, "worker-2", 0, claimed.NextID).JustID().Exec(stream).AutoClaimIDs()
 			check.Require.NoError(t, err)
 			check.Require.Equal(t, "0-0", ids.NextID)
 			check.Require.Equal(t, []string{"2-0"}, ids.Entries)
@@ -166,7 +166,7 @@ func TestStreamManagement(t *testing.T) {
 
 			_, err = raw.Do("XDEL", key, "2-0")
 			check.Require.NoError(t, err)
-			ids, err = Cmd.XAutoClaim(key, group, "worker-2", 0, "2-0", "COUNT", 1, "JUSTID").Exec(stream).AutoClaimIDs()
+			ids, err = Cmd.XAutoClaim(key, group, "worker-2", 0, "2-0").Count(1).JustID().Exec(stream).AutoClaimIDs()
 			check.Require.NoError(t, err)
 			check.Require.Equal(t, 0, len(ids.Entries))
 			check.Require.Equal(t, []string{"2-0"}, ids.DeletedIDs)
@@ -202,7 +202,7 @@ func TestStreamReceiver(t *testing.T) {
 	want := []StreamMsg{{ID: id, Fields: []T2[string, []byte]{
 		{V0: "field", V1: []byte{0, 255}},
 	}}}
-	msgs, err := Cmd.XRange(key, "-", "+", "COUNT", 1).ExecWithCtx(ctx, stream).Msgs()
+	msgs, err := Cmd.XRange(key, "-", "+").Count(1).ExecWithCtx(ctx, stream).Msgs()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, want, msgs)
 

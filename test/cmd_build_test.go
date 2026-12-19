@@ -50,7 +50,7 @@ func TestCommandBuilderWire(t *testing.T) {
 	checkCmd(t, conn, requests, redix.Cmd.Persist("a").Exec, "PERSIST", "a")
 	checkCmd(t, conn, requests, redix.Cmd.Rename("a", "b").Exec, "RENAME", "a", "b")
 	checkCmd(t, conn, requests, redix.Cmd.RenameNX("a", "b").Exec, "RENAMENX", "a", "b")
-	checkCmd(t, conn, requests, redix.Cmd.Scan(42, "MATCH", "a*").Exec, "SCAN", "42", "MATCH", "a*")
+	checkCmd(t, conn, requests, redix.Cmd.Scan(42).Match("a*").Count(10).Type("hash").Exec, "SCAN", "42", "MATCH", "a*", "COUNT", "10", "TYPE", "hash")
 
 	set := redix.Cmd.Set("a", "value")
 	checkCmd(t, conn, requests, set.NX().PX(5000).Exec, "SET", "a", "value", "NX", "PX", "5000")
@@ -63,7 +63,12 @@ func TestCommandBuilderWire(t *testing.T) {
 	checkCmd(t, conn, requests, set.Exec, "SET", "a", "value")
 	checkCmd(t, conn, requests, redix.Cmd.Get("a").Exec, "GET", "a")
 	checkCmd(t, conn, requests, redix.Cmd.GetDel("a").Exec, "GETDEL", "a")
-	checkCmd(t, conn, requests, redix.Cmd.GetEx("a", "PERSIST").Exec, "GETEX", "a", "PERSIST")
+	getEx := redix.Cmd.GetEx("a")
+	checkCmd(t, conn, requests, getEx.Persist().Exec, "GETEX", "a", "PERSIST")
+	checkCmd(t, conn, requests, getEx.EX(10).PX(5000).Exec, "GETEX", "a", "PX", "5000")
+	checkCmd(t, conn, requests, getEx.EXAT(123).Exec, "GETEX", "a", "EXAT", "123")
+	checkCmd(t, conn, requests, getEx.PXAT(123000).Exec, "GETEX", "a", "PXAT", "123000")
+	checkCmd(t, conn, requests, getEx.Exec, "GETEX", "a")
 	keys := []string{"a", "b"}
 	mget := redix.Cmd.MGet(keys...)
 	keys[0] = "changed"
@@ -107,12 +112,12 @@ func TestCommandBuilderWire(t *testing.T) {
 	checkCmd(t, conn, requests, redix.Cmd.JSONStrAppend("doc", "$.name", " v2").Exec, "JSON.STRAPPEND", "doc", "$.name", `" v2"`)
 	checkCmd(t, conn, requests, redix.Cmd.JSONToggle("doc", "$.active").Exec, "JSON.TOGGLE", "doc", "$.active")
 	checkCmd(t, conn, requests, redix.Cmd.JSONObjLen("doc", "$").Exec, "JSON.OBJLEN", "doc", "$")
-	checkCmd(t, conn, requests, redix.Cmd.BFReserve("filter", 0.01, 1000, "NONSCALING").Exec, "BF.RESERVE", "filter", "0.01", "1000", "NONSCALING")
+	checkCmd(t, conn, requests, redix.Cmd.BFReserve("filter", 0.01, 1000).Expansion(4).NonScaling().Exec, "BF.RESERVE", "filter", "0.01", "1000", "EXPANSION", "4", "NONSCALING")
 	checkCmd(t, conn, requests, redix.Cmd.BFAdd("filter", "a").Exec, "BF.ADD", "filter", "a")
 	checkCmd(t, conn, requests, redix.Cmd.BFExists("filter", "a").Exec, "BF.EXISTS", "filter", "a")
 	checkCmd(t, conn, requests, redix.Cmd.BFMAdd("filter", "a", "b").Exec, "BF.MADD", "filter", "a", "b")
 	checkCmd(t, conn, requests, redix.Cmd.BFMExists("filter", "a", "b").Exec, "BF.MEXISTS", "filter", "a", "b")
-	checkCmd(t, conn, requests, redix.Cmd.BFInsert("filter", "CAPACITY", 1000, "ITEMS", "a", "b").Exec, "BF.INSERT", "filter", "CAPACITY", "1000", "ITEMS", "a", "b")
+	checkCmd(t, conn, requests, redix.Cmd.BFInsert("filter", "a", "b").Capacity(1000).Error(0.01).NoCreate().Exec, "BF.INSERT", "filter", "CAPACITY", "1000", "ERROR", "0.01", "NOCREATE", "ITEMS", "a", "b")
 	checkCmd(t, conn, requests, redix.Cmd.BFInfo("filter").Exec, "BF.INFO", "filter")
 	checkCmd(t, conn, requests, redix.Cmd.BFInfo("filter", "ITEMS").Exec, "BF.INFO", "filter", "ITEMS")
 	checkCmd(t, conn, requests, redix.Cmd.BFCard("filter").Exec, "BF.CARD", "filter")
@@ -144,7 +149,7 @@ func TestCommandBuilderWire(t *testing.T) {
 	checkCmd(t, conn, requests, redix.Cmd.HVals("h").Exec, "HVALS", "h")
 	checkCmd(t, conn, requests, redix.Cmd.HIncrBy("h", "a", -4).Exec, "HINCRBY", "h", "a", "-4")
 	checkCmd(t, conn, requests, redix.Cmd.HIncrByFloat("h", "a", 0.25).Exec, "HINCRBYFLOAT", "h", "a", "0.25")
-	checkCmd(t, conn, requests, redix.Cmd.HScan("h", 7, "COUNT", 10).Exec, "HSCAN", "h", "7", "COUNT", "10")
+	checkCmd(t, conn, requests, redix.Cmd.HScan("h", 7).Count(10).NoValues().Exec, "HSCAN", "h", "7", "COUNT", "10", "NOVALUES")
 	expire := redix.Cmd.HExpire("h", 60, "a", "b")
 	checkCmd(t, conn, requests, expire.NX().Exec, "HEXPIRE", "h", "60", "NX", "FIELDS", "2", "a", "b")
 	checkCmd(t, conn, requests, expire.Exec, "HEXPIRE", "h", "60", "FIELDS", "2", "a", "b")
@@ -216,7 +221,7 @@ func TestCommandBuilderWire(t *testing.T) {
 	checkCmd(t, conn, requests, redix.Cmd.SDiff("s", "t").Exec, "SDIFF", "s", "t")
 	checkCmd(t, conn, requests, redix.Cmd.SInter("s", "t").Exec, "SINTER", "s", "t")
 	checkCmd(t, conn, requests, redix.Cmd.SUnion("s", "t").Exec, "SUNION", "s", "t")
-	checkCmd(t, conn, requests, redix.Cmd.SScan("s", 9, "MATCH", "a*").Exec, "SSCAN", "s", "9", "MATCH", "a*")
+	checkCmd(t, conn, requests, redix.Cmd.SScan("s", 9).Match("a*").Exec, "SSCAN", "s", "9", "MATCH", "a*")
 
 	checkCmd(t, conn, requests, redix.Cmd.ZAdd("z", "NX", 1.5, "a", 2, "b").Exec, "ZADD", "z", "NX", "1.5", "a", "2", "b")
 	zadd := redix.Cmd.ZAdd("z", 1.5, "a")
@@ -240,7 +245,7 @@ func TestCommandBuilderWire(t *testing.T) {
 	checkCmd(t, conn, requests, redix.Cmd.ZPopMax("z").Exec, "ZPOPMAX", "z")
 	checkCmd(t, conn, requests, redix.Cmd.ZRemRangeByRank("z", 0, -2).Exec, "ZREMRANGEBYRANK", "z", "0", "-2")
 	checkCmd(t, conn, requests, redix.Cmd.ZRemRangeByScore("z", "-inf", 5).Exec, "ZREMRANGEBYSCORE", "z", "-inf", "5")
-	checkCmd(t, conn, requests, redix.Cmd.ZScan("z", 7, "COUNT", 10).Exec, "ZSCAN", "z", "7", "COUNT", "10")
+	checkCmd(t, conn, requests, redix.Cmd.ZScan("z", 7).Count(10).Exec, "ZSCAN", "z", "7", "COUNT", "10")
 
 	checkCmd(t, conn, requests, redix.Cmd.GeoAdd("geo", "CH", 13.5, 38.5, "a").Exec, "GEOADD", "geo", "CH", "13.5", "38.5", "a")
 	geoAdd := redix.Cmd.GeoAdd("geo", 13.5, 38.5, "a")
@@ -252,7 +257,7 @@ func TestCommandBuilderWire(t *testing.T) {
 	geo := redix.Cmd.GeoSearch("geo", "FROMMEMBER", "a", "BYRADIUS", 20, "km")
 	checkCmd(t, conn, requests, geo.WithCoord().WithHash().WithDist().Exec, "GEOSEARCH", "geo", "FROMMEMBER", "a", "BYRADIUS", "20", "km", "WITHCOORD", "WITHHASH", "WITHDIST")
 	checkCmd(t, conn, requests, geo.Exec, "GEOSEARCH", "geo", "FROMMEMBER", "a", "BYRADIUS", "20", "km")
-	checkCmd(t, conn, requests, redix.Cmd.GeoSearchStore("out", "geo", "FROMMEMBER", "a", "BYRADIUS", 20, "km", "STOREDIST").Exec,
+	checkCmd(t, conn, requests, redix.Cmd.GeoSearchStore("out", "geo", "FROMMEMBER", "a", "BYRADIUS", 20, "km").StoreDist().Exec,
 		"GEOSEARCHSTORE", "out", "geo", "FROMMEMBER", "a", "BYRADIUS", "20", "km", "STOREDIST")
 
 	xadd := redix.Cmd.XAdd("x", "*", "a", "b")
@@ -263,16 +268,14 @@ func TestCommandBuilderWire(t *testing.T) {
 	checkCmd(t, conn, requests, xadd.MinIDApprox("2-0").Exec, "XADD", "x", "MINID", "~", "2-0", "*", "a", "b")
 	checkCmd(t, conn, requests, xadd.Exec, "XADD", "x", "*", "a", "b")
 	checkCmd(t, conn, requests, redix.Cmd.XLen("x").Exec, "XLEN", "x")
-	checkCmd(t, conn, requests, redix.Cmd.XRange("x", "-", "+", "COUNT", 2).Exec, "XRANGE", "x", "-", "+", "COUNT", "2")
-	checkCmd(t, conn, requests, redix.Cmd.XRevRange("x", "+", "-", "COUNT", 2).Exec, "XREVRANGE", "x", "+", "-", "COUNT", "2")
-	checkCmd(t, conn, requests, redix.Cmd.XRead("COUNT", 2, "STREAMS", "x", "y", "0", "0").Exec, "XREAD", "COUNT", "2", "STREAMS", "x", "y", "0", "0")
-	checkCmd(t, conn, requests, redix.Cmd.XReadGroup("g", "c", "STREAMS", "x", ">").Exec, "XREADGROUP", "GROUP", "g", "c", "STREAMS", "x", ">")
+	checkCmd(t, conn, requests, redix.Cmd.XRange("x", "-", "+").Count(2).Exec, "XRANGE", "x", "-", "+", "COUNT", "2")
+	checkCmd(t, conn, requests, redix.Cmd.XRevRange("x", "+", "-").Count(2).Exec, "XREVRANGE", "x", "+", "-", "COUNT", "2")
 	checkCmd(t, conn, requests, redix.Cmd.XAck("x", "g", "1-0", "2-0").Exec, "XACK", "x", "g", "1-0", "2-0")
 	checkCmd(t, conn, requests, redix.Cmd.XDel("x", "1-0", "2-0").Exec, "XDEL", "x", "1-0", "2-0")
-	checkCmd(t, conn, requests, redix.Cmd.XTrim("x", "MAXLEN", "~", 10).Exec, "XTRIM", "x", "MAXLEN", "~", "10")
+	checkCmd(t, conn, requests, redix.Cmd.XTrim("x").MaxLenApprox(10).Limit(5).Exec, "XTRIM", "x", "MAXLEN", "~", "10", "LIMIT", "5")
 	checkCmd(t, conn, requests, redix.Cmd.XPending("x", "g", "-", "+", 2, "c").Exec, "XPENDING", "x", "g", "-", "+", "2", "c")
 	checkCmd(t, conn, requests, redix.Cmd.XClaim("x", "g", "c", 15, "1-0", "JUSTID").Exec, "XCLAIM", "x", "g", "c", "15", "1-0", "JUSTID")
-	checkCmd(t, conn, requests, redix.Cmd.XAutoClaim("x", "g", "c", 15, "0-0", "COUNT", 2).Exec, "XAUTOCLAIM", "x", "g", "c", "15", "0-0", "COUNT", "2")
+	checkCmd(t, conn, requests, redix.Cmd.XAutoClaim("x", "g", "c", 15, "0-0").Count(2).JustID().Exec, "XAUTOCLAIM", "x", "g", "c", "15", "0-0", "COUNT", "2", "JUSTID")
 	checkCmd(t, conn, requests, redix.Cmd.XGroup("CREATE", "x", "g", "0", "MKSTREAM").Exec, "XGROUP", "CREATE", "x", "g", "0", "MKSTREAM")
 	checkCmd(t, conn, requests, redix.Cmd.XInfo("CONSUMERS", "x", "g").Exec, "XINFO", "CONSUMERS", "x", "g")
 
@@ -607,7 +610,7 @@ func TestCommandBuilderReplies(t *testing.T) {
 				var cursor uint64
 				fields := make(map[string]uint32)
 				for {
-					hScanRes := redix.Cmd.HScan(hash, cursor, "MATCH", "inc*", "COUNT", 10).Exec(conn)
+					hScanRes := redix.Cmd.HScan(hash, cursor).Match("inc*").Count(10).Exec(conn)
 					page, present, err := hScanRes.GetT2[uint64, redix.Value]()
 					check.Require.NoError(t, err)
 					check.Require.Equal(t, [2]bool{true, true}, present)
@@ -648,7 +651,7 @@ func TestCommandBuilderReplies(t *testing.T) {
 				check.Require.True(t, present)
 				check.Require.Equal(t, "1-0", id)
 
-				xReadRes := redix.Cmd.XRead("STREAMS", stream, "0").Exec(conn)
+				xReadRes := redix.Cmd.Raw("XREAD", "STREAMS", stream, "0").Exec(conn)
 				batches, err := xReadRes.GetMap[string, redix.Value]()
 				check.Require.NoError(t, err)
 				check.Require.Equal(t, 1, len(batches))
@@ -659,7 +662,7 @@ func TestCommandBuilderReplies(t *testing.T) {
 				check.Require.NoError(t, err)
 				check.Require.Equal(t, map[string]string{"name": "Ada"}, fields)
 
-				xReadRes2 := redix.Cmd.XRead("STREAMS", stream, id).Exec(conn)
+				xReadRes2 := redix.Cmd.Raw("XREAD", "STREAMS", stream, id).Exec(conn)
 				_, present, err = xReadRes2.Get[redix.Value]()
 				check.Require.NoError(t, err)
 				check.Require.False(t, present)

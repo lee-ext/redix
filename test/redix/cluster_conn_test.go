@@ -49,8 +49,8 @@ func TestStreamInfoCommandSlot(t *testing.T) {
 func TestStreamReadCommandSlot(t *testing.T) {
 	const key = "{orders}:events"
 	for _, cmd := range []PipeCmd{
-		Cmd.XRead("COUNT", 2, "BLOCK", 1, "STREAMS", key, "{orders}:more", "0", "0"),
-		Cmd.XReadGroup("streams", "STREAMS", "noack", "streams", key, ">"),
+		Cmd.Raw("XREAD", "COUNT", 2, "BLOCK", 1, "STREAMS", key, "{orders}:more", "0", "0"),
+		Cmd.Raw("XREADGROUP", "GROUP", "streams", "STREAMS", "noack", "streams", key, ">"),
 		Cmd.Raw("xreadgroup", "group", "g", "c", "CLAIM", 100, []byte("streams"), []byte(key), ">"),
 	} {
 		q := cmd.rawCmd()
@@ -504,7 +504,7 @@ func TestBatchMultiKeyCrossSlot(t *testing.T) {
 		{"BLPop", Cmd.BLPop(time.Second, "{a}:1", "{b}:2")},
 		{"LMPop", Cmd.LMPop("LEFT", "{a}:1", "{b}:2")},
 		{"BitOp", Cmd.BitOp("AND", "{a}:dest", "{b}:src")},
-		{"XRead", Cmd.XRead("COUNT", 2, "STREAMS", "{a}:1", "{b}:2", "0", "0")},
+		{"XRead", Cmd.Raw("XREAD", "COUNT", 2, "STREAMS", "{a}:1", "{b}:2", "0", "0")},
 		{"Eval", script.Eval("{a}:1", "{b}:2").Args("arg")},
 		{"FCall", fn.Call("{a}:1", "{b}:2").Args("arg")},
 		{"ZUnionStore", Cmd.Raw("ZUNIONSTORE", "{a}:dest", 2, "{a}:1", "{b}:2")},
@@ -529,7 +529,7 @@ func TestBatchMultiKeyCrossSlot(t *testing.T) {
 		Cmd.MGet("{a}:1", "{a}:2"),
 		Cmd.MSet("{a}:1", "{b}:val", "{a}:2", "{c}:val"),
 		Cmd.MSetEx("{a}:1", "{b}:val", "{a}:2", "{c}:val"),
-		Cmd.XRead("COUNT", 2, "STREAMS", "{a}:1", "{a}:2", "0", "0"),
+		Cmd.Raw("XREAD", "COUNT", 2, "STREAMS", "{a}:1", "{a}:2", "0", "0"),
 		script.Eval("{a}:1", "{a}:2").Args("{b}:arg"),
 		fn.Call("{a}:1", "{a}:2").Args("{b}:arg"),
 		Cmd.BitOp("AND", "{a}:dest", "{a}:src1", "{a}:src2"),

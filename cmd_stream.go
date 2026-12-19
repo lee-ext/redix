@@ -1,8 +1,11 @@
 package redix
 
-import "slices"
+import (
+	"context"
+	"slices"
+)
 
-// StreamRowsRes decodes stream entries or per-stream batches.
+// StreamRowsRes decodes stream entries.
 type StreamRowsRes struct{ _CmdReply }
 
 func (r StreamRowsRes) MGet[T RedisType]() ([]T, []bool, error) { return r.base.MGet[T]() }
@@ -22,18 +25,6 @@ func (r StreamRowsRes) GetMap[K interface {
 // Msgs decodes an XRANGE, XREVRANGE, or XCLAIM entry list into StreamMsg values.
 func (r StreamRowsRes) Msgs() ([]StreamMsg, error) {
 	return decodeResult(r.base, decodeStreamMsgs)
-}
-
-// Batches decodes an XREAD or XREADGROUP reply into StreamBatch values.
-func (r StreamRowsRes) Batches() ([]StreamBatch, error) {
-	reply, err := r.base.reply()
-	if err != nil {
-		return nil, err
-	}
-	if reply.Kind() == KindNull {
-		return nil, nil
-	}
-	return decodeStreamBatches(reply)
 }
 
 // StreamPendingRes decodes the XPENDING summary or its per-message rows.
@@ -147,31 +138,73 @@ func (CmdAPI) XLen(key string) CmdXLen {
 }
 
 // CmdXRange prepares XRANGE.
-type CmdXRange struct{ _AnyCmd[StreamRowsRes] }
+type CmdXRange struct {
+	key      string
+	start    string
+	end      string
+	count    int64
+	hasCount bool
+}
 
-func (CmdAPI) XRange(key, start, end string, options ...any) CmdXRange {
-	return CmdXRange{newAnyCmd[StreamRowsRes]("XRANGE", concatArgs([]any{key, start, end}, options)...)}
+func (CmdAPI) XRange(key, start, end string) CmdXRange {
+	return CmdXRange{key: key, start: start, end: end}
+}
+
+func (c CmdXRange) Count(count int64) CmdXRange {
+	c.count, c.hasCount = count, true
+	return c
+}
+
+func (c CmdXRange) rawCmd() _Command {
+	args := make([]any, 2, 4)
+	args[0], args[1] = c.start, c.end
+	if c.hasCount {
+		args = append(args, "COUNT", c.count)
+	}
+	return _Command{cmd: "XRANGE", key: c.key, flags: _CmdKey, args: args}
+}
+
+func (c CmdXRange) Exec(ex Executor) StreamRowsRes {
+	return StreamRowsRes{_CmdReply{base: c.rawCmd().exec(baseCtx(), ex)}}
+}
+
+func (c CmdXRange) ExecWithCtx(ctx context.Context, ex Executor) StreamRowsRes {
+	return StreamRowsRes{_CmdReply{base: c.rawCmd().exec(ctx, ex)}}
 }
 
 // CmdXRevRange prepares XREVRANGE.
-type CmdXRevRange struct{ _AnyCmd[StreamRowsRes] }
-
-func (CmdAPI) XRevRange(key, end, start string, options ...any) CmdXRevRange {
-	return CmdXRevRange{newAnyCmd[StreamRowsRes]("XREVRANGE", concatArgs([]any{key, end, start}, options)...)}
+type CmdXRevRange struct {
+	key      string
+	end      string
+	start    string
+	count    int64
+	hasCount bool
 }
 
-// CmdXRead prepares XREAD.
-type CmdXRead struct{ _AnyCmd[StreamRowsRes] }
-
-func (CmdAPI) XRead(args ...any) CmdXRead {
-	return CmdXRead{newAnyCmd[StreamRowsRes]("XREAD", slices.Clone(args)...)}
+func (CmdAPI) XRevRange(key, end, start string) CmdXRevRange {
+	return CmdXRevRange{key: key, end: end, start: start}
 }
 
-// CmdXReadGroup prepares XREADGROUP.
-type CmdXReadGroup struct{ _AnyCmd[StreamRowsRes] }
+func (c CmdXRevRange) Count(count int64) CmdXRevRange {
+	c.count, c.hasCount = count, true
+	return c
+}
 
-func (CmdAPI) XReadGroup(group, consumer string, args ...any) CmdXReadGroup {
-	return CmdXReadGroup{newAnyCmd[StreamRowsRes]("XREADGROUP", concatArgs([]any{"GROUP", group, consumer}, args)...)}
+func (c CmdXRevRange) rawCmd() _Command {
+	args := make([]any, 2, 4)
+	args[0], args[1] = c.end, c.start
+	if c.hasCount {
+		args = append(args, "COUNT", c.count)
+	}
+	return _Command{cmd: "XREVRANGE", key: c.key, flags: _CmdKey, args: args}
+}
+
+func (c CmdXRevRange) Exec(ex Executor) StreamRowsRes {
+	return StreamRowsRes{_CmdReply{base: c.rawCmd().exec(baseCtx(), ex)}}
+}
+
+func (c CmdXRevRange) ExecWithCtx(ctx context.Context, ex Executor) StreamRowsRes {
+	return StreamRowsRes{_CmdReply{base: c.rawCmd().exec(ctx, ex)}}
 }
 
 // CmdXAck prepares XACK.
@@ -189,16 +222,38 @@ func (CmdAPI) XDel(key string, ids ...string) CmdXDel {
 	return CmdXDel{newKeyStrCmd[OneRes]("XDEL", key, ids...)}
 }
 
-// CmdXTrim prepares XTRIM.
-type CmdXTrim struct{ _AnyCmd[OneRes] }
+// CmdXTrim prepares XTRIM. Option methods return a copy of the command.
+type CmdXTrim struct{ _KeyOptCmd }
 
-func (CmdAPI) XTrim(key string, options ...any) CmdXTrim {
-	return CmdXTrim{newAnyCmd[OneRes]("XTRIM", concatArgs([]any{key}, options)...)}
+func (CmdAPI) XTrim(key string) CmdXTrim {
+	return CmdXTrim{newKeyOptCmd("XTRIM", []any{key})}
 }
+
+// MaxLen trims the stream to at most length entries.
+func (c CmdXTrim) MaxLen(length int64) CmdXTrim { return CmdXTrim{c.withOpt("MAXLEN", length)} }
+
+// MaxLenApprox trims the stream to approximately length entries.
+func (c CmdXTrim) MaxLenApprox(length int64) CmdXTrim {
+	return CmdXTrim{c.withOpt("MAXLEN", "~", length)}
+}
+
+// MinID trims entries with IDs lower than id.
+func (c CmdXTrim) MinID(id string) CmdXTrim { return CmdXTrim{c.withOpt("MINID", id)} }
+
+// MinIDApprox trims entries approximately below id.
+func (c CmdXTrim) MinIDApprox(id string) CmdXTrim {
+	return CmdXTrim{c.withOpt("MINID", "~", id)}
+}
+
+// Limit caps the entries examined by a preceding MaxLenApprox or MinIDApprox.
+func (c CmdXTrim) Limit(count int64) CmdXTrim { return CmdXTrim{c.withOpt("LIMIT", count)} }
 
 // CmdXPending prepares XPENDING.
 type CmdXPending struct{ _AnyCmd[StreamPendingRes] }
 
+// XPending inspects pending messages in a consumer group.
+// Without options it returns a summary (decode with Summary).
+// Range options: ["IDLE", minIdleMs,] start, end, count [, consumer] (decode with Entries).
 func (CmdAPI) XPending(key, group string, options ...any) CmdXPending {
 	return CmdXPending{newAnyCmd[StreamPendingRes]("XPENDING", concatArgs([]any{key, group}, options)...)}
 }
@@ -206,20 +261,76 @@ func (CmdAPI) XPending(key, group string, options ...any) CmdXPending {
 // CmdXClaim prepares XCLAIM.
 type CmdXClaim struct{ _AnyCmd[StreamRowsRes] }
 
+// XClaim transfers ownership of pending stream entries by ID.
+// Args: id [id ...] ["IDLE", ms] ["TIME", unixMs] ["RETRYCOUNT", count] ["FORCE"] ["JUSTID"] ["LASTID", id].
+// Decode full entries with Msgs, or entry IDs with MGet[string] when using "JUSTID".
 func (CmdAPI) XClaim(key, group, consumer string, minIdleMillis int64, args ...any) CmdXClaim {
 	return CmdXClaim{newAnyCmd[StreamRowsRes]("XCLAIM", concatArgs([]any{key, group, consumer, minIdleMillis}, args)...)}
 }
 
 // CmdXAutoClaim prepares XAUTOCLAIM.
-type CmdXAutoClaim struct{ _AnyCmd[StreamAutoClaimRes] }
+type CmdXAutoClaim struct {
+	key           string
+	group         string
+	consumer      string
+	minIdleMillis int64
+	start         string
+	count         int64
+	hasCount      bool
+	justID        bool
+}
 
-func (CmdAPI) XAutoClaim(key, group, consumer string, minIdleMillis int64, start string, options ...any) CmdXAutoClaim {
-	return CmdXAutoClaim{newAnyCmd[StreamAutoClaimRes]("XAUTOCLAIM", concatArgs([]any{key, group, consumer, minIdleMillis, start}, options)...)}
+func (CmdAPI) XAutoClaim(key, group, consumer string, minIdleMillis int64, start string) CmdXAutoClaim {
+	return CmdXAutoClaim{
+		key:           key,
+		group:         group,
+		consumer:      consumer,
+		minIdleMillis: minIdleMillis,
+		start:         start,
+	}
+}
+
+func (c CmdXAutoClaim) Count(count int64) CmdXAutoClaim {
+	c.count, c.hasCount = count, true
+	return c
+}
+
+// JustID returns only claimed entry IDs (decode with AutoClaimIDs).
+func (c CmdXAutoClaim) JustID() CmdXAutoClaim {
+	c.justID = true
+	return c
+}
+
+func (c CmdXAutoClaim) rawCmd() _Command {
+	args := make([]any, 4, 7)
+	args[0], args[1], args[2], args[3] = c.group, c.consumer, c.minIdleMillis, c.start
+	if c.hasCount {
+		args = append(args, "COUNT", c.count)
+	}
+	if c.justID {
+		args = append(args, "JUSTID")
+	}
+	return _Command{cmd: "XAUTOCLAIM", key: c.key, flags: _CmdKey, args: args}
+}
+
+func (c CmdXAutoClaim) Exec(ex Executor) StreamAutoClaimRes {
+	return StreamAutoClaimRes{_CmdReply{base: c.rawCmd().exec(baseCtx(), ex)}}
+}
+
+func (c CmdXAutoClaim) ExecWithCtx(ctx context.Context, ex Executor) StreamAutoClaimRes {
+	return StreamAutoClaimRes{_CmdReply{base: c.rawCmd().exec(ctx, ex)}}
 }
 
 // CmdXGroup prepares XGROUP.
 type CmdXGroup struct{ _AnyCmd[MGetRes] }
 
+// XGroup manages stream consumer groups.
+// Common subcommands and args:
+//   - "CREATE":         group, id [, "MKSTREAM"] [, "ENTRIESREAD", n]
+//   - "CREATECONSUMER": group, consumer
+//   - "DELCONSUMER":    group, consumer
+//   - "DESTROY":        group
+//   - "SETID":          group, id [, "ENTRIESREAD", n]
 func (CmdAPI) XGroup(subcommand, key string, args ...any) CmdXGroup {
 	return CmdXGroup{newAnyCmd[MGetRes]("XGROUP", concatArgs([]any{subcommand, key}, args)...)}
 }
@@ -227,6 +338,11 @@ func (CmdAPI) XGroup(subcommand, key string, args ...any) CmdXGroup {
 // CmdXInfo prepares XINFO.
 type CmdXInfo struct{ _AnyCmd[StreamInfoRes] }
 
+// XInfo inspects stream, group, or consumer metadata.
+// Common subcommands and args:
+//   - "STREAM":    ["FULL" [, "COUNT", n]] (decode with StreamInfo)
+//   - "GROUPS":    (no extra args; decode with Groups)
+//   - "CONSUMERS": group (decode with Consumers)
 func (CmdAPI) XInfo(subcommand, key string, args ...any) CmdXInfo {
 	return CmdXInfo{newAnyCmd[StreamInfoRes]("XINFO", concatArgs([]any{subcommand, key}, args)...)}
 }

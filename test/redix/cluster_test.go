@@ -6,7 +6,9 @@ import (
 	"context"
 	"net"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -557,7 +559,7 @@ func testClusterClosedRefresh(t *testing.T, ports []string) {
 
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	check.Require.False(t, c.refreshing)
+	check.Require.Nil(t, c.refreshCall)
 }
 
 func TestClusterPoolDiscardsBrokenConnection(t *testing.T) {
@@ -681,11 +683,11 @@ func createPool(addr string, opts ...Option) (*Pool, error) {
 // for refresh to complete and continue without holding the lock, simply
 // pass nil as fn - the lock is released before this call returns.
 func waitForClusterRefresh(cluster *Cluster, fn func()) {
-	// wait for refreshing to become false again
 	cluster.mu.Lock()
-	for cluster.refreshing {
+	for cluster.refreshCall != nil {
+		done := cluster.refreshCall.done
 		cluster.mu.Unlock()
-		time.Sleep(100 * time.Millisecond)
+		<-done
 		cluster.mu.Lock()
 	}
 	if fn != nil {
@@ -867,4 +869,177 @@ func runScriptCommands(t *testing.T, c *Cluster) {
 	delRes := Cmd.Raw("DEL", key1, key2).Exec(conn)
 	err = delRes.Err()
 	check.Require.NoError(t, err)
+}
+
+func TestClusterIterScan(t *testing.T) {
+	nodePages := [3][2][]any{
+		{{"n0:k1", "n0:k2"}, {"n0:k3"}},
+		{{"n1:k1"}, {"n1:k2", "n1:k3"}},
+		{{"n2:k1", "n2:k2"}, {"n2:k3", "n2:k4"}},
+	}
+	var servers [3]*fixture.MockServer
+	for i := range servers {
+		pages := nodePages[i]
+		servers[i] = fixture.StartMockServer(t, func(cmd string, args ...string) any {
+			switch cmd {
+			case "SCAN":
+				if len(args) == 0 {
+					return fixture.Error("ERR wrong number of arguments")
+				}
+				switch args[0] {
+				case "0":
+					return []any{"1", pages[0]}
+				case "1":
+					return []any{"0", pages[1]}
+				default:
+					return fixture.Error("ERR unexpected cursor " + args[0])
+				}
+			default:
+				return fixture.Error("ERR unsupported " + cmd)
+			}
+		})
+		defer servers[i].Close()
+	}
+
+	c := &Cluster{
+		opts: []Option{WithProtocol(RESP2)},
+		masters: map[string]bool{
+			servers[0].Addr: true,
+			servers[1].Addr: true,
+			servers[2].Addr: true,
+		},
+	}
+	defer func() { _ = c.Close() }()
+
+	var got []string
+	for key, err := range Iter.ScanWithCtx(t.Context(), c, "n*:*", 1) {
+		check.Require.NoError(t, err)
+		got = append(got, key)
+	}
+	slices.Sort(got)
+	want := []string{"n0:k1", "n0:k2", "n0:k3", "n1:k1", "n1:k2", "n1:k3", "n2:k1", "n2:k2", "n2:k3", "n2:k4"}
+	check.Require.Equal(t, want, got)
+
+	// Breaking early stops scanning and releases the borrowed node connection.
+	var first string
+	for key, err := range Iter.ScanWithCtx(t.Context(), c, "", 1) {
+		check.Require.NoError(t, err)
+		first = key
+		break
+	}
+	check.Require.True(t, first != "")
+	for addr, stats := range c.Stats() {
+		check.Require.Zero(t, stats.ActiveCount-stats.IdleCount, "leaked conn on %s", addr)
+	}
+
+	check.Require.NoError(t, c.Close())
+	var closedErr error
+	for _, err := range Iter.ScanWithCtx(t.Context(), c, "", 1) {
+		closedErr = err
+		break
+	}
+	check.Require.ErrorContains(t, closedErr, "redix: cluster closed")
+}
+
+func TestClusterRefreshSingleflight(t *testing.T) {
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	var calls atomic.Int32
+	var srvAddr string
+
+	s := fixture.StartMockServer(t, func(cmd string, args ...string) any {
+		if cmd == "CLUSTER" && len(args) == 1 && args[0] == "SHARDS" {
+			return fixture.Error("ERR unknown subcommand")
+		}
+		if cmd == "CLUSTER" && len(args) == 1 && args[0] == "SLOTS" {
+			n := calls.Add(1)
+			if n == 1 {
+				select {
+				case started <- struct{}{}:
+				default:
+				}
+				<-release
+			}
+			host, portStr, _ := net.SplitHostPort(srvAddr)
+			port, _ := strconv.Atoi(portStr)
+			return []any{
+				[]any{int64(0), int64(HashSlots - 1), []any{host, int64(port)}},
+			}
+		}
+		return "OK"
+	})
+	defer s.Close()
+	srvAddr = s.Addr
+
+	c := &Cluster{
+		startupNodes: []string{s.Addr},
+		opts:         []Option{WithProtocol(RESP2)},
+	}
+	defer func() { _ = c.Close() }()
+
+	// Concurrent explicit refreshes must coalesce into one CLUSTER SLOTS call.
+	const workers = 4
+	errs := make([]error, workers)
+	var wg sync.WaitGroup
+	for i := range workers {
+		wg.Go(func() {
+			errs[i] = c.RefreshWithCtx(t.Context())
+		})
+	}
+	<-started
+	time.Sleep(30 * time.Millisecond)
+	close(release)
+	wg.Wait()
+
+	for i, err := range errs {
+		check.Require.NoError(t, err, "worker %d", i)
+	}
+	check.Require.EqualValues(t, 1, calls.Load())
+
+	// If the leader cancels its context, a waiter with a live context retries and succeeds.
+	calls.Store(0)
+	leaderStarted := make(chan struct{}, 1)
+	unblockLeader := make(chan struct{})
+	s2 := fixture.StartMockServer(t, func(cmd string, args ...string) any {
+		if cmd == "CLUSTER" && len(args) == 1 && args[0] == "SHARDS" {
+			return fixture.Error("ERR unknown subcommand")
+		}
+		if cmd == "CLUSTER" && len(args) == 1 && args[0] == "SLOTS" {
+			n := calls.Add(1)
+			if n == 1 {
+				select {
+				case leaderStarted <- struct{}{}:
+				default:
+				}
+				<-unblockLeader
+			}
+			host, portStr, _ := net.SplitHostPort(srvAddr)
+			port, _ := strconv.Atoi(portStr)
+			return []any{
+				[]any{int64(0), int64(HashSlots - 1), []any{host, int64(port)}},
+			}
+		}
+		return "OK"
+	})
+	defer s2.Close()
+	srvAddr = s2.Addr
+
+	c2 := &Cluster{
+		startupNodes: []string{s2.Addr},
+		opts:         []Option{WithProtocol(RESP2)},
+	}
+	defer func() { _ = c2.Close() }()
+
+	leaderCtx, cancelLeader := context.WithCancel(t.Context())
+	leaderErrCh := make(chan error, 1)
+	waiterErrCh := make(chan error, 1)
+	go func() { leaderErrCh <- c2.RefreshWithCtx(leaderCtx) }()
+	<-leaderStarted
+	go func() { waiterErrCh <- c2.RefreshWithCtx(t.Context()) }()
+	time.Sleep(20 * time.Millisecond)
+	cancelLeader()
+	close(unblockLeader)
+
+	check.Require.ErrorIs(t, <-leaderErrCh, context.Canceled)
+	check.Require.NoError(t, <-waiterErrCh)
 }

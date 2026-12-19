@@ -165,8 +165,37 @@ func (CmdAPI) ZRemRangeByScore(key string, min, max any) CmdZRemRangeByScore {
 }
 
 // CmdZScan prepares ZSCAN.
-type CmdZScan struct{ _AnyCmd[ScanRes] }
+type CmdZScan struct {
+	key    string
+	cursor uint64
+	opts   _ScanOpts
+}
 
-func (CmdAPI) ZScan(key string, cursor uint64, options ...any) CmdZScan {
-	return CmdZScan{newAnyCmd[ScanRes]("ZSCAN", concatArgs([]any{key, cursor}, options)...)}
+func (CmdAPI) ZScan(key string, cursor uint64) CmdZScan {
+	return CmdZScan{key: key, cursor: cursor}
+}
+
+func (c CmdZScan) Match(pattern string) CmdZScan {
+	c.opts.match, c.opts.hasMatch = pattern, true
+	return c
+}
+
+func (c CmdZScan) Count(count int64) CmdZScan {
+	c.opts.count, c.opts.hasCount = count, true
+	return c
+}
+
+func (c CmdZScan) rawCmd() _Command {
+	args := make([]any, 1, 5)
+	args[0] = c.cursor
+	args = c.opts.appendTo(args)
+	return _Command{cmd: "ZSCAN", key: c.key, flags: _CmdKey, args: args}
+}
+
+func (c CmdZScan) Exec(ex Executor) ScanRes {
+	return ScanRes{_CmdReply{base: c.rawCmd().exec(baseCtx(), ex)}}
+}
+
+func (c CmdZScan) ExecWithCtx(ctx context.Context, ex Executor) ScanRes {
+	return ScanRes{_CmdReply{base: c.rawCmd().exec(ctx, ex)}}
 }

@@ -1,5 +1,7 @@
 package redix
 
+import "context"
+
 // Connection and keyspace.
 
 // CmdPing prepares PING.
@@ -121,9 +123,63 @@ func (CmdAPI) RenameNX(key, newKey string) CmdRenameNX {
 	return CmdRenameNX{newKeyStrCmd[OneRes]("RENAMENX", key, newKey)}
 }
 
-// CmdScan prepares SCAN.
-type CmdScan struct{ _AnyCmd[ScanRes] }
+type _ScanOpts struct {
+	match    string
+	count    int64
+	hasMatch bool
+	hasCount bool
+}
 
-func (CmdAPI) Scan(cursor uint64, options ...any) CmdScan {
-	return CmdScan{newAnyCmd[ScanRes]("SCAN", concatArgs([]any{cursor}, options)...)}
+func (o _ScanOpts) appendTo(args []any) []any {
+	if o.hasMatch {
+		args = append(args, "MATCH", o.match)
+	}
+	if o.hasCount {
+		args = append(args, "COUNT", o.count)
+	}
+	return args
+}
+
+// CmdScan prepares SCAN.
+type CmdScan struct {
+	cursor  uint64
+	opts    _ScanOpts
+	keyType string
+}
+
+func (CmdAPI) Scan(cursor uint64) CmdScan {
+	return CmdScan{cursor: cursor}
+}
+
+func (c CmdScan) Match(pattern string) CmdScan {
+	c.opts.match, c.opts.hasMatch = pattern, true
+	return c
+}
+
+func (c CmdScan) Count(count int64) CmdScan {
+	c.opts.count, c.opts.hasCount = count, true
+	return c
+}
+
+func (c CmdScan) Type(keyType string) CmdScan {
+	c.keyType = keyType
+	return c
+}
+
+func (c CmdScan) rawCmd() _Command {
+	args := make([]any, 1, 7)
+	args[0] = c.cursor
+	args = c.opts.appendTo(args)
+	if c.keyType != "" {
+		args = append(args, "TYPE", c.keyType)
+	}
+	return rawCommand("SCAN", args...)
+}
+
+func (c CmdScan) Exec(ex Executor) ScanRes {
+	return ScanRes{_CmdReply{base: c.rawCmd().exec(baseCtx(), ex)}}
+}
+
+func (c CmdScan) ExecWithCtx(ctx context.Context, ex Executor) ScanRes {
+	return ScanRes{_CmdReply{base: c.rawCmd().exec(ctx, ex)}}
 }

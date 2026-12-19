@@ -14,31 +14,65 @@ func (c *Cluster) Refresh() error {
 	return c.RefreshWithCtx(baseCtx())
 }
 
+type _RefreshCall struct {
+	done chan struct{}
+	err  error
+}
+
 // RefreshWithCtx is like Refresh with cancellation.
 func (c *Cluster) RefreshWithCtx(ctx context.Context) error {
 	if ctx == nil {
 		ctx = baseCtx()
 	}
-	c.mu.Lock()
-	err := c.err
-	if err == nil {
-		c.refreshing = true
-	}
-	c.mu.Unlock()
-	if err != nil {
-		return err
-	}
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		c.mu.Lock()
+		if c.err != nil {
+			err := c.err
+			c.mu.Unlock()
+			return err
+		}
+		if call := c.refreshCall; call != nil {
+			c.mu.Unlock()
+			select {
+			case <-call.done:
+				if (errors.Is(call.err, context.Canceled) || errors.Is(call.err, context.DeadlineExceeded)) && ctx.Err() == nil {
+					continue
+				}
+				return call.err
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		call := &_RefreshCall{done: make(chan struct{})}
+		c.refreshCall = call
+		c.mu.Unlock()
 
-	return c.refresh(ctx)
+		return c.runRefresh(ctx, call)
+	}
+}
+
+func (c *Cluster) runRefresh(ctx context.Context, call *_RefreshCall) error {
+	var err error
+	defer func() {
+		call.err = err
+		c.mu.Lock()
+		if c.refreshCall == call {
+			c.refreshCall = nil
+		}
+		c.mu.Unlock()
+		close(call.done)
+	}()
+	err = c.refresh(ctx)
+	return err
 }
 
 func (c *Cluster) refresh(ctx context.Context) error {
 	var failures []error
 	for _, addr := range c.refreshNodes() {
 		if err := ctx.Err(); err != nil {
-			c.mu.Lock()
-			c.refreshing = false
-			c.mu.Unlock()
 			return err
 		}
 		m, err := c.getClusterSlots(ctx, addr)
@@ -60,7 +94,6 @@ func (c *Cluster) refresh(ctx context.Context) error {
 		}
 
 		c.mu.Lock()
-		c.refreshing = false
 		if c.err != nil {
 			err := c.err
 			c.mu.Unlock()
@@ -89,11 +122,6 @@ func (c *Cluster) refresh(ctx context.Context) error {
 
 		return nil
 	}
-
-	// reset the refreshing flag
-	c.mu.Lock()
-	c.refreshing = false
-	c.mu.Unlock()
 
 	return errors.Join(append([]error{errors.New("redix: cluster all nodes failed")}, failures...)...)
 }
@@ -144,12 +172,10 @@ func (c *Cluster) requestRefresh(re *_RedirError) {
 			return
 		}
 	}
-	if !c.refreshing {
-		// refreshing is reset only once the goroutine has finished updating the
-		// mapping, so a new refresh goroutine will only be started if none is
-		// running.
-		c.refreshing = true
-		go func() { reportClusterRefreshErr(c.refresh(baseCtx())) }()
+	if c.refreshCall == nil {
+		call := &_RefreshCall{done: make(chan struct{})}
+		c.refreshCall = call
+		go func() { reportClusterRefreshErr(c.runRefresh(baseCtx(), call)) }()
 	}
 }
 

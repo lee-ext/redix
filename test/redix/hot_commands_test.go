@@ -163,12 +163,15 @@ func TestExpiryOverflow(t *testing.T) {
 	defer pool.Close()
 
 	set := Cmd.Set("k", "v").EX(maxSeconds + 1).NX()
+	getex := Cmd.GetEx("k").EXAT(maxSeconds + 1)
 	mset := Cmd.MSetEx("k", "v").EXAT(minSeconds - 1)
 	hget := Cmd.HGetEx("h", "f").EX(math.MinInt64)
 	hset := Cmd.HSetEx("h", "f", "v").EXAT(math.MaxInt64)
 
 	res := set.Exec(pool)
 	_, _, err := res.Get[string]()
+	check.Require.ErrorIs(t, err, strconv.ErrRange)
+	_, _, err = getex.Exec(pool).Get[string]()
 	check.Require.ErrorIs(t, err, strconv.ErrRange)
 	fields := hget.ExecWithCtx(t.Context(), pool)
 	_, _, err = fields.MGet[string]()
@@ -192,6 +195,7 @@ func TestExpiryOverflow(t *testing.T) {
 	check.Require.Equal(t, []any{"k", "v", "NX", "EX", int64(maxSeconds)}, recorder.args)
 	check.Require.NoError(t, mset.EXAT(minSeconds).rawCmd().Send(&recorder))
 	check.Require.Equal(t, []any{1, "k", "v", "EXAT", int64(minSeconds)}, recorder.args)
+	check.Require.NoError(t, getex.Persist().rawCmd().Send(&recorder))
 	check.Require.NoError(t, hget.Persist().rawCmd().Send(&recorder))
 	check.Require.NoError(t, hset.KeepTTL().rawCmd().Send(&recorder))
 	check.Require.ErrorIs(t, set.rawCmd().Send(&recorder), strconv.ErrRange)

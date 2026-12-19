@@ -114,8 +114,37 @@ func (c CmdGeoSearch) WithCoord() CmdGeoSearch {
 }
 
 // CmdGeoSearchStore prepares GEOSEARCHSTORE.
-type CmdGeoSearchStore struct{ _AnyCmd[OneRes] }
+type CmdGeoSearchStore struct {
+	destination string
+	source      string
+	options     []any
+	storeDist   bool
+}
 
 func (CmdAPI) GeoSearchStore(destination, source string, options ...any) CmdGeoSearchStore {
-	return CmdGeoSearchStore{newAnyCmd[OneRes]("GEOSEARCHSTORE", concatArgs([]any{destination, source}, options)...)}
+	return CmdGeoSearchStore{destination: destination, source: source, options: slices.Clone(options)}
+}
+
+// StoreDist stores items with their distance from the center as sorted set scores.
+func (c CmdGeoSearchStore) StoreDist() CmdGeoSearchStore {
+	c.storeDist = true
+	return c
+}
+
+func (c CmdGeoSearchStore) rawCmd() _Command {
+	args := make([]any, 0, len(c.options)+3)
+	args = append(args, c.destination, c.source)
+	args = append(args, c.options...)
+	if c.storeDist {
+		args = append(args, "STOREDIST")
+	}
+	return rawCommand("GEOSEARCHSTORE", args...)
+}
+
+func (c CmdGeoSearchStore) Exec(ex Executor) OneRes {
+	return OneRes{_CmdReply{base: c.rawCmd().exec(baseCtx(), ex)}}
+}
+
+func (c CmdGeoSearchStore) ExecWithCtx(ctx context.Context, ex Executor) OneRes {
+	return OneRes{_CmdReply{base: c.rawCmd().exec(ctx, ex)}}
 }

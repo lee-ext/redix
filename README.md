@@ -109,7 +109,7 @@ geoadd := cmd.GeoAdd("places", 13.361389, 38.115556, "Palermo").NX()
 xadd := cmd.XAdd("orders", "*", "name", "Ada").MaxLenApprox(1000).Limit(100)
 ```
 
-For `Set`, `MSetEx`, `HGetEx`, and `HSetEx`, only the last expiration option is sent. `EX(10).PX(5000)` sends `PX 5000`. Reversing the calls sends `EX 10`. `EXAT` takes a Unix timestamp in seconds and `PXAT` takes milliseconds.
+For `Set`, `GetEx`, `MSetEx`, `HGetEx`, and `HSetEx`, only the last expiration option is sent. `EX(10).PX(5000)` sends `PX 5000`. Reversing the calls sends `EX 10`. `EXAT` takes a Unix timestamp in seconds and `PXAT` takes milliseconds.
 
 The [`Cmd` documentation](cmd.go) lists replacements for deprecated commands.
 
@@ -479,9 +479,9 @@ Use `msg.GetField[int]("user_id")` or `msg.GetFieldJSON[Order]("payload")` to de
 
 All stateless stream commands live under `redix.Cmd.X*` (so they also work in `Pipe.Batch` and `Tx.Batch`) and expose structured decoders directly on their results:
 
-- `Cmd.XRange(key, "-", "+", "COUNT", 10).Exec(pool).Msgs()` decodes `[]StreamMsg`; `Cmd.XRead(...).Exec(pool).Batches()` decodes `[]StreamBatch`.
+- `Cmd.XRange(key, "-", "+").Count(10).Exec(pool).Msgs()` decodes `[]StreamMsg`.
 - `Cmd.XPending(key, group).Exec(pool).Summary()` decodes `StreamPending`, and `Cmd.XPending(key, group, "-", "+", 10).Exec(pool).Entries()` decodes `[]StreamPendingEntry`. [XPENDING](https://redis.io/docs/latest/commands/xpending/)
-- `Cmd.XAutoClaim(key, group, consumer, minIdleMs, "0-0").Exec(pool).AutoClaim()` decodes `StreamAutoClaim`, and adding `"JUSTID"` with `.AutoClaimIDs()` decodes `StreamAutoClaimIDs`. [XAUTOCLAIM](https://redis.io/docs/latest/commands/xautoclaim/)
+- `Cmd.XAutoClaim(key, group, consumer, minIdleMs, "0-0").Exec(pool).AutoClaim()` decodes `StreamAutoClaim`, and chaining `.JustID()` with `.AutoClaimIDs()` decodes `StreamAutoClaimIDs`. [XAUTOCLAIM](https://redis.io/docs/latest/commands/xautoclaim/)
 - `Cmd.XInfo("STREAM", key).Exec(pool).StreamInfo()`, `Cmd.XInfo("GROUPS", key).Exec(pool).Groups()`, and `Cmd.XInfo("CONSUMERS", key, group).Exec(pool).Consumers()` decode stream, group, and consumer metadata. [XINFO STREAM](https://redis.io/docs/latest/commands/xinfo-stream/) · [XINFO GROUPS](https://redis.io/docs/latest/commands/xinfo-groups/) · [XINFO CONSUMERS](https://redis.io/docs/latest/commands/xinfo-consumers/)
 
 ## Cluster
@@ -505,6 +505,10 @@ if present {
 ```
 
 `DialCluster` discovers hash slots and creates per-node pools on demand. Each `Exec(cluster)` routes independently. Use `conn.Bind(keys...)` before a manual cluster transaction or pipeline. The first command executed on an unbound cluster connection can follow `MOVED` and `ASK` redirects and retry `TRYAGAIN`. Session commands such as `WATCH` return `ASK` to the caller because the temporary connection cannot retain the session. After binding, the connection stays on that node for subsequent commands. Multi-key commands require their keys to share a hash slot. Use a common hash tag such as `{user:42}`.
+
+Keyless commands (`DBSIZE`, `FLUSHALL`, `SCRIPT LOAD`, etc.) executed directly on a `*Cluster` run on a single arbitrary node rather than broadcasting to all masters. `Iter.Scan` / `Iter.ScanWithCtx` handle `*Cluster` automatically by scanning each known master independently with a per-node cursor.
+
+> **Note:** Redis Sentinel mode is not currently planned, as Sentinel deployments have relatively limited use cases compared to standalone and Redis Cluster setups.
 
 ## Tests
 

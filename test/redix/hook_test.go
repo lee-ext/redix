@@ -164,8 +164,8 @@ func TestWithHookKeyExtraction(t *testing.T) {
 		wantKey string
 		run     func()
 	}{
-		{"XREAD", "orders", func() { Cmd.XRead("COUNT", 2, "STREAMS", "orders", "0").Exec(pool) }},
-		{"XREADGROUP", "orders", func() { Cmd.XReadGroup("g", "c", "COUNT", 1, "STREAMS", "orders", ">").Exec(pool) }},
+		{"XREAD", "orders", func() { Cmd.Raw("XREAD", "COUNT", 2, "STREAMS", "orders", "0").Exec(pool) }},
+		{"XREADGROUP", "orders", func() { Cmd.Raw("XREADGROUP", "GROUP", "g", "c", "COUNT", 1, "STREAMS", "orders", ">").Exec(pool) }},
 		{"XGROUP", "orders", func() { Cmd.XGroup("CREATE", "orders", "g", "0").Exec(pool) }},
 		{"XINFO", "orders", func() { Cmd.XInfo("STREAM", "orders").Exec(pool) }},
 		{"EVAL", "orders", func() { script.Eval("orders").Args(1).Exec(pool) }},

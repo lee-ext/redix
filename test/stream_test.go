@@ -29,7 +29,7 @@ func TestStream(t *testing.T) {
 	check.Require.NoError(t, err)
 	check.Require.True(t, len(id) > 0)
 
-	msgs, err := redix.Cmd.XRange(key, "-", "+", "COUNT", 1).ExecWithCtx(ctx, stream).Msgs()
+	msgs, err := redix.Cmd.XRange(key, "-", "+").Count(1).ExecWithCtx(ctx, stream).Msgs()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, 1, len(msgs))
 	check.Require.Equal(t, id, msgs[0].ID)

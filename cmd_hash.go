@@ -92,10 +92,49 @@ func (CmdAPI) HIncrByFloat(key, field string, amount float64) CmdHIncrByFloat {
 }
 
 // CmdHScan prepares HSCAN.
-type CmdHScan struct{ _AnyCmd[ScanRes] }
+type CmdHScan struct {
+	key      string
+	cursor   uint64
+	opts     _ScanOpts
+	noValues bool
+}
 
-func (CmdAPI) HScan(key string, cursor uint64, options ...any) CmdHScan {
-	return CmdHScan{newAnyCmd[ScanRes]("HSCAN", concatArgs([]any{key, cursor}, options)...)}
+func (CmdAPI) HScan(key string, cursor uint64) CmdHScan {
+	return CmdHScan{key: key, cursor: cursor}
+}
+
+func (c CmdHScan) Match(pattern string) CmdHScan {
+	c.opts.match, c.opts.hasMatch = pattern, true
+	return c
+}
+
+func (c CmdHScan) Count(count int64) CmdHScan {
+	c.opts.count, c.opts.hasCount = count, true
+	return c
+}
+
+// NoValues returns only field names without values (Redis 7.4+).
+func (c CmdHScan) NoValues() CmdHScan {
+	c.noValues = true
+	return c
+}
+
+func (c CmdHScan) rawCmd() _Command {
+	args := make([]any, 1, 6)
+	args[0] = c.cursor
+	args = c.opts.appendTo(args)
+	if c.noValues {
+		args = append(args, "NOVALUES")
+	}
+	return _Command{cmd: "HSCAN", key: c.key, flags: _CmdKey, args: args}
+}
+
+func (c CmdHScan) Exec(ex Executor) ScanRes {
+	return ScanRes{_CmdReply{base: c.rawCmd().exec(baseCtx(), ex)}}
+}
+
+func (c CmdHScan) ExecWithCtx(ctx context.Context, ex Executor) ScanRes {
+	return ScanRes{_CmdReply{base: c.rawCmd().exec(ctx, ex)}}
 }
 
 // CmdHExpire sets an expiration for one or more hash fields.

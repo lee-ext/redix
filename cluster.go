@@ -30,7 +30,7 @@ type Cluster struct {
 	masters     map[string]bool     // set of known active master nodes addresses, kept up-to-date
 	replicas    map[string]bool     // set of known active replica nodes addresses, kept up-to-date
 	mapping     [HashSlots][]string // hash slot number to master and replica(s) addresses, master is always at [0]
-	refreshing  bool                // indicates if there's a refresh in progress
+	refreshCall *_RefreshCall       // in-flight topology refresh, nil when idle
 	stopRefresh chan struct{}       // closed by Close to stop periodic refresh goroutine
 }
 

@@ -26,7 +26,7 @@ jobs:
           redis-version: ${{ matrix.redis }}
 
       - name: Start redis
-        run: redis-server --daemonize yes --save "" --appendonly no
+        run: redis-server --daemonize yes --save "" --appendonly no --requirepass redix-ci-pass
 
       - name: Checkout code
         uses: actions/checkout@v4
@@ -38,4 +38,7 @@ jobs:
           cache: false
 
       - name: Go Test
+        env:
+          REDIX_TEST_USERNAME: default
+          REDIX_TEST_PASSWORD: redix-ci-pass
         run: go test -race ./...

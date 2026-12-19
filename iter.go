@@ -3,6 +3,7 @@ package redix
 import (
 	"context"
 	"iter"
+	"slices"
 )
 
 // IterAPI builds iter.Seq2 iterators over Redis SCAN-family commands.
@@ -11,19 +12,21 @@ type IterAPI struct{}
 // Iter provides iter.Seq2 iterators for SCAN, HSCAN, SSCAN, and ZSCAN.
 var Iter IterAPI
 
-func scanOptions(match string, count int) []any {
-	var opts []any
+func makeScanOpts(match string, count int) _ScanOpts {
+	var o _ScanOpts
 	if match != "" {
-		opts = append(opts, "MATCH", match)
+		o.match, o.hasMatch = match, true
 	}
 	if count > 0 {
-		opts = append(opts, "COUNT", count)
+		o.count, o.hasCount = int64(count), true
 	}
-	return opts
+	return o
 }
 
 // Scan iterates over keys matching match (empty omits MATCH) with an optional
 // page size hint (<= 0 omits COUNT). Breaking early stops scanning immediately.
+// When ex is a *Cluster, Scan iterates each known master node independently
+// using a per-node cursor so keys across all shards are visited.
 func (api IterAPI) Scan(ex Executor, match string, count int) iter.Seq2[string, error] {
 	return api.ScanWithCtx(baseCtx(), ex, match, count)
 }
@@ -34,32 +37,84 @@ func (IterAPI) ScanWithCtx(ctx context.Context, ex Executor, match string, count
 		if ctx == nil {
 			ctx = baseCtx()
 		}
-		opts := scanOptions(match, count)
-		var cursor uint64
-		for {
-			if err := ctx.Err(); err != nil {
-				yield("", err)
-				return
+		opts := makeScanOpts(match, count)
+		if cluster, ok := ex.(*Cluster); ok {
+			scanCluster(ctx, cluster, opts, yield)
+			return
+		}
+		scanNode(ctx, ex, opts, yield)
+	}
+}
+
+func scanCluster(ctx context.Context, cluster *Cluster, opts _ScanOpts, yield func(string, error) bool) {
+	if cluster == nil {
+		yield("", _ErrNoConn)
+		return
+	}
+	if err := ctx.Err(); err != nil {
+		yield("", err)
+		return
+	}
+	cluster.mu.RLock()
+	err := cluster.err
+	cluster.mu.RUnlock()
+	if err != nil {
+		yield("", err)
+		return
+	}
+	addrs := cluster.getNodeAddrs(false)
+	if len(addrs) == 0 {
+		yield("", _ErrNoClusterConn)
+		return
+	}
+	slices.Sort(addrs)
+	for _, addr := range addrs {
+		if err := ctx.Err(); err != nil {
+			yield("", err)
+			return
+		}
+		if !scanClusterAddr(ctx, cluster, addr, opts, yield) {
+			return
+		}
+	}
+}
+
+func scanClusterAddr(ctx context.Context, cluster *Cluster, addr string, opts _ScanOpts, yield func(string, error) bool) bool {
+	conn, err := cluster.getNodeConn(ctx, addr, false)
+	if err != nil {
+		yield("", err)
+		return false
+	}
+	defer conn.CloseQuiet()
+	return scanNode(ctx, conn, opts, yield)
+}
+
+func scanNode(ctx context.Context, ex Executor, opts _ScanOpts, yield func(string, error) bool) bool {
+	var cursor uint64
+	for {
+		if err := ctx.Err(); err != nil {
+			yield("", err)
+			return false
+		}
+		cmd := CmdScan{cursor: cursor, opts: opts}
+		page, _, err := cmd.ExecWithCtx(ctx, ex).GetT2[uint64, Value]()
+		if err != nil {
+			yield("", err)
+			return false
+		}
+		keys, _, err := page.V1.MGet[string]()
+		if err != nil {
+			yield("", err)
+			return false
+		}
+		for _, key := range keys {
+			if !yield(key, nil) {
+				return false
 			}
-			page, _, err := Cmd.Scan(cursor, opts...).ExecWithCtx(ctx, ex).GetT2[uint64, Value]()
-			if err != nil {
-				yield("", err)
-				return
-			}
-			keys, _, err := page.V1.MGet[string]()
-			if err != nil {
-				yield("", err)
-				return
-			}
-			for _, key := range keys {
-				if !yield(key, nil) {
-					return
-				}
-			}
-			cursor = page.V0
-			if cursor == 0 {
-				return
-			}
+		}
+		cursor = page.V0
+		if cursor == 0 {
+			return true
 		}
 	}
 }
@@ -76,14 +131,15 @@ func (IterAPI) HScanWithCtx[V RedisType](ctx context.Context, ex Executor, key, 
 		if ctx == nil {
 			ctx = baseCtx()
 		}
-		opts := scanOptions(match, count)
+		opts := makeScanOpts(match, count)
 		var cursor uint64
 		for {
 			if err := ctx.Err(); err != nil {
 				yield(T2[string, V]{}, err)
 				return
 			}
-			page, _, err := Cmd.HScan(key, cursor, opts...).ExecWithCtx(ctx, ex).GetT2[uint64, Value]()
+			cmd := CmdHScan{key: key, cursor: cursor, opts: opts}
+			page, _, err := cmd.ExecWithCtx(ctx, ex).GetT2[uint64, Value]()
 			if err != nil {
 				yield(T2[string, V]{}, err)
 				return
@@ -118,14 +174,15 @@ func (IterAPI) SScanWithCtx[T RedisType](ctx context.Context, ex Executor, key, 
 		if ctx == nil {
 			ctx = baseCtx()
 		}
-		opts := scanOptions(match, count)
+		opts := makeScanOpts(match, count)
 		var cursor uint64
 		for {
 			if err := ctx.Err(); err != nil {
 				yield(*new(T), err)
 				return
 			}
-			page, _, err := Cmd.SScan(key, cursor, opts...).ExecWithCtx(ctx, ex).GetT2[uint64, Value]()
+			cmd := CmdSScan{key: key, cursor: cursor, opts: opts}
+			page, _, err := cmd.ExecWithCtx(ctx, ex).GetT2[uint64, Value]()
 			if err != nil {
 				yield(*new(T), err)
 				return
@@ -160,14 +217,15 @@ func (IterAPI) ZScanWithCtx[T RedisType](ctx context.Context, ex Executor, key, 
 		if ctx == nil {
 			ctx = baseCtx()
 		}
-		opts := scanOptions(match, count)
+		opts := makeScanOpts(match, count)
 		var cursor uint64
 		for {
 			if err := ctx.Err(); err != nil {
 				yield(T2[T, float64]{}, err)
 				return
 			}
-			page, _, err := Cmd.ZScan(key, cursor, opts...).ExecWithCtx(ctx, ex).GetT2[uint64, Value]()
+			cmd := CmdZScan{key: key, cursor: cursor, opts: opts}
+			page, _, err := cmd.ExecWithCtx(ctx, ex).GetT2[uint64, Value]()
 			if err != nil {
 				yield(T2[T, float64]{}, err)
 				return

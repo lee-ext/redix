@@ -1,5 +1,7 @@
 package redix
 
+import "context"
+
 // Sets.
 
 // CmdSAdd prepares SADD.
@@ -87,8 +89,37 @@ func (CmdAPI) SUnion(keys ...string) CmdSUnion {
 }
 
 // CmdSScan prepares SSCAN.
-type CmdSScan struct{ _AnyCmd[ScanRes] }
+type CmdSScan struct {
+	key    string
+	cursor uint64
+	opts   _ScanOpts
+}
 
-func (CmdAPI) SScan(key string, cursor uint64, options ...any) CmdSScan {
-	return CmdSScan{newAnyCmd[ScanRes]("SSCAN", concatArgs([]any{key, cursor}, options)...)}
+func (CmdAPI) SScan(key string, cursor uint64) CmdSScan {
+	return CmdSScan{key: key, cursor: cursor}
+}
+
+func (c CmdSScan) Match(pattern string) CmdSScan {
+	c.opts.match, c.opts.hasMatch = pattern, true
+	return c
+}
+
+func (c CmdSScan) Count(count int64) CmdSScan {
+	c.opts.count, c.opts.hasCount = count, true
+	return c
+}
+
+func (c CmdSScan) rawCmd() _Command {
+	args := make([]any, 1, 5)
+	args[0] = c.cursor
+	args = c.opts.appendTo(args)
+	return _Command{cmd: "SSCAN", key: c.key, flags: _CmdKey, args: args}
+}
+
+func (c CmdSScan) Exec(ex Executor) ScanRes {
+	return ScanRes{_CmdReply{base: c.rawCmd().exec(baseCtx(), ex)}}
+}
+
+func (c CmdSScan) ExecWithCtx(ctx context.Context, ex Executor) ScanRes {
+	return ScanRes{_CmdReply{base: c.rawCmd().exec(ctx, ex)}}
 }
