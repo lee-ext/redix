@@ -207,17 +207,51 @@ func (r BaseRes) GetJSON[T any](opts ...json.Options) (T, bool, error) {
 }
 
 // GetStruct decodes a RESP3 map, array, or set (such as HGETALL or a Lua
-// script returning {map = ...} after redis.setresp(3)) into T using `json`
-// struct tags for field mapping. A null reply returns (zero, false, nil).
+// script returning {map = ...}) into T using `json` struct tags for field
+// mapping. A null reply returns (zero, false, nil).
+//
+// Redis stores scalars as strings, so GetStruct parses values by the target
+// field type: numeric fields accept numeric strings and RESP3 numbers, and bool
+// fields accept RESP3 booleans and strings understood by strconv.ParseBool
+// ("true", "false", "1", "0", ...).
+//
+// Decode a hash:
+//
+//	type User struct {
+//	    Name  string  `json:"name"`
+//	    Age   int     `json:"age"`
+//	    Score float64 `json:"score"`
+//	    VIP   bool    `json:"vip"`
+//	}
+//
+//	redix.Cmd.HSet("user:1", "name", "Lee", "age", 20, "score", 99.5, "vip", true).Exec(pool)
+//	user, ok, err := redix.Cmd.HGetAll("user:1").Exec(pool).GetStruct[User]()
+//
+// Decode a nested Lua result. Wrap objects in {map = ...} and pass numbers and
+// booleans through tostring: Redis truncates Lua floats to integers and turns
+// false into null, which a *bool field reads as absent. An empty Lua table
+// decodes as an empty slice:
+//
+//	script := redix.Script.Lua(`
+//	return {map = {
+//	    name  = "Lee",
+//	    score = tostring(99.5),
+//	    vip   = tostring(true),
+//	    tags  = {},
+//	    info  = {map = {age = tostring(20), level = tostring(10)}},
+//	}}
+//	`)
+//	profile, ok, err := script.EvalSHA().Fallback().Exec(pool).GetStruct[Profile]()
+//
+// Call redis.setresp(3) only when redis.call results such as HGETALL must
+// arrive in the script as maps. Decode a list of rows with GetStruct[[]Row]()
+// when the script returns {{map = ...}, {map = ...}}.
 //
 // Pitfalls:
 //   - Requires RESP3; calling GetStruct on a RESP2 connection returns an error.
-//   - Numeric fields accept both string-valued hashes (HGETALL) and typed RESP3
-//     numbers (int64/float64/bignum) without losing int64/uint64 precision.
-//     When decoding into any or map[string]any, numbers therefore arrive as
-//     string.
-//   - Boolean fields require RESP3 booleans; string values like "true" from a
-//     Redis hash do not decode into bool.
+//   - Numbers and booleans are carried as strings, so they arrive as string
+//     when decoding into any or map[string]any. Numeric strings keep full
+//     int64/uint64 precision.
 //   - Struct field matching is case-sensitive.
 //
 // This API is experimental.
@@ -397,114 +431,193 @@ func (v Value) GetStruct[T any]() (T, bool, error) {
 	if kind != KindMap && kind != KindArray && kind != KindSet {
 		return result, false, v.convErr(kind, "struct")
 	}
-	buf, err := appendValueJSON(make([]byte, 0, len(v.raw)), v, 0)
-	if err != nil {
+	enc := _StructEncoders.Get().(*_StructEncoder)
+	defer enc.release()
+	if err := enc.appendValue(v, 0); err != nil {
 		return result, false, err
 	}
-	if err := json.Unmarshal(buf, &result, json.StringifyNumbers(true)); err != nil {
+	if err := json.Unmarshal(enc.buf, &result, _StructDecodeOpts); err != nil {
 		return *new(T), false, fmt.Errorf("redix: decode struct: %w", err)
 	}
 	return result, true, nil
 }
 
-func appendValueJSON(dst []byte, v Value, depth int) ([]byte, error) {
+const (
+	_MaxPooledStructBuf    = 64 * 1024
+	_MaxPooledStructLevels = 32
+)
+
+// Redis stores scalars as strings, so GetStruct encodes RESP3 numbers and
+// booleans as JSON strings and parses them by target type.
+var _StructDecodeOpts = json.JoinOptions(
+	json.StringifyNumbers(true),
+	json.WithUnmarshalers(json.UnmarshalFromFunc(unmarshalStructBool)),
+)
+
+// unmarshalStructBool accepts JSON booleans and strings understood by
+// strconv.ParseBool, such as "true", "false", "1", and "0".
+func unmarshalStructBool(dec *jsontext.Decoder, v *bool) error {
+	tok, err := dec.ReadToken()
+	if err != nil {
+		return err
+	}
+	switch tok.Kind() {
+	case 't', 'f':
+		*v = tok.Bool()
+	case '"':
+		b, err := strconv.ParseBool(tok.String())
+		if err != nil {
+			return fmt.Errorf("redix: invalid bool %q", tok.String())
+		}
+		*v = b
+	case 'n':
+		// Null leaves the field unchanged, as for other types.
+	default:
+		return fmt.Errorf("redix: cannot decode JSON %v into bool", tok.Kind())
+	}
+	return nil
+}
+
+// _StructEncoder rewrites a RESP3 reply as JSON. It reuses one output buffer
+// and one offset slice per nesting level across calls.
+type _StructEncoder struct {
+	buf     []byte
+	offsets [][]uint32
+}
+
+var _StructEncoders = sync.Pool{New: func() any { return new(_StructEncoder) }}
+
+func (e *_StructEncoder) release() {
+	if cap(e.buf) > _MaxPooledStructBuf {
+		e.buf = nil
+	} else {
+		e.buf = e.buf[:0]
+	}
+	if len(e.offsets) > _MaxPooledStructLevels {
+		e.offsets = e.offsets[:_MaxPooledStructLevels]
+	}
+	for i, offsets := range e.offsets {
+		if cap(offsets) > _MaxPooledOffsets {
+			e.offsets[i] = nil
+		}
+	}
+	_StructEncoders.Put(e)
+}
+
+// index borrows the offset slice for depth. Nested calls use deeper slots, so
+// the returned view stays valid until the caller's loop finishes.
+func (e *_StructEncoder) index(v Value, kind ValueKind, depth int) (_ArrayView, error) {
+	if v.arrayOffsets != nil {
+		return v.indexItems(kind)
+	}
+	for len(e.offsets) <= depth {
+		e.offsets = append(e.offsets, nil)
+	}
+	items, err := v.indexItemsInto(kind, e.offsets[depth])
+	e.offsets[depth] = items.offsets
+	return items, err
+}
+
+// appendQuotedNumber writes a RESP3 number as a quoted JSON number. The
+// server's decimal text is kept as-is, so no precision is lost.
+func (e *_StructEncoder) appendQuotedNumber(payload []byte) {
+	e.buf = append(e.buf, '"')
+	e.buf = append(e.buf, payload...)
+	e.buf = append(e.buf, '"')
+}
+
+func (e *_StructEncoder) appendValue(v Value, depth int) error {
 	if depth > _MaxRESPDepth {
-		return nil, _ProtocolError("reply nesting is too deep")
+		return _ProtocolError("reply nesting is too deep")
 	}
 	v, err := v.withoutAttributes()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	kind := v.Kind()
 	switch kind {
 	case KindNull:
-		return append(dst, "null"...), nil
+		e.buf = append(e.buf, "null"...)
 	case KindBool:
 		b, err := v.toBool()
 		if err != nil {
-			return nil, err
+			return err
 		}
-		return strconv.AppendBool(dst, b), nil
-	case KindInt64:
-		n, err := v.toInt64()
-		if err != nil {
-			return nil, err
-		}
-		dst = append(dst, '"')
-		dst = strconv.AppendInt(dst, n, 10)
-		return append(dst, '"'), nil
-	case KindFloat64:
-		f, err := v.toFloat64()
-		if err != nil {
-			return nil, err
-		}
-		if math.IsNaN(f) || math.IsInf(f, 0) {
-			return nil, fmt.Errorf("redix: cannot encode %v as JSON number", f)
-		}
-		dst = append(dst, '"')
-		dst = strconv.AppendFloat(dst, f, 'g', -1, 64)
-		return append(dst, '"'), nil
-	case KindBigNum:
+		e.buf = append(e.buf, '"')
+		e.buf = strconv.AppendBool(e.buf, b)
+		e.buf = append(e.buf, '"')
+	case KindInt64, KindBigNum:
 		payload, err := v.payload(kind)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		dst = append(dst, '"')
-		dst = append(dst, payload...)
-		return append(dst, '"'), nil
+		e.appendQuotedNumber(payload)
+	case KindFloat64:
+		payload, err := v.payload(kind)
+		if err != nil {
+			return err
+		}
+		f, err := strconv.ParseFloat(stringView(payload), 64)
+		if err != nil {
+			return err
+		}
+		if math.IsNaN(f) || math.IsInf(f, 0) {
+			return fmt.Errorf("redix: cannot encode %v as JSON number", f)
+		}
+		e.appendQuotedNumber(payload)
 	case KindSimpleStr, KindBulkStr, KindVerbatimStr:
 		b, err := v.toBytesView()
 		if err != nil {
-			return nil, err
+			return err
 		}
-		return jsontext.AppendQuote(dst, b)
+		e.buf, err = jsontext.AppendQuote(e.buf, b)
+		return err
 	case KindArray, KindSet:
-		items, err := v.indexItems(kind)
+		items, err := e.index(v, kind, depth)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		dst = append(dst, '[')
+		e.buf = append(e.buf, '[')
 		for i := range items.Len() {
 			if i > 0 {
-				dst = append(dst, ',')
+				e.buf = append(e.buf, ',')
 			}
-			dst, err = appendValueJSON(dst, items.at(i), depth+1)
-			if err != nil {
-				return nil, err
+			if err := e.appendValue(items.at(i), depth+1); err != nil {
+				return err
 			}
 		}
-		return append(dst, ']'), nil
+		e.buf = append(e.buf, ']')
 	case KindMap:
-		items, err := v.indexItems(kind)
+		items, err := e.index(v, kind, depth)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if items.Len()%2 != 0 {
-			return nil, _ProtocolError("RESP map has an unmatched key")
+			return _ProtocolError("RESP map has an unmatched key")
 		}
-		dst = append(dst, '{')
+		e.buf = append(e.buf, '{')
 		for i := 0; i < items.Len(); i += 2 {
 			if i > 0 {
-				dst = append(dst, ',')
+				e.buf = append(e.buf, ',')
 			}
-			key, err := items.at(i).toString()
+			// Quote the key straight from the reply bytes without a string copy.
+			key, err := items.at(i).toBytesView()
 			if err != nil {
-				return nil, fmt.Errorf("redix: map key %d: %w", i/2, err)
+				return fmt.Errorf("redix: map key %d: %w", i/2, err)
 			}
-			dst, err = jsontext.AppendQuote(dst, key)
-			if err != nil {
-				return nil, err
+			if e.buf, err = jsontext.AppendQuote(e.buf, key); err != nil {
+				return err
 			}
-			dst = append(dst, ':')
-			dst, err = appendValueJSON(dst, items.at(i+1), depth+1)
-			if err != nil {
-				return nil, err
+			e.buf = append(e.buf, ':')
+			if err := e.appendValue(items.at(i+1), depth+1); err != nil {
+				return err
 			}
 		}
-		return append(dst, '}'), nil
+		e.buf = append(e.buf, '}')
 	default:
-		return nil, v.convErr(kind, "struct")
+		return v.convErr(kind, "struct")
 	}
+	return nil
 }
 
 // MGetJSON decodes an array of JSON text values into []T using encoding/json/v2.

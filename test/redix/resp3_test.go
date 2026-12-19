@@ -288,6 +288,19 @@ func TestRESP3GetStructEdgeCases(t *testing.T) {
 	check.Require.True(t, present)
 	check.Require.Equal(t, []string{"a", "b"}, tags)
 
+	// RESP3 booleans decode into bool, and arrive as strings in map[string]any.
+	boolRes := newBaseRes(readRESP3(bufio.NewReader(strings.NewReader("%2\r\n+t\r\n#t\r\n+f\r\n#f\r\n"))))
+	flags, _, err := boolRes.GetStruct[struct {
+		T bool `json:"t"`
+		F bool `json:"f"`
+	}]()
+	check.Require.NoError(t, err)
+	check.Require.True(t, flags.T)
+	check.Require.False(t, flags.F)
+	anyMap, _, err := boolRes.GetStruct[map[string]any]()
+	check.Require.NoError(t, err)
+	check.Require.Equal(t, map[string]any{"t": "true", "f": "false"}, anyMap)
+
 	// Null returns present=false.
 	nullRes := newBaseRes(readRESP3(bufio.NewReader(strings.NewReader("_\r\n"))))
 	_, present, err = nullRes.GetStruct[map[string]any]()

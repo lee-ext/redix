@@ -177,18 +177,52 @@ return nil
 	check.Require.False(t, present)
 	check.Require.Equal(t, user{}, zero)
 
-	// HGETALL returns string-encoded numbers in RESP3 maps; GetStruct decodes them directly.
+	// Without redis.setresp(3), Lua true arrives as 1 and false as null; both
+	// still decode into bool. tostring(true) yields "true".
+	type flags struct {
+		A bool  `json:"a"`
+		B bool  `json:"b"`
+		C bool  `json:"c"`
+		D *bool `json:"d"`
+	}
+	boolScript := redix.Script.Lua(`return {map = {a = true, b = false, c = tostring(true), d = "0"}}`)
+	fl, present, err := boolScript.Eval().Exec(pool3).GetStruct[flags]()
+	check.Require.NoError(t, err)
+	check.Require.True(t, present)
+	check.Require.True(t, fl.A)
+	check.Require.False(t, fl.B)
+	check.Require.True(t, fl.C)
+	check.Require.NotNil(t, fl.D)
+	check.Require.False(t, *fl.D)
+
+	// HGETALL returns strings; GetStruct parses numbers and booleans by field type.
 	hashKey := integrationKey("struct_hash")
 	t.Cleanup(func() { check.Require.NoError(t, redix.Cmd.Del(hashKey).Exec(pool3).Err()) })
-	check.Require.NoError(t, redix.Cmd.HSet(hashKey, "name", "Lee", "score", "99.5").Exec(pool3).Err())
+	check.Require.NoError(t, redix.Cmd.HSet(hashKey, "name", "Lee", "score", "99.5", "vip", true, "admin", "0").Exec(pool3).Err())
 	type hashUser struct {
 		Name  string  `json:"name"`
 		Score float64 `json:"score"`
+		VIP   bool    `json:"vip"`
+		Admin bool    `json:"admin"`
 	}
 	hGot, present, err := redix.Cmd.HGetAll(hashKey).Exec(pool3).GetStruct[hashUser]()
 	check.Require.NoError(t, err)
 	check.Require.True(t, present)
-	check.Require.Equal(t, hashUser{Name: "Lee", Score: 99.5}, hGot)
+	check.Require.Equal(t, hashUser{Name: "Lee", Score: 99.5, VIP: true}, hGot)
+
+	// A string field keeps the literal text, and invalid bools are rejected.
+	type raw struct {
+		VIP  string `json:"vip"`
+		Name bool   `json:"name"`
+	}
+	_, _, err = redix.Cmd.HGetAll(hashKey).Exec(pool3).GetStruct[raw]()
+	check.Require.ErrorContains(t, err, `invalid bool "Lee"`)
+	type vipOnly struct {
+		VIP string `json:"vip"`
+	}
+	vGot, _, err := redix.Cmd.HGetAll(hashKey).Exec(pool3).GetStruct[vipOnly]()
+	check.Require.NoError(t, err)
+	check.Require.Equal(t, "1", vGot.VIP)
 
 	pool2 := integrationPool(t, redix.RESP2)
 	_, _, err = mapScript.Eval().Exec(pool2).GetStruct[user]()
