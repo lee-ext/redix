@@ -76,7 +76,7 @@ opts := []redix.Option{
 pool, err := redix.DialPool("127.0.0.1:6379", opts...)
 ```
 
-The limit counts idle and borrowed connections **per node**. With `wait=false`, a full pool returns `redix.ErrPoolExhausted`. With `wait=true`, use a context deadline when borrowing or executing commands. Pass `redix.WithPoolWaitTime(d)` to `DialCluster` to bound each node acquisition, including background refreshes. For blocking reads and subscriptions, use a separate pool with a read timeout that accommodates the expected wait.
+The limit counts idle and borrowed connections **per node**. With `WithWait(false)` (the default), a full pool returns `redix.ErrPoolExhausted`. With `WithWait(true)`, use a context deadline when borrowing or executing commands. Pass `redix.WithPoolWaitTime(d)` to `DialCluster` to bound each node acquisition, including background refreshes. For blocking reads and subscriptions, use a separate pool with a read timeout that accommodates the expected wait.
 
 Additional pool and cluster options include `WithNetwork`, `WithBufferSize`, `WithRefreshInterval`, `WithMaxConnLifetime`, `WithTestOnBorrow`, `WithCreatePool`, `WithLayoutRefresh`, `WithDialFunc`, `WithDatabase`, `WithClientName`, and `WithTLSHandshakeTimeout`.
 

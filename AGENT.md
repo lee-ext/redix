@@ -21,7 +21,7 @@
 - Use `redix.Pipe.Batch(cmds...).Exec(pool)` (or `ExecWithCtx`) to run a pipeline and collect `[]BaseRes`, or `.Send(conn)` to stream replies on a borrowed connection.
 - Create a Lua script with `script := redix.Script.Lua(source)`. Use `script.Eval(keys...).Args(args...)` for EVAL, `script.Load()` for SCRIPT LOAD, and `script.EvalSHA(keys...).Args(args...)` for EVALSHA. Each supports `Exec(pool)`, `redix.Pipe.Batch`, and `redix.Tx.Batch`. For direct execution, `script.EvalSHA(keys...).Args(args...).Fallback().Exec(pool)` retries with EVAL once on NOSCRIPT.
 - A cluster connection selects a node on first use. Call `conn.Bind(keys...)` before a pipeline or manual transaction when the keys determine the node. `Tx.Batch` selects a node from the queued commands. All transaction keys must share a slot.
-- Debug events and cleanup/background errors use per-client `WithLogger` / `WithErrHandler` (defaulting to `slog.Default()`). Check `debugLogger(ctx)` before building fields and omit command data and credentials. Never report errors already returned to the caller.
+- Debug events and cleanup/background errors use per-client `WithLogger` / `WithErrHandler` (defaulting to `slog.Default()`). Check `_ClientLog.debugLogger(ctx)` before building fields and omit command data and credentials. Never report errors already returned to the caller.
 
 ## Pub/Sub and Streams
 

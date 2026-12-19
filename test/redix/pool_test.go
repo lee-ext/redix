@@ -1050,6 +1050,32 @@ func TestDialPoolLimitWait(t *testing.T) {
 	})
 }
 
+func TestSentinelErrors(t *testing.T) {
+	// Closed Pool, closed borrowed Conn, and closed Cluster all wrap ErrClosed.
+	p, err := DialPool("", WithProtocol(RESP2), dialTestConn("", io.Discard))
+	check.Require.NoError(t, err)
+	conn, err := p.GetConn()
+	check.Require.NoError(t, err)
+	check.Require.NoError(t, conn.Close())
+	check.Require.ErrorIs(t, Cmd.Ping().Exec(conn).Err(), ErrClosed)
+
+	check.Require.NoError(t, p.Close())
+	_, err = p.GetConn()
+	check.Require.ErrorIs(t, err, ErrClosed)
+	check.Require.ErrorIs(t, Cmd.Ping().Exec(p).Err(), ErrClosed)
+
+	c := &Cluster{}
+	check.Require.NoError(t, c.Close())
+	_, err = c.GetConn()
+	check.Require.ErrorIs(t, err, ErrClosed)
+	check.Require.ErrorIs(t, c.Refresh(), ErrClosed)
+
+	// Nil executor and unmapped cluster slot sentinels.
+	check.Require.ErrorIs(t, Cmd.Ping().Exec(nil).Err(), ErrNoConn)
+	_, _, err = (&Cluster{}).getConnForSlot(baseCtx(), 0, false)
+	check.Require.ErrorIs(t, err, ErrNoNodeForSlot)
+}
+
 func startGoroutines(p *Pool, cmd string, args ...any) chan error {
 	errs := make(chan error, _TestGoRoutines)
 	for i := 0; i < cap(errs); i++ {
