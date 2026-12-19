@@ -287,12 +287,12 @@ func (r BaseRes) GetJSON[T any](opts ...json.Options) (T, bool, error) {
 //
 // This API is experimental.
 func (r BaseRes) GetStruct[T any]() (T, bool, error) {
-	if r.proto == RESP2 {
-		return *new(T), false, _ErrStructRequiresRESP3
-	}
 	reply, err := r.reply()
 	if err != nil {
 		return *new(T), false, err
+	}
+	if r.proto != RESP3 {
+		return *new(T), false, _ErrStructRequiresRESP3
 	}
 	return reply.GetStruct[T]()
 }

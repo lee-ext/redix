@@ -281,15 +281,21 @@ func TestRESP3Malformed(t *testing.T) {
 }
 
 func TestRESP3GetStructEdgeCases(t *testing.T) {
+	resp3Res := func(wire string) BaseRes {
+		res := newBaseRes(readRESP3(bufio.NewReader(strings.NewReader(wire))))
+		res.proto = RESP3
+		return res
+	}
+
 	// Set decodes into a slice.
-	setRes := newBaseRes(readRESP3(bufio.NewReader(strings.NewReader("~2\r\n+a\r\n+b\r\n"))))
+	setRes := resp3Res("~2\r\n+a\r\n+b\r\n")
 	tags, present, err := setRes.GetStruct[[]string]()
 	check.Require.NoError(t, err)
 	check.Require.True(t, present)
 	check.Require.Equal(t, []string{"a", "b"}, tags)
 
 	// RESP3 booleans decode into bool, and arrive as strings in map[string]any.
-	boolRes := newBaseRes(readRESP3(bufio.NewReader(strings.NewReader("%2\r\n+t\r\n#t\r\n+f\r\n#f\r\n"))))
+	boolRes := resp3Res("%2\r\n+t\r\n#t\r\n+f\r\n#f\r\n")
 	flags, _, err := boolRes.GetStruct[struct {
 		T bool `json:"t"`
 		F bool `json:"f"`
@@ -302,23 +308,26 @@ func TestRESP3GetStructEdgeCases(t *testing.T) {
 	check.Require.Equal(t, map[string]any{"t": "true", "f": "false"}, anyMap)
 
 	// Null returns present=false.
-	nullRes := newBaseRes(readRESP3(bufio.NewReader(strings.NewReader("_\r\n"))))
+	nullRes := resp3Res("_\r\n")
 	_, present, err = nullRes.GetStruct[map[string]any]()
 	check.Require.NoError(t, err)
 	check.Require.False(t, present)
 
 	// Scalar is rejected.
-	scalarRes := newBaseRes(readRESP3(bufio.NewReader(strings.NewReader("+OK\r\n"))))
+	scalarRes := resp3Res("+OK\r\n")
 	_, _, err = scalarRes.GetStruct[string]()
 	check.Require.ErrorContains(t, err, "cannot convert")
 
 	// NaN float is rejected as invalid JSON number.
-	nanRes := newBaseRes(readRESP3(bufio.NewReader(strings.NewReader("%1\r\n+x\r\n,nan\r\n"))))
+	nanRes := resp3Res("%1\r\n+x\r\n,nan\r\n")
 	_, _, err = nanRes.GetStruct[map[string]float64]()
 	check.Require.ErrorContains(t, err, "JSON number")
 
-	// RESP2-flagged BaseRes is rejected.
-	resp2Res := newBaseRes(readRESP3(bufio.NewReader(strings.NewReader("%0\r\n"))))
+	// Non-RESP3 (RESP2 or unknown protocol) BaseRes is rejected.
+	unknownRes := newBaseRes(readRESP3(bufio.NewReader(strings.NewReader("%0\r\n"))))
+	_, _, err = unknownRes.GetStruct[map[string]any]()
+	check.Require.ErrorIs(t, err, _ErrStructRequiresRESP3)
+	resp2Res := unknownRes
 	resp2Res.proto = RESP2
 	_, _, err = resp2Res.GetStruct[map[string]any]()
 	check.Require.ErrorIs(t, err, _ErrStructRequiresRESP3)
