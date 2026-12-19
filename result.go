@@ -226,7 +226,9 @@ func (r BaseRes) Get[T RedisType]() (T, bool, error) {
 //     table decodes as an empty slice and no JSON encoding runs on the server.
 //   - Return cjson.null (or omit the field) for an empty list; Go decodes it as
 //     a nil slice.
-//   - For a top-level list, return (#rows > 0) and cjson.encode(rows) or "[]".
+//   - Only when the whole reply is a list, return
+//     (#rows > 0) and cjson.encode(rows) or "[]". Do not use this for a nested
+//     field: the outer cjson.encode would quote "[]" as a JSON string.
 func (r BaseRes) GetJSON[T any](opts ...json.Options) (T, bool, error) {
 	reply, err := r.reply()
 	if err != nil {
