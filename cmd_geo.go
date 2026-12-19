@@ -73,18 +73,127 @@ func (CmdAPI) GeoHash(key string, members ...any) CmdGeoHash {
 	return CmdGeoHash{newAnyCmd[MGetRes]("GEOHASH", concatArgs([]any{key}, members)...)}
 }
 
-// CmdGeoSearch prepares GEOSEARCH.
-type CmdGeoSearch struct {
-	key     string
-	options []any
+type _GeoSearchOpts struct {
+	fromKind   uint8 // 1=member, 2=lonlat
+	member     string
+	lon, lat   float64
+	byKind     uint8 // 1=radius, 2=box
+	dim1, dim2 float64
+	unit       string
+	order      string
+	count      int64
+	hasCount   bool
+	countAny   bool
 }
 
-func (CmdAPI) GeoSearch(key string, options ...any) CmdGeoSearch {
-	return CmdGeoSearch{key: key, options: slices.Clone(options)}
+func (o _GeoSearchOpts) appendTo(args []any) []any {
+	switch o.fromKind {
+	case 1:
+		args = append(args, "FROMMEMBER", o.member)
+	case 2:
+		args = append(args, "FROMLONLAT", o.lon, o.lat)
+	}
+	switch o.byKind {
+	case 1:
+		args = append(args, "BYRADIUS", o.dim1, o.unit)
+	case 2:
+		args = append(args, "BYBOX", o.dim1, o.dim2, o.unit)
+	}
+	if o.order != "" {
+		args = append(args, o.order)
+	}
+	if o.hasCount {
+		args = append(args, "COUNT", o.count)
+		if o.countAny {
+			args = append(args, "ANY")
+		}
+	}
+	return args
+}
+
+// CmdGeoSearch prepares GEOSEARCH. Each option returns a copy.
+type CmdGeoSearch struct {
+	key       string
+	opts      _GeoSearchOpts
+	withCoord bool
+	withDist  bool
+	withHash  bool
+}
+
+func (CmdAPI) GeoSearch(key string) CmdGeoSearch {
+	return CmdGeoSearch{key: key}
+}
+
+func (c CmdGeoSearch) FromMember(member string) CmdGeoSearch {
+	c.opts.fromKind, c.opts.member = 1, member
+	return c
+}
+
+func (c CmdGeoSearch) FromLonLat(lon, lat float64) CmdGeoSearch {
+	c.opts.fromKind, c.opts.lon, c.opts.lat = 2, lon, lat
+	return c
+}
+
+func (c CmdGeoSearch) ByRadius(radius float64, unit string) CmdGeoSearch {
+	c.opts.byKind, c.opts.dim1, c.opts.unit = 1, radius, unit
+	return c
+}
+
+func (c CmdGeoSearch) ByBox(width, height float64, unit string) CmdGeoSearch {
+	c.opts.byKind, c.opts.dim1, c.opts.dim2, c.opts.unit = 2, width, height, unit
+	return c
+}
+
+func (c CmdGeoSearch) Asc() CmdGeoSearch {
+	c.opts.order = "ASC"
+	return c
+}
+
+func (c CmdGeoSearch) Desc() CmdGeoSearch {
+	c.opts.order = "DESC"
+	return c
+}
+
+func (c CmdGeoSearch) Count(count int64) CmdGeoSearch {
+	c.opts.count, c.opts.hasCount, c.opts.countAny = count, true, false
+	return c
+}
+
+func (c CmdGeoSearch) CountAny(count int64) CmdGeoSearch {
+	c.opts.count, c.opts.hasCount, c.opts.countAny = count, true, true
+	return c
+}
+
+// WithCoord includes the longitude and latitude.
+func (c CmdGeoSearch) WithCoord() CmdGeoSearch {
+	c.withCoord = true
+	return c
+}
+
+// WithDist includes the distance from the search center.
+func (c CmdGeoSearch) WithDist() CmdGeoSearch {
+	c.withDist = true
+	return c
+}
+
+// WithHash includes the raw geohash score.
+func (c CmdGeoSearch) WithHash() CmdGeoSearch {
+	c.withHash = true
+	return c
 }
 
 func (c CmdGeoSearch) rawCmd() _Command {
-	return _Command{cmd: "GEOSEARCH", args: concatArgs([]any{c.key}, c.options)}
+	args := c.opts.appendTo(make([]any, 0, 14))
+	if c.withCoord {
+		args = append(args, "WITHCOORD")
+	}
+	if c.withDist {
+		args = append(args, "WITHDIST")
+	}
+	if c.withHash {
+		args = append(args, "WITHHASH")
+	}
+	return _Command{cmd: "GEOSEARCH", key: c.key, flags: _CmdKey, args: args}
 }
 
 func (c CmdGeoSearch) Exec(ex Executor) GeoSearchRes {
@@ -95,34 +204,56 @@ func (c CmdGeoSearch) ExecWithCtx(ctx context.Context, ex Executor) GeoSearchRes
 	return GeoSearchRes{_CmdReply{base: c.rawCmd().exec(ctx, ex)}}
 }
 
-// WithDist includes the distance from the search center.
-func (c CmdGeoSearch) WithDist() CmdGeoSearch {
-	c.options = slices.Concat(c.options, []any{"WITHDIST"})
-	return c
-}
-
-// WithHash includes the raw geohash score.
-func (c CmdGeoSearch) WithHash() CmdGeoSearch {
-	c.options = slices.Concat(c.options, []any{"WITHHASH"})
-	return c
-}
-
-// WithCoord includes the longitude and latitude.
-func (c CmdGeoSearch) WithCoord() CmdGeoSearch {
-	c.options = slices.Concat(c.options, []any{"WITHCOORD"})
-	return c
-}
-
-// CmdGeoSearchStore prepares GEOSEARCHSTORE.
+// CmdGeoSearchStore prepares GEOSEARCHSTORE. Each option returns a copy.
 type CmdGeoSearchStore struct {
 	destination string
 	source      string
-	options     []any
+	opts        _GeoSearchOpts
 	storeDist   bool
 }
 
-func (CmdAPI) GeoSearchStore(destination, source string, options ...any) CmdGeoSearchStore {
-	return CmdGeoSearchStore{destination: destination, source: source, options: slices.Clone(options)}
+func (CmdAPI) GeoSearchStore(destination, source string) CmdGeoSearchStore {
+	return CmdGeoSearchStore{destination: destination, source: source}
+}
+
+func (c CmdGeoSearchStore) FromMember(member string) CmdGeoSearchStore {
+	c.opts.fromKind, c.opts.member = 1, member
+	return c
+}
+
+func (c CmdGeoSearchStore) FromLonLat(lon, lat float64) CmdGeoSearchStore {
+	c.opts.fromKind, c.opts.lon, c.opts.lat = 2, lon, lat
+	return c
+}
+
+func (c CmdGeoSearchStore) ByRadius(radius float64, unit string) CmdGeoSearchStore {
+	c.opts.byKind, c.opts.dim1, c.opts.unit = 1, radius, unit
+	return c
+}
+
+func (c CmdGeoSearchStore) ByBox(width, height float64, unit string) CmdGeoSearchStore {
+	c.opts.byKind, c.opts.dim1, c.opts.dim2, c.opts.unit = 2, width, height, unit
+	return c
+}
+
+func (c CmdGeoSearchStore) Asc() CmdGeoSearchStore {
+	c.opts.order = "ASC"
+	return c
+}
+
+func (c CmdGeoSearchStore) Desc() CmdGeoSearchStore {
+	c.opts.order = "DESC"
+	return c
+}
+
+func (c CmdGeoSearchStore) Count(count int64) CmdGeoSearchStore {
+	c.opts.count, c.opts.hasCount, c.opts.countAny = count, true, false
+	return c
+}
+
+func (c CmdGeoSearchStore) CountAny(count int64) CmdGeoSearchStore {
+	c.opts.count, c.opts.hasCount, c.opts.countAny = count, true, true
+	return c
 }
 
 // StoreDist stores items with their distance from the center as sorted set scores.
@@ -132,9 +263,9 @@ func (c CmdGeoSearchStore) StoreDist() CmdGeoSearchStore {
 }
 
 func (c CmdGeoSearchStore) rawCmd() _Command {
-	args := make([]any, 0, len(c.options)+3)
-	args = append(args, c.destination, c.source)
-	args = append(args, c.options...)
+	args := make([]any, 2, 14)
+	args[0], args[1] = c.destination, c.source
+	args = c.opts.appendTo(args)
 	if c.storeDist {
 		args = append(args, "STOREDIST")
 	}

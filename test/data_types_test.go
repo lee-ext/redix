@@ -219,7 +219,7 @@ func testDataTypes(t *testing.T, protocol redix.Protocol) {
 		check.Require.InDelta(t, palermoLat, positions[0].Lat, 0.00001)
 		check.Require.Zero(t, positions[1])
 
-		search := redix.Cmd.GeoSearch(key, "FROMMEMBER", "Palermo", "BYRADIUS", 200, "km", "ASC").WithDist()
+		search := redix.Cmd.GeoSearch(key).FromMember("Palermo").ByRadius(200, "km").Asc().WithDist()
 		searchRes := search.Exec(conn)
 		distances, err := searchRes.GetMap[string, float64]()
 		check.Require.NoError(t, err)

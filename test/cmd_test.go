@@ -174,7 +174,7 @@ func TestCmdExamples(t *testing.T) {
 				check.Require.True(t, present)
 				check.Require.Equal(t, 11.0, score)
 
-				cmd := redix.Cmd.ZRange(key, 0, 1, "REV").WithScores()
+				cmd := redix.Cmd.ZRange(key, 0, 1).Rev().WithScores()
 				rows, rowFlags, err := cmd.Exec(conn).MGetT2[string, float64]()
 				check.Require.NoError(t, err)
 				check.Require.Equal(t, 2, len(rows))

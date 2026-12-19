@@ -24,7 +24,7 @@ func TestStream(t *testing.T) {
 	defer stream.CloseQuiet()
 
 	const group = "workers"
-	check.Require.NoError(t, redix.Cmd.XGroup("CREATE", key, group, "0", "MKSTREAM").ExecWithCtx(ctx, stream).Err())
+	check.Require.NoError(t, redix.Cmd.XGroupCreate(key, group, "0").MKStream().ExecWithCtx(ctx, stream).Err())
 	id, _, err := redix.Cmd.XAdd(key, "*", "user_id", int64(42), "payload", []byte{0, 255}).ExecWithCtx(ctx, stream).Get[string]()
 	check.Require.NoError(t, err)
 	check.Require.True(t, len(id) > 0)
@@ -48,7 +48,7 @@ func TestStream(t *testing.T) {
 	byID, err := xRangeRes.GetMap[string, redix.Value]()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, redix.KindArray, byID[id].Kind())
-	xInfoRes := redix.Cmd.XInfo("STREAM", key).Exec(query)
+	xInfoRes := redix.Cmd.XInfoStream(key).Exec(query)
 	metadata, _, err := xInfoRes.MGetT2[string, redix.Value]()
 	check.Require.NoError(t, err)
 	check.Require.True(t, len(metadata) > 0)

@@ -799,7 +799,7 @@ func runStreamCommands(t *testing.T, c *Cluster) {
 
 	writer := getConn(c)
 	defer writer.Close()
-	check.Require.NoError(t, Cmd.XGroup("CREATE", key, "workers", "0", "MKSTREAM").ExecWithCtx(t.Context(), writer).Err())
+	check.Require.NoError(t, Cmd.XGroupCreate(key, "workers", "0").MKStream().ExecWithCtx(t.Context(), writer).Err())
 	id, _, err := Cmd.XAdd(key, "*", "name", "order").ExecWithCtx(t.Context(), writer).Get[string]()
 	check.Require.NoError(t, err)
 	otherID, _, err := Cmd.XAdd(otherKey, "*", "name", "invoice").ExecWithCtx(t.Context(), writer).Get[string]()

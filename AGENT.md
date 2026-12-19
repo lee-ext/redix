@@ -28,7 +28,7 @@
 
 - Use `redix.PubSub.SubscribeWithCtx(ctx, conn, channels...)` on a dedicated connection. The receiver returns `PubSubMsg`, `PubSubAck`, or `PubSubPong`. Use `msg.Get[T]()` for repeated reads or `msg.Take[string]()` and `msg.Take[[]byte]()` for exclusive ownership. Publish from a separate connection.
 - Use `redix.Stream.ReadWithCtx(ctx, conn, count, block, cursors...)` or `Stream.ReadGroup` to create a stateful consumer receiver. Call `Receive()` to read and advance its cursors. `SetBlock` controls the server wait time for the next read.
-- Other stream commands (`XAdd`, `XRange`, `XRevRange`, `XAck`, `XDel`, `XTrim`, `XPending`, `XClaim`, `XAutoClaim`, `XGroup`, `XInfo`) live under `redix.Cmd.X*` (supporting `Pipe.Batch` and `Tx.Batch`), with structured decoders on their results (`Msgs`, `Summary`, `Entries`, `AutoClaim`, `AutoClaimIDs`, `StreamInfo`, `Groups`, `Consumers`). Decode entry fields with `msg.GetField[T](name)` or `msg.GetFieldJSON[T](name)`.
+- Other stream commands (`XAdd`, `XRange`, `XRevRange`, `XAck`, `XDel`, `XTrim`, `XPending`, `XClaim`, `XAutoClaim`, `XGroup*`, `XInfo*`) live under `redix.Cmd.X*` (supporting `Pipe.Batch` and `Tx.Batch`), with structured decoders on their results (`Msgs`, `Summary`, `Entries`, `AutoClaim`, `AutoClaimIDs`, `StreamInfo`, `Groups`, `Consumers`). Decode entry fields with `msg.GetField[T](name)` or `msg.GetFieldJSON[T](name)`.
 
 ## Source map
 

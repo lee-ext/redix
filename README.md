@@ -477,12 +477,12 @@ for _, batch := range batches {
 
 Use `msg.GetField[int]("user_id")` or `msg.GetFieldJSON[Order]("payload")` to decode the first field with that name. A missing or null field returns the zero value, `false`, and a nil error.
 
-Other stream commands (`XAdd`, `XRange`, `XRevRange`, `XAck`, `XDel`, `XTrim`, `XPending`, `XClaim`, `XAutoClaim`, `XGroup`, `XInfo`) live under `redix.Cmd.X*` (so they also work in `Pipe.Batch` and `Tx.Batch`) and expose structured decoders directly on their results:
+Other stream commands (`XAdd`, `XRange`, `XRevRange`, `XAck`, `XDel`, `XTrim`, `XPending`, `XClaim`, `XAutoClaim`, `XGroup*`, `XInfo*`) live under `redix.Cmd.X*` (so they also work in `Pipe.Batch` and `Tx.Batch`) and expose structured decoders directly on their results:
 
 - `Cmd.XRange(key, "-", "+").Count(10).Exec(pool).Msgs()` decodes `[]StreamMsg`.
-- `Cmd.XPending(key, group).Exec(pool).Summary()` decodes `StreamPending`, and `Cmd.XPending(key, group, "-", "+", 10).Exec(pool).Entries()` decodes `[]StreamPendingEntry`. [XPENDING](https://redis.io/docs/latest/commands/xpending/)
+- `Cmd.XPending(key, group).Exec(pool).Summary()` decodes `StreamPending`, and `Cmd.XPending(key, group).Range("-", "+", 10).Exec(pool).Entries()` decodes `[]StreamPendingEntry`. [XPENDING](https://redis.io/docs/latest/commands/xpending/)
 - `Cmd.XAutoClaim(key, group, consumer, minIdleMs, "0-0").Exec(pool).AutoClaim()` decodes `StreamAutoClaim`, and chaining `.JustID()` with `.AutoClaimIDs()` decodes `StreamAutoClaimIDs`. [XAUTOCLAIM](https://redis.io/docs/latest/commands/xautoclaim/)
-- `Cmd.XInfo("STREAM", key).Exec(pool).StreamInfo()`, `Cmd.XInfo("GROUPS", key).Exec(pool).Groups()`, and `Cmd.XInfo("CONSUMERS", key, group).Exec(pool).Consumers()` decode stream, group, and consumer metadata. [XINFO STREAM](https://redis.io/docs/latest/commands/xinfo-stream/) · [XINFO GROUPS](https://redis.io/docs/latest/commands/xinfo-groups/) · [XINFO CONSUMERS](https://redis.io/docs/latest/commands/xinfo-consumers/)
+- `Cmd.XInfoStream(key).Exec(pool).StreamInfo()`, `Cmd.XInfoGroups(key).Exec(pool).Groups()`, and `Cmd.XInfoConsumers(key, group).Exec(pool).Consumers()` decode stream, group, and consumer metadata. [XINFO STREAM](https://redis.io/docs/latest/commands/xinfo-stream/) · [XINFO GROUPS](https://redis.io/docs/latest/commands/xinfo-groups/) · [XINFO CONSUMERS](https://redis.io/docs/latest/commands/xinfo-consumers/)
 
 ## Cluster
 

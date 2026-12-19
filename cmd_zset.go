@@ -1,9 +1,6 @@
 package redix
 
-import (
-	"context"
-	"slices"
-)
+import "context"
 
 // ScoredRes decodes sorted-set members or member-score pairs.
 type ScoredRes struct{ _CmdReply }
@@ -71,20 +68,65 @@ func (CmdAPI) ZMScore(key string, members ...any) CmdZMScore {
 	return CmdZMScore{newAnyCmd[MGetRes]("ZMSCORE", concatArgs([]any{key}, members)...)}
 }
 
-// CmdZRange prepares ZRANGE.
+// CmdZRange prepares ZRANGE. Each option returns a copy.
 type CmdZRange struct {
-	key     string
-	start   any
-	stop    any
-	options []any
+	key        string
+	start      any
+	stop       any
+	by         string
+	rev        bool
+	offset     int64
+	count      int64
+	hasLimit   bool
+	withScores bool
 }
 
-func (CmdAPI) ZRange(key string, start, stop any, options ...any) CmdZRange {
-	return CmdZRange{key: key, start: start, stop: stop, options: slices.Clone(options)}
+func (CmdAPI) ZRange(key string, start, stop any) CmdZRange {
+	return CmdZRange{key: key, start: start, stop: stop}
+}
+
+func (c CmdZRange) ByScore() CmdZRange {
+	c.by = "BYSCORE"
+	return c
+}
+
+func (c CmdZRange) ByLex() CmdZRange {
+	c.by = "BYLEX"
+	return c
+}
+
+func (c CmdZRange) Rev() CmdZRange {
+	c.rev = true
+	return c
+}
+
+func (c CmdZRange) Limit(offset, count int64) CmdZRange {
+	c.offset, c.count, c.hasLimit = offset, count, true
+	return c
+}
+
+// WithScores includes each member's score in the reply.
+func (c CmdZRange) WithScores() CmdZRange {
+	c.withScores = true
+	return c
 }
 
 func (c CmdZRange) rawCmd() _Command {
-	return _Command{cmd: "ZRANGE", args: concatArgs([]any{c.key, c.start, c.stop}, c.options)}
+	args := make([]any, 2, 8)
+	args[0], args[1] = c.start, c.stop
+	if c.by != "" {
+		args = append(args, c.by)
+	}
+	if c.rev {
+		args = append(args, "REV")
+	}
+	if c.hasLimit {
+		args = append(args, "LIMIT", c.offset, c.count)
+	}
+	if c.withScores {
+		args = append(args, "WITHSCORES")
+	}
+	return _Command{cmd: "ZRANGE", key: c.key, flags: _CmdKey, args: args}
 }
 
 func (c CmdZRange) Exec(ex Executor) ScoredRes {
@@ -93,12 +135,6 @@ func (c CmdZRange) Exec(ex Executor) ScoredRes {
 
 func (c CmdZRange) ExecWithCtx(ctx context.Context, ex Executor) ScoredRes {
 	return ScoredRes{_CmdReply{base: c.rawCmd().exec(ctx, ex)}}
-}
-
-// WithScores includes each member's score in the reply.
-func (c CmdZRange) WithScores() CmdZRange {
-	c.options = slices.Concat(c.options, []any{"WITHSCORES"})
-	return c
 }
 
 // CmdZRank prepares ZRANK.

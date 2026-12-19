@@ -166,8 +166,8 @@ func TestWithHookKeyExtraction(t *testing.T) {
 	}{
 		{"XREAD", "orders", func() { Cmd.Raw("XREAD", "COUNT", 2, "STREAMS", "orders", "0").Exec(pool) }},
 		{"XREADGROUP", "orders", func() { Cmd.Raw("XREADGROUP", "GROUP", "g", "c", "COUNT", 1, "STREAMS", "orders", ">").Exec(pool) }},
-		{"XGROUP", "orders", func() { Cmd.XGroup("CREATE", "orders", "g", "0").Exec(pool) }},
-		{"XINFO", "orders", func() { Cmd.XInfo("STREAM", "orders").Exec(pool) }},
+		{"XGROUP", "orders", func() { Cmd.XGroupCreate("orders", "g", "0").Exec(pool) }},
+		{"XINFO", "orders", func() { Cmd.XInfoStream("orders").Exec(pool) }},
 		{"EVAL", "orders", func() { script.Eval("orders").Args(1).Exec(pool) }},
 		{"FCALL", "orders", func() { fn.Call("orders").Args(1).Exec(pool) }},
 		{"LMPOP", "orders", func() { Cmd.LMPop("LEFT", "orders", "orders2").Exec(pool) }},

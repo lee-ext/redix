@@ -21,19 +21,108 @@ func (CmdAPI) SetBit(key string, offset, bit int64) CmdSetBit {
 }
 
 // CmdBitCount prepares BITCOUNT.
-type CmdBitCount struct{ _AnyCmd[OneRes] }
+type CmdBitCount struct {
+	key      string
+	start    int64
+	end      int64
+	hasRange bool
+	unit     string
+}
 
-// BitCount accepts an optional start, end, and unit (BYTE or BIT).
-func (CmdAPI) BitCount(key string, options ...any) CmdBitCount {
-	return CmdBitCount{newAnyCmd[OneRes]("BITCOUNT", concatArgs([]any{key}, options)...)}
+func (CmdAPI) BitCount(key string) CmdBitCount {
+	return CmdBitCount{key: key}
+}
+
+func (c CmdBitCount) Range(start, end int64) CmdBitCount {
+	c.start, c.end, c.hasRange = start, end, true
+	return c
+}
+
+func (c CmdBitCount) Byte() CmdBitCount {
+	c.unit = "BYTE"
+	return c
+}
+
+func (c CmdBitCount) Bit() CmdBitCount {
+	c.unit = "BIT"
+	return c
+}
+
+func (c CmdBitCount) rawCmd() _Command {
+	args := make([]any, 0, 3)
+	if c.hasRange {
+		args = append(args, c.start, c.end)
+		if c.unit != "" {
+			args = append(args, c.unit)
+		}
+	}
+	return _Command{cmd: "BITCOUNT", key: c.key, flags: _CmdKey, args: args}
+}
+
+func (c CmdBitCount) Exec(ex Executor) OneRes {
+	return OneRes{_CmdReply{base: c.rawCmd().exec(baseCtx(), ex)}}
+}
+
+func (c CmdBitCount) ExecWithCtx(ctx context.Context, ex Executor) OneRes {
+	return OneRes{_CmdReply{base: c.rawCmd().exec(ctx, ex)}}
 }
 
 // CmdBitPos prepares BITPOS.
-type CmdBitPos struct{ _AnyCmd[OneRes] }
+type CmdBitPos struct {
+	key      string
+	bit      int64
+	start    int64
+	end      int64
+	hasStart bool
+	hasEnd   bool
+	unit     string
+}
 
-// BitPos accepts an optional start, end, and unit (BYTE or BIT).
-func (CmdAPI) BitPos(key string, bit int64, options ...any) CmdBitPos {
-	return CmdBitPos{newAnyCmd[OneRes]("BITPOS", concatArgs([]any{key, bit}, options)...)}
+func (CmdAPI) BitPos(key string, bit int64) CmdBitPos {
+	return CmdBitPos{key: key, bit: bit}
+}
+
+func (c CmdBitPos) Start(start int64) CmdBitPos {
+	c.start, c.hasStart, c.hasEnd = start, true, false
+	return c
+}
+
+func (c CmdBitPos) Range(start, end int64) CmdBitPos {
+	c.start, c.end, c.hasStart, c.hasEnd = start, end, true, true
+	return c
+}
+
+func (c CmdBitPos) Byte() CmdBitPos {
+	c.unit = "BYTE"
+	return c
+}
+
+func (c CmdBitPos) Bit() CmdBitPos {
+	c.unit = "BIT"
+	return c
+}
+
+func (c CmdBitPos) rawCmd() _Command {
+	args := make([]any, 1, 4)
+	args[0] = c.bit
+	if c.hasStart {
+		args = append(args, c.start)
+		if c.hasEnd {
+			args = append(args, c.end)
+			if c.unit != "" {
+				args = append(args, c.unit)
+			}
+		}
+	}
+	return _Command{cmd: "BITPOS", key: c.key, flags: _CmdKey, args: args}
+}
+
+func (c CmdBitPos) Exec(ex Executor) OneRes {
+	return OneRes{_CmdReply{base: c.rawCmd().exec(baseCtx(), ex)}}
+}
+
+func (c CmdBitPos) ExecWithCtx(ctx context.Context, ex Executor) OneRes {
+	return OneRes{_CmdReply{base: c.rawCmd().exec(ctx, ex)}}
 }
 
 // CmdBitOp prepares BITOP.
