@@ -19,7 +19,7 @@
 - Stream a single bulk string with `n, present, err := redix.Cmd.Get(key).WriteTo(ex, w)` or `WriteToWithCtx(ctx, ex, w)`. Check `err` first, as `n` includes partial writes.
 - Use `redix.Iter.Scan` / `HScan[V]` / `SScan[T]` / `ZScan[T]` (and their `WithCtx` variants) for `iter.Seq2` range iteration over `SCAN`-family commands.
 - Use `redix.Pipe.Batch(cmds...).Exec(pool)` (or `ExecWithCtx`) to run a pipeline and collect `[]BaseRes`, or `.Send(conn)` to stream replies on a borrowed connection.
-- Create a Lua script with `script := redix.Script.Lua(source, keyCount)`. Use `script.Eval(keysAndArgs...)` for EVAL, `script.Load()` for SCRIPT LOAD, and `script.EvalSHA(keysAndArgs...)` for EVALSHA. Each supports `Exec(pool)`, `redix.Pipe.Batch`, and `redix.Tx.Batch`. For direct execution, `script.EvalSHA(keysAndArgs...).Fallback().Exec(pool)` retries with EVAL once on NOSCRIPT.
+- Create a Lua script with `script := redix.Script.Lua(source)`. Use `script.Eval(keys...).Args(args...)` for EVAL, `script.Load()` for SCRIPT LOAD, and `script.EvalSHA(keys...).Args(args...)` for EVALSHA. Each supports `Exec(pool)`, `redix.Pipe.Batch`, and `redix.Tx.Batch`. For direct execution, `script.EvalSHA(keys...).Args(args...).Fallback().Exec(pool)` retries with EVAL once on NOSCRIPT.
 - A cluster connection selects a node on first use. Call `conn.Bind(keys...)` before a pipeline or manual transaction when the keys determine the node. `Tx.Batch` selects a node from the queued commands. All transaction keys must share a slot.
 - Debug events follow `slog.Default()`. Check `debugLogger(ctx)` before building fields and omit command data and credentials.
 - Cleanup and background errors default to `slog.Error`. Use `redix.SetErrHandler(fn)` to replace global reporting or pass `nil` to disable it. Never report errors already returned to the caller.
@@ -28,7 +28,7 @@
 
 - Use `redix.PubSub.SubscribeWithCtx(ctx, conn, channels...)` on a dedicated connection. The receiver returns `PubSubMsg`, `PubSubAck`, or `PubSubPong`. Use `msg.Get[T]()` for repeated reads or `msg.Take[string]()` and `msg.Take[[]byte]()` for exclusive ownership. Publish from a separate connection.
 - Use `redix.Stream.ReadWithCtx(ctx, conn, count, block, cursors...)` or `Stream.ReadGroup` to create a stateful consumer receiver. Call `Receive()` to read and advance its cursors. `SetBlock` controls the server wait time for the next read.
-- All stateless stream commands live under `redix.Cmd.X*` (supporting `Pipe.Batch` and `Tx.Batch`), with structured decoders on their results (`Msgs`, `Batches`, `Summary`, `Entries`, `AutoClaim`, `AutoClaimIDs`, `StreamInfo`, `Groups`, `Consumers`). Decode entry fields with `msg.GetField[T](name)` or `msg.GetFieldJSON[T](name)`.
+- Other stream commands (`XAdd`, `XRange`, `XRevRange`, `XAck`, `XDel`, `XTrim`, `XPending`, `XClaim`, `XAutoClaim`, `XGroup`, `XInfo`) live under `redix.Cmd.X*` (supporting `Pipe.Batch` and `Tx.Batch`), with structured decoders on their results (`Msgs`, `Summary`, `Entries`, `AutoClaim`, `AutoClaimIDs`, `StreamInfo`, `Groups`, `Consumers`). Decode entry fields with `msg.GetField[T](name)` or `msg.GetFieldJSON[T](name)`.
 
 ## Source map
 

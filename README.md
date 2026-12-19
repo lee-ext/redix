@@ -446,7 +446,7 @@ val, _, err := lib.Func("peek").CallRO("counter").Exec(pool).Get[int64]()
 
 ## Streams
 
-`redix.Stream` provides stateful long-lived consumer receivers built on `XREAD` / `XREADGROUP` (analogous to `redix.Iter` for `SCAN`). Because Streams are a core Redis data structure, all stateless Stream commands (`XAdd`, `XRange`, `XAck`, `XTrim`, etc.) stay under `redix.Cmd.X*`, whereas protocol-level mechanisms (`Tx`, `PubSub`, `Script`) keep all of their commands under their own namespaces.
+`redix.Stream` provides stateful long-lived consumer receivers built on `XREAD` / `XREADGROUP` (analogous to `redix.Iter` for `SCAN`). Because Streams are a core Redis data structure, other Stream commands (`XAdd`, `XRange`, `XAck`, `XTrim`, etc.) stay under `redix.Cmd.X*`, whereas protocol-level mechanisms (`Tx`, `PubSub`, `Script`) keep all of their commands under their own namespaces.
 
 ```go
 conn, err := pool.GetConnWithCtx(ctx)
@@ -477,7 +477,7 @@ for _, batch := range batches {
 
 Use `msg.GetField[int]("user_id")` or `msg.GetFieldJSON[Order]("payload")` to decode the first field with that name. A missing or null field returns the zero value, `false`, and a nil error.
 
-All stateless stream commands live under `redix.Cmd.X*` (so they also work in `Pipe.Batch` and `Tx.Batch`) and expose structured decoders directly on their results:
+Other stream commands (`XAdd`, `XRange`, `XRevRange`, `XAck`, `XDel`, `XTrim`, `XPending`, `XClaim`, `XAutoClaim`, `XGroup`, `XInfo`) live under `redix.Cmd.X*` (so they also work in `Pipe.Batch` and `Tx.Batch`) and expose structured decoders directly on their results:
 
 - `Cmd.XRange(key, "-", "+").Count(10).Exec(pool).Msgs()` decodes `[]StreamMsg`.
 - `Cmd.XPending(key, group).Exec(pool).Summary()` decodes `StreamPending`, and `Cmd.XPending(key, group, "-", "+", 10).Exec(pool).Entries()` decodes `[]StreamPendingEntry`. [XPENDING](https://redis.io/docs/latest/commands/xpending/)
