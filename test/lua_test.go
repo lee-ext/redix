@@ -72,7 +72,7 @@ func TestScriptFallbackConn(t *testing.T) {
 			args[0] = "changed"
 
 			// A previous NOSCRIPT belongs to its sender. It must remain unread.
-			check.Require.NoError(t, sha.Send(conn))
+			check.Require.NoError(t, conn.Send("EVALSHA", script.Hash(), 1, key, "original"))
 			check.Require.ErrorContains(t, call.Exec(conn).Err(), "pending replies")
 			check.Require.NoError(t, conn.Flush())
 			check.Require.ErrorContains(t, conn.Receive().Err(), "NOSCRIPT")
@@ -228,5 +228,40 @@ return nil
 	_, _, err = mapScript.Eval().Exec(pool2).GetStruct[user]()
 	check.Require.ErrorContains(t, err, "GetStruct requires RESP3")
 	_, _, err = redix.Cmd.HGetAll(hashKey).Exec(pool2).GetStruct[hashUser]()
+	check.Require.ErrorContains(t, err, "GetStruct requires RESP3")
+
+	// Pipe.Batch preserves RESP3 protocol metadata on each BaseRes.
+	pipeRes, err := redix.Pipe.Batch(redix.Cmd.HGetAll(hashKey), mapScript.Eval()).Exec(pool3)
+	check.Require.NoError(t, err)
+	check.Require.Equal(t, 2, len(pipeRes))
+	pHash, present, err := pipeRes[0].GetStruct[hashUser]()
+	check.Require.NoError(t, err)
+	check.Require.True(t, present)
+	check.Require.Equal(t, hashUser{Name: "Lee", Score: 99.5, VIP: true}, pHash)
+	pUser, present, err := pipeRes[1].GetStruct[user]()
+	check.Require.NoError(t, err)
+	check.Require.True(t, present)
+	check.Require.Equal(t, user{
+		Name:   "Lee",
+		Score:  99.5,
+		Active: true,
+		Items:  []string{},
+		Info:   userInfo{Age: 20, Level: 10},
+	}, pUser)
+
+	pipeRes2, err := redix.Pipe.Batch(redix.Cmd.HGetAll(hashKey)).Exec(pool2)
+	check.Require.NoError(t, err)
+	_, _, err = pipeRes2[0].GetStruct[hashUser]()
+	check.Require.ErrorContains(t, err, "GetStruct requires RESP3")
+
+	// Tx.Batch preserves RESP3 protocol metadata on the EXEC reply.
+	txRes := redix.Tx.Batch(redix.Cmd.HGetAll(hashKey), redix.Cmd.HGetAll(hashKey)).Exec(pool3)
+	txUsers, present, err := txRes.GetStruct[[]hashUser]()
+	check.Require.NoError(t, err)
+	check.Require.True(t, present)
+	wantHash := hashUser{Name: "Lee", Score: 99.5, VIP: true}
+	check.Require.Equal(t, []hashUser{wantHash, wantHash}, txUsers)
+
+	_, _, err = redix.Tx.Batch(redix.Cmd.HGetAll(hashKey)).Exec(pool2).GetStruct[[]hashUser]()
 	check.Require.ErrorContains(t, err, "GetStruct requires RESP3")
 }

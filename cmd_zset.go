@@ -95,10 +95,6 @@ func (c CmdZRange) ExecWithCtx(ctx context.Context, ex Executor) ScoredRes {
 	return ScoredRes{_CmdReply{base: c.rawCmd().exec(ctx, ex)}}
 }
 
-func (c CmdZRange) Send(conn Conn) error {
-	return c.rawCmd().Send(conn)
-}
-
 // WithScores includes each member's score in the reply.
 func (c CmdZRange) WithScores() CmdZRange {
 	c.options = slices.Concat(c.options, []any{"WITHSCORES"})

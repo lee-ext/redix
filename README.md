@@ -41,13 +41,13 @@ func main() {
 }
 ```
 
-Share a `*Pool` or `*Cluster` across goroutines. Both implement `redix.Executor`. Each `Exec(pool)` or `ExecWithCtx(ctx, cluster)` borrows and returns its own connection. Read-only decoders use value receivers, so you can chain `.Get[T]()`, `.MGet[T]()`, `.GetMap[K, V]()`, or `.GetJSON[T]()` directly after `Exec` or `ExecWithCtx`.
+Share a `*Pool` or `*Cluster` across goroutines. Both implement `redix.Executor`. Each `Exec(pool)` or `ExecWithCtx(ctx, cluster)` borrows and returns its own connection. Read-only decoders use value receivers, so you can chain `.Get[T]()`, `.MGet[T]()`, `.GetMap[K, V]()`, `.GetJSON[T]()`, or `.GetStruct[T]()` directly after `Exec` or `ExecWithCtx`.
 
 `DialPool` and default cluster node pools keep up to `min(4 * GOMAXPROCS, 32)` idle connections per pool. Connections open on demand and expire after one minute of inactivity. Pass `redix.WithMaxIdle(n)` and `redix.WithIdleTimeout(d)` to customize retention.
 
 Use `redix.Tx.Batch(...).Exec(pool)` for a transaction with a fixed list of commands. For `WATCH`, manual transactions, pipelines, Pub/Sub, Stream receivers, or commands that change connection state such as `SELECT`, borrow a `redix.Conn`. Both `Pool` and `Cluster` provide `GetConn()` and `GetConnWithCtx(ctx)`. After checking the error, close it with `defer conn.CloseQuiet()` (routes cleanup errors to `SetErrHandler`) or check `conn.Close()` directly (`Conn` implements `io.Closer`). A borrowed connection also implements `Executor` and stays with its caller across commands.
 
-Connections negotiate RESP3 with `HELLO 3` by default. Pass `redix.WithProtocol(redix.RESP2)` to `DialPool` or `DialCluster` to use RESP2. The RESP3 handshake can also send authentication and the client name. [HELLO](https://redis.io/docs/latest/commands/hello/)
+Connections negotiate RESP3 with `HELLO 3` by default (Redis 6.0+ or Valkey). Pass `redix.WithProtocol(redix.RESP2)` to `DialPool` or `DialCluster` to use RESP2. The RESP3 handshake can also send authentication and the client name. [HELLO](https://redis.io/docs/latest/commands/hello/)
 
 ## Connection limits, TLS, and options
 
@@ -144,14 +144,14 @@ users, flags, err := redix.Cmd.MGet("user:42", "user:43").Exec(pool).MGetJSON[Us
 
 These commands require a server with the corresponding feature, such as Redis 8 or Valkey with the matching modules enabled.
 
-- `JSONSet` accepts `[]byte`/`string` (raw JSON), `redix.JSON(...)`, or any Go value (marshaled with `encoding/json/v2`) and supports `NX()` and `XX()`. `JSONGet` returns JSON text through `Get[[]byte]()` or decodes it into a Go value through `GetJSON[T](opts...)`. Match `T` to the reply shape (e.g., `[]Product` for `$` and `Product` for legacy `.`). `JSONDel` returns the number of deleted values. [JSON commands](https://redis.io/docs/latest/commands/?group=json)
-- `BFReserve` creates a Bloom filter. `BFAdd` and `BFExists` support `Get[bool]()`. Use `MGet[bool]()` with `BFMAdd` and `BFMExists` to read replies in input order. A positive membership result means the item may be present. [Bloom commands](https://redis.io/docs/latest/commands/?group=bf)
+- `JSONSet` accepts `[]byte`/`string` (raw JSON), `redix.JSON(...)`, or any Go value (marshaled with `encoding/json/v2`) and supports `NX()` and `XX()`. `JSONGet` and `JSONMGet` return JSON text through `Get[[]byte]()` / `MGet[[]byte]()` or decode it into Go values through `GetJSON[T](opts...)` / `MGetJSON[T](opts...)`. Match `T` to the reply shape (e.g., `[]Product` for `$` and `Product` for legacy `.`). Additional JSON commands include `JSONDel`, `JSONMerge`, `JSONNumIncrBy`, `JSONArrAppend`, `JSONArrInsert`, `JSONArrPop`, `JSONArrLen`, `JSONStrAppend`, `JSONToggle`, and `JSONObjLen`. [JSON commands](https://redis.io/docs/latest/commands/?group=json)
+- `BFReserve` creates a Bloom filter. `BFAdd` and `BFExists` support `Get[bool]()`. Use `MGet[bool]()` with `BFMAdd`, `BFInsert`, and `BFMExists` to read replies in input order. `BFInfo` inspects filter metadata and `BFCard` returns the estimated cardinality. A positive membership result means the item may be present. [Bloom commands](https://redis.io/docs/latest/commands/?group=bf)
 
 ### Experimental Search and Time Series commands
 
 The `Cmd.FT*` and `Cmd.TS*` APIs are experimental and may change. They require a server with Search or Time Series enabled.
 
-- `FTCreate` creates a search index. `FTSearch` and `FTInfo` return `BaseRes` from `Exec`. Use `Get[redix.Value]()` to inspect the reply kind when supporting both Redis and Valkey. On a cluster connection, the index name does not select a hash slot. [Search commands](https://redis.io/docs/latest/commands/?group=search)
+- `FTCreate`, `FTAlter`, and `FTDropIndex` manage search indexes; `FTList`, `FTAliasAdd`, `FTAliasUpdate`, and `FTAliasDel` inspect or alias them. `FTSearch`, `FTAggregate`, and `FTInfo` return `BaseRes` from `Exec`. Use `Get[redix.Value]()` to inspect the reply kind when supporting both Redis and Valkey. On a cluster connection, the index name does not select a hash slot. [Search commands](https://redis.io/docs/latest/commands/?group=search)
 - `TSAdd` writes a numeric sample at a millisecond timestamp, or at the server's current time with `"*"`. Decode `TSGet` with `GetT2[int64, float64]()` and ordinary `TSRange` replies with `MGetT2[int64, float64]()`. Use `Get[redix.Value]()` to inspect multi-series replies or rows with multiple aggregators. `TSRead`, `TSNRange`, `TSNRevRange`, and `TSQueryLabels` require Redis 8.10 or later. [Time Series commands](https://redis.io/docs/latest/commands/?group=timeseries)
 
 ## Logging
@@ -201,6 +201,20 @@ fmt.Println(number, text)
 - `Take[string]()` and `Take[[]byte]()` require a pointer receiver (assign the result to a variable first), consume the result or `Value` even on error, and transfer a contiguous bulk string without copying. Further decoding on that receiver returns `redix.ErrResultRead`. `result.Err()` still reports the original command error. Before calling `Take`, stop using all other copies and views of the payload. A nested payload may keep the entire reply alive.
 
 Use `GetMap[K, V]` for RESP3 maps, nested key-value pairs, or flat arrays of alternating keys and values (such as RESP2 `HGETALL`). `MGetT2[A, B]` accepts the same shapes and retains reply order (such as `ZRANGE ... WITHSCORES` or `ZSCAN`).
+
+### Struct decoding (experimental, RESP3)
+
+`GetStruct[T]()` decodes a RESP3 map or array reply (such as `HGETALL`, `Pipe.Batch` / `Tx.Batch` results, or Lua `{map = ...}` tables) directly into a Go struct or slice using `encoding/json/v2` struct tags. It requires a RESP3 connection and returns an error on RESP2. String values decode into numeric and boolean fields (`"true"`/`"false"`/`"1"`/`"0"`), while string fields keep their literal text.
+
+```go
+type User struct {
+	Name  string  `json:"name"`
+	Score float64 `json:"score"`
+	VIP   bool    `json:"vip"`
+}
+
+user, present, err := redix.Cmd.HGetAll("user:42").Exec(pool).GetStruct[User]()
+```
 
 `ZSCAN` returns a cursor and a flat list of member-score pairs in both RESP versions. For `SCAN`, `HSCAN`, `SSCAN`, and `ZSCAN`, you can use Go's `range` loop directly via `redix.Iter`:
 
@@ -398,7 +412,7 @@ for _, row := range rows {
 | [SCRIPT LOAD](https://redis.io/docs/latest/commands/script-load/) | `script.Load().Exec(pool)` | Caches the script on the target server and returns its SHA1 hash. |
 | [EVALSHA](https://redis.io/docs/latest/commands/evalsha/) / `EVALSHA_RO` | `script.EvalSHA(keys...).Args(args...).Exec(pool)` | Runs the cached script by hash (`EvalSHARO` for read-only). A cache miss returns `NOSCRIPT`. |
 
-Each builder sends the same Redis command when used with `ExecWithCtx`, `Send`, `redix.Pipe.Batch`, or `redix.Tx.Batch`. In a cluster, use a connection bound to the script's keys to load it on the correct node.
+Each builder sends the same Redis command when used with `ExecWithCtx`, `redix.Pipe.Batch`, or `redix.Tx.Batch`. In a cluster, use a connection bound to the script's keys to load it on the correct node.
 
 For direct execution, opt into a single retry with the script source on `NOSCRIPT`. Both commands share the caller's context and one pool borrow.
 

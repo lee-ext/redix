@@ -137,7 +137,7 @@ func (c *_SendRecorder) Send(cmd string, args ...any) error {
 func TestHotCommandsWrappedSend(t *testing.T) {
 	var recorder _SendRecorder
 	for _, tc := range []struct {
-		cmd  interface{ Send(Conn) error }
+		cmd  PipeCmd
 		name string
 		args []any
 	}{
@@ -147,7 +147,7 @@ func TestHotCommandsWrappedSend(t *testing.T) {
 		{Cmd.HTTL("k", "f"), "HTTL", []any{"k", "FIELDS", 1, "f"}},
 		{Cmd.LMPop("LEFT", "a", "b").Count(3), "LMPOP", []any{2, "a", "b", "LEFT", "COUNT", int64(3)}},
 	} {
-		check.Require.NoError(t, tc.cmd.Send(&recorder))
+		check.Require.NoError(t, tc.cmd.rawCmd().Send(&recorder))
 		check.Require.Equal(t, tc.name, recorder.cmd)
 		check.Require.Equal(t, tc.args, recorder.args)
 	}
@@ -178,7 +178,7 @@ func TestExpiryOverflow(t *testing.T) {
 	conn, err := pool.GetConn()
 	check.Require.NoError(t, err)
 	defer conn.Close()
-	check.Require.ErrorIs(t, hset.Send(conn), strconv.ErrRange)
+	check.Require.ErrorIs(t, hset.rawCmd().Send(conn), strconv.ErrRange)
 	recv, err := Pipe.Batch(Cmd.Ping(), mset).Send(conn)
 	check.Require.Nil(t, recv)
 	check.Require.ErrorIs(t, err, strconv.ErrRange)
@@ -188,13 +188,13 @@ func TestExpiryOverflow(t *testing.T) {
 
 	// A later expiration replaces the invalid option on the new builder.
 	var recorder _SendRecorder
-	check.Require.NoError(t, set.EX(maxSeconds).Send(&recorder))
+	check.Require.NoError(t, set.EX(maxSeconds).rawCmd().Send(&recorder))
 	check.Require.Equal(t, []any{"k", "v", "NX", "EX", int64(maxSeconds)}, recorder.args)
-	check.Require.NoError(t, mset.EXAT(minSeconds).Send(&recorder))
+	check.Require.NoError(t, mset.EXAT(minSeconds).rawCmd().Send(&recorder))
 	check.Require.Equal(t, []any{1, "k", "v", "EXAT", int64(minSeconds)}, recorder.args)
-	check.Require.NoError(t, hget.Persist().Send(&recorder))
-	check.Require.NoError(t, hset.KeepTTL().Send(&recorder))
-	check.Require.ErrorIs(t, set.Send(&recorder), strconv.ErrRange)
+	check.Require.NoError(t, hget.Persist().rawCmd().Send(&recorder))
+	check.Require.NoError(t, hset.KeepTTL().rawCmd().Send(&recorder))
+	check.Require.ErrorIs(t, set.rawCmd().Send(&recorder), strconv.ErrRange)
 }
 
 // _HotReply supplies one short reply per read so benchmarks exercise the real

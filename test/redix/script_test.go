@@ -46,8 +46,8 @@ func TestScript(t *testing.T) {
 	check.Require.NoError(t, err)
 	check.Require.True(t, ok)
 	check.Require.Equal(t, script.Hash(), hash)
-	check.Require.NoError(t, script.EvalSHA("key1", "key2").Args("arg1", "arg2").Send(conn))
-	check.Require.NoError(t, call.Send(conn))
+	check.Require.NoError(t, script.EvalSHA("key1", "key2").Args("arg1", "arg2").rawCmd().Send(conn))
+	check.Require.NoError(t, call.rawCmd().Send(conn))
 	check.Require.NoError(t, conn.Flush())
 	for range 2 {
 		values, present, err = conn.Receive().MGet[string]()

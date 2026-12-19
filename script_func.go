@@ -372,14 +372,6 @@ func (c CmdFCall) ExecWithCtx(ctx context.Context, ex Executor) BaseRes {
 	return c._EvalCmd.ExecWithCtx(ctx, ex)
 }
 
-// Send queues the prepared FCALL / FCALL_RO command without reading its reply.
-func (c CmdFCall) Send(conn Conn) error {
-	if c.err != nil {
-		return c.err
-	}
-	return c._EvalCmd.Send(conn)
-}
-
 // Fallback retries FCALL / FCALL_RO once after running FUNCTION LOAD REPLACE
 // if the server reports that the function is not found.
 func (c CmdFCall) Fallback() FuncFallback {

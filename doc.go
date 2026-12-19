@@ -21,9 +21,9 @@
 // # Commands and pipelines
 //
 // Cmd.Raw prepares a command whose Exec method returns a BaseRes. Convert its
-// reply with Get, MGet, GetJSON, MGetJSON, GetMap, or a tuple
-// method. All read-only decoders use value receivers and can be chained
-// directly after Exec or ExecWithCtx.
+// reply with Get, MGet, GetJSON, MGetJSON, GetStruct (experimental, RESP3),
+// GetMap, or a tuple method. All read-only decoders use value receivers and can
+// be chained directly after Exec or ExecWithCtx.
 //
 //	value, present, err := Cmd.Get("user:42:name").Exec(pool).Get[string]()
 //

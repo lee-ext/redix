@@ -970,8 +970,8 @@ func TestRejectedTransactionCleanup(t *testing.T) {
 						check.Require.Error(t, recv.Receive().Err())
 					}
 				case "drain", "next command":
-					check.Require.NoError(t, tc.start.Send(conn))
-					check.Require.NoError(t, end.Send(conn))
+					check.Require.NoError(t, tc.start.rawCmd().Send(conn))
+					check.Require.NoError(t, end.rawCmd().Send(conn))
 					if mode == "drain" {
 						res := Cmd.Raw("").Exec(conn)
 						check.Require.NoError(t, res.Err())

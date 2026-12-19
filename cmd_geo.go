@@ -95,10 +95,6 @@ func (c CmdGeoSearch) ExecWithCtx(ctx context.Context, ex Executor) GeoSearchRes
 	return GeoSearchRes{_CmdReply{base: c.rawCmd().exec(ctx, ex)}}
 }
 
-func (c CmdGeoSearch) Send(conn Conn) error {
-	return c.rawCmd().Send(conn)
-}
-
 // WithDist includes the distance from the search center.
 func (c CmdGeoSearch) WithDist() CmdGeoSearch {
 	c.options = slices.Concat(c.options, []any{"WITHDIST"})

@@ -129,10 +129,6 @@ func (c CmdLMPop) ExecWithCtx(ctx context.Context, ex Executor) ListMPopRes {
 	return ListMPopRes{_CmdReply{base: c.rawCmd().exec(ctx, ex)}}
 }
 
-func (c CmdLMPop) Send(conn Conn) error {
-	return c.rawCmd().Send(conn)
-}
-
 // CmdLRange prepares LRANGE.
 type CmdLRange struct{ _AnyCmd[MGetRes] }
 
@@ -218,10 +214,6 @@ func (c CmdLPos) Exec(ex Executor) MGetRes {
 
 func (c CmdLPos) ExecWithCtx(ctx context.Context, ex Executor) MGetRes {
 	return MGetRes{_CmdReply{base: c.rawCmd().exec(ctx, ex)}}
-}
-
-func (c CmdLPos) Send(conn Conn) error {
-	return c.rawCmd().Send(conn)
 }
 
 // CmdLSet prepares LSET.

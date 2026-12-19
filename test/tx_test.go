@@ -78,7 +78,7 @@ func TestTxBatch(t *testing.T) {
 			check.Require.NoError(t, cmd.Incr(key).Exec(conn).Err())
 			check.Require.Error(t, tx.Exec(conn).Err())
 			check.Require.NoError(t, redix.Tx.Discard().Exec(conn).Err())
-			check.Require.NoError(t, cmd.Get(key).Send(conn))
+			check.Require.NoError(t, conn.Send("GET", key))
 			check.Require.Error(t, tx.Exec(conn).Err())
 			check.Require.NoError(t, conn.Flush())
 			n, _, err = conn.Receive().Get[int64]()

@@ -75,10 +75,6 @@ func (s CmdSet) ExecWithCtx(ctx context.Context, ex Executor) OneRes {
 	return OneRes{_CmdReply{base: s.rawCmd().exec(ctx, ex)}}
 }
 
-func (s CmdSet) Send(conn Conn) error {
-	return s.rawCmd().Send(conn)
-}
-
 // Strings.
 
 // CmdGet prepares GET.
@@ -203,11 +199,6 @@ func (c CmdMSetEx) Exec(ex Executor) OneRes {
 // ExecWithCtx executes the command with cancellation.
 func (c CmdMSetEx) ExecWithCtx(ctx context.Context, ex Executor) OneRes {
 	return OneRes{_CmdReply{base: c.rawCmd().exec(ctx, ex)}}
-}
-
-// Send writes the command to the connection's output buffer.
-func (c CmdMSetEx) Send(conn Conn) error {
-	return c.rawCmd().Send(conn)
 }
 
 // CmdIncr prepares INCR.

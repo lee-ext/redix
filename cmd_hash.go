@@ -170,10 +170,6 @@ func (c CmdHExpire) ExecWithCtx(ctx context.Context, ex Executor) MGetRes {
 	return MGetRes{_CmdReply{base: c.rawCmd().exec(ctx, ex)}}
 }
 
-func (c CmdHExpire) Send(conn Conn) error {
-	return c.rawCmd().Send(conn)
-}
-
 // CmdHashFieldTTL queries or clears expiration for one or more hash fields.
 type CmdHashFieldTTL struct{ _MixedCmd[MGetRes] }
 
@@ -262,10 +258,6 @@ func (c CmdHGetEx) ExecWithCtx(ctx context.Context, ex Executor) MGetRes {
 	return MGetRes{_CmdReply{base: c.rawCmd().exec(ctx, ex)}}
 }
 
-func (c CmdHGetEx) Send(conn Conn) error {
-	return c.rawCmd().Send(conn)
-}
-
 // CmdHSetEx writes hash fields with optional expiration and field conditions.
 type CmdHSetEx struct {
 	key       string
@@ -336,8 +328,4 @@ func (c CmdHSetEx) Exec(ex Executor) OneRes {
 
 func (c CmdHSetEx) ExecWithCtx(ctx context.Context, ex Executor) OneRes {
 	return OneRes{_CmdReply{base: c.rawCmd().exec(ctx, ex)}}
-}
-
-func (c CmdHSetEx) Send(conn Conn) error {
-	return c.rawCmd().Send(conn)
 }

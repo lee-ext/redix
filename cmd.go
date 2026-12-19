@@ -210,9 +210,6 @@ func (c _Command) run(ctx context.Context, ex Executor) (Value, Protocol, error)
 	return reply, connProtocol(conn), err
 }
 
-// Send writes the command to the connection's output buffer.
-func (c CmdRaw) Send(conn Conn) error { return c.rawCmd().Send(conn) }
-
 func (c _Command) rawCmd() _Command { return c }
 
 func (c _Command) Send(conn Conn) error {
@@ -436,9 +433,6 @@ func (c _TypedCmd[R, A]) ExecWithCtx(ctx context.Context, ex Executor) R {
 	return R{_CmdReply{base: c.rawCmd().exec(ctx, ex)}}
 }
 
-// Send writes the command to the connection's output buffer.
-func (c _TypedCmd[R, A]) Send(conn Conn) error { return c.rawCmd().Send(conn) }
-
 // Only builders with a single bulk string reply expose streaming.
 type _BulkCmd[R _CmdResType, A _CmdArgs] struct{ _TypedCmd[R, A] }
 
@@ -493,9 +487,6 @@ func (c _KeyOptCmd) Exec(ex Executor) OneRes {
 func (c _KeyOptCmd) ExecWithCtx(ctx context.Context, ex Executor) OneRes {
 	return OneRes{_CmdReply{base: c.rawCmd().exec(ctx, ex)}}
 }
-
-// Send writes the command to the connection's output buffer.
-func (c _KeyOptCmd) Send(conn Conn) error { return c.rawCmd().Send(conn) }
 
 // concatArgs combines fixed and variadic arguments in a new slice.
 func concatArgs[T any](prefix []any, tail []T) []any {

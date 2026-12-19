@@ -93,9 +93,6 @@ func (c CmdJSONSet) ExecWithCtx(ctx context.Context, ex Executor) OneRes {
 	return OneRes{_CmdReply{base: c.rawCmd().exec(ctx, ex)}}
 }
 
-// Send buffers JSON.SET on conn.
-func (c CmdJSONSet) Send(conn Conn) error { return c.rawCmd().Send(conn) }
-
 // CmdJSONDel prepares JSON.DEL.
 type CmdJSONDel struct{ _StrCmd[OneRes] }
 

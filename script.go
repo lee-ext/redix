@@ -168,14 +168,6 @@ func (c _EvalCmd) ExecWithCtx(ctx context.Context, ex Executor) BaseRes {
 	return c.rawCmd().exec(ctx, ex)
 }
 
-// Send queues the prepared command without reading its reply.
-func (c _EvalCmd) Send(conn Conn) error {
-	if c.cmd == "" {
-		return _ErrNilScript
-	}
-	return c.rawCmd().Send(conn)
-}
-
 // Fallback retries EVALSHA once with EVAL (or EVALSHA_RO with EVAL_RO) only on
 // a NOSCRIPT reply. Reserve NOSCRIPT for cache misses. Returning that error
 // from Lua can cause the script to run twice.

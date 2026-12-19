@@ -93,10 +93,6 @@ func (c CmdBitField) ExecWithCtx(ctx context.Context, ex Executor) MGetRes {
 	return MGetRes{_CmdReply{base: c.rawCmd().exec(ctx, ex)}}
 }
 
-func (c CmdBitField) Send(conn Conn) error {
-	return c.rawCmd().Send(conn)
-}
-
 // CmdBitFieldRO prepares ordered, read-only bitfield operations.
 type CmdBitFieldRO struct {
 	key string
@@ -122,8 +118,4 @@ func (c CmdBitFieldRO) Exec(ex Executor) MGetRes {
 
 func (c CmdBitFieldRO) ExecWithCtx(ctx context.Context, ex Executor) MGetRes {
 	return MGetRes{_CmdReply{base: c.rawCmd().exec(ctx, ex)}}
-}
-
-func (c CmdBitFieldRO) Send(conn Conn) error {
-	return c.rawCmd().Send(conn)
 }
