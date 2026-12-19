@@ -585,11 +585,9 @@ func (CmdAPI) XGroupDelConsumer(key, group, consumer string) CmdXGroupDelConsume
 }
 
 // CmdXInfoStream prepares XINFO STREAM (decode with StreamInfo).
+// Call Full to include full stream entries and consumer group state.
 type CmdXInfoStream struct {
-	key      string
-	full     bool
-	count    int64
-	hasCount bool
+	key string
 }
 
 func (CmdAPI) XInfoStream(key string) CmdXInfoStream {
@@ -597,27 +595,12 @@ func (CmdAPI) XInfoStream(key string) CmdXInfoStream {
 }
 
 // Full returns the full stream state including entries and consumer groups.
-func (c CmdXInfoStream) Full() CmdXInfoStream {
-	c.full = true
-	return c
-}
-
-// Count limits the entries returned when Full is enabled (0 means unlimited).
-func (c CmdXInfoStream) Count(count int64) CmdXInfoStream {
-	c.count, c.hasCount = count, true
-	return c
+func (c CmdXInfoStream) Full() CmdXInfoStreamFull {
+	return CmdXInfoStreamFull{key: c.key}
 }
 
 func (c CmdXInfoStream) rawCmd() _Command {
-	args := make([]any, 2, 5)
-	args[0], args[1] = "STREAM", c.key
-	if c.full {
-		args = append(args, "FULL")
-		if c.hasCount {
-			args = append(args, "COUNT", c.count)
-		}
-	}
-	return rawCommand("XINFO", args...)
+	return rawCommand("XINFO", "STREAM", c.key)
 }
 
 func (c CmdXInfoStream) Exec(ex Executor) StreamInfoRes {
@@ -625,6 +608,36 @@ func (c CmdXInfoStream) Exec(ex Executor) StreamInfoRes {
 }
 
 func (c CmdXInfoStream) ExecWithCtx(ctx context.Context, ex Executor) StreamInfoRes {
+	return StreamInfoRes{_CmdReply{base: c.rawCmd().exec(ctx, ex)}}
+}
+
+// CmdXInfoStreamFull prepares XINFO STREAM key FULL [COUNT count].
+type CmdXInfoStreamFull struct {
+	key      string
+	count    int64
+	hasCount bool
+}
+
+// Count limits the entries returned (0 means unlimited).
+func (c CmdXInfoStreamFull) Count(count int64) CmdXInfoStreamFull {
+	c.count, c.hasCount = count, true
+	return c
+}
+
+func (c CmdXInfoStreamFull) rawCmd() _Command {
+	args := make([]any, 3, 5)
+	args[0], args[1], args[2] = "STREAM", c.key, "FULL"
+	if c.hasCount {
+		args = append(args, "COUNT", c.count)
+	}
+	return rawCommand("XINFO", args...)
+}
+
+func (c CmdXInfoStreamFull) Exec(ex Executor) StreamInfoRes {
+	return StreamInfoRes{_CmdReply{base: c.rawCmd().exec(baseCtx(), ex)}}
+}
+
+func (c CmdXInfoStreamFull) ExecWithCtx(ctx context.Context, ex Executor) StreamInfoRes {
 	return StreamInfoRes{_CmdReply{base: c.rawCmd().exec(ctx, ex)}}
 }
 
