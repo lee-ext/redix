@@ -1,8 +1,8 @@
 # redix
 
-redix is a Go 1.27+ Redis and Valkey client. The `redix` package provides generic query methods and `encoding/json/v2` codecs for standalone and cluster connections.
+redix is a modern Go 1.27+ Redis and Valkey client with zero third-party dependencies. Built around a uniform, composable API style (`Cmd` / `Pipe` / `Tx` / `PubSub` / `Stream` / `Script` / `Iter` with generic decoders and `encoding/json/v2` codecs), it is designed to be straightforward and predictable for both humans and AI coding agents.
 
-The `redix` package also provides connection pooling, pipelining, transactions, Pub/Sub, and Lua script helpers.
+The `redix` package supports standalone and cluster connections with connection pooling, pipelining, transactions, Pub/Sub, Streams, and Lua script / Redis Function helpers.
 
 ## Quick start
 
