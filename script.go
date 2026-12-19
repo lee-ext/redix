@@ -39,6 +39,28 @@ var _ErrNilScript = errors.New("redix: nil script")
 
 // Lua creates a reusable Redis Lua script from src.
 // A single leading newline (common with Go raw string literals) is trimmed.
+//
+// Redis cjson encodes an empty table as {} rather than []. Since Redis 8.4,
+// cjson.encode emits [] for tables whose metatable sets __is_cjson_array:
+//
+//	local arr_mt = {__is_cjson_array = true}
+//
+//	local function new_arr()
+//	    return setmetatable({}, arr_mt)
+//	end
+//
+//	local function is_arr(t)
+//	    local mt = getmetatable(t)
+//	    return mt ~= nil and mt.__is_cjson_array == true
+//	end
+//
+//	return cjson.encode({items = new_arr()}) -- {"items":[]}
+//
+// To keep [] across a decode/encode round trip on Redis 8.4+, use a separate
+// instance: local j = cjson.new(); j.decode_array_with_array_mt(true).
+// Redis before 8.4 and Valkey (including its unstable branch) ignore the
+// metatable and still emit {}. For portable code, return Lua tables directly
+// and decode them with GetStruct, or omit empty arrays and treat null as empty.
 func (ScriptAPI) Lua(src string) *LuaScript {
 	src = trimLeadingNewline(src)
 	hash := sha1.Sum([]byte(src))
