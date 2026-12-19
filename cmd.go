@@ -322,6 +322,7 @@ func (r _CmdReply) Get[T RedisType]() (T, bool, error) { return r.base.Get[T]() 
 
 // GetJSON decodes a JSON bulk string into T using encoding/json/v2.
 // A null Redis reply returns (zero, false, nil). JSON null is decoded as present.
+// See BaseRes.GetJSON for cjson empty-array handling.
 func (r _CmdReply) GetJSON[T any](opts ...json.Options) (T, bool, error) {
 	return r.base.GetJSON[T](opts...)
 }

@@ -41,7 +41,7 @@ type LuaLib struct {
 // Lib creates a Redis Functions library from pure Lua source.
 // The "#!lua name=<name>" metadata header is prepended automatically; pass pure
 // Lua without a "#!" header. A single leading newline in src is trimmed.
-// See Script.Lua for emitting empty JSON arrays with cjson.
+// See BaseRes.GetJSON for emitting empty JSON arrays with cjson.
 func (ScriptAPI) Lib(name, src string) *LuaLib {
 	src = trimLeadingNewline(src)
 	var err error

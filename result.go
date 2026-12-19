@@ -198,6 +198,35 @@ func (r BaseRes) Get[T RedisType]() (T, bool, error) {
 
 // GetJSON decodes a JSON bulk string into T using encoding/json/v2.
 // A null Redis reply returns (zero, false, nil). JSON null is decoded as present.
+//
+// When a Lua script builds the JSON with cjson.encode, an empty Lua table is
+// encoded as {} rather than [], so an empty list fails to decode into a slice
+// field. Since Redis 8.4, cjson.encode emits [] for tables whose metatable sets
+// __is_cjson_array:
+//
+//	local arr_mt = {__is_cjson_array = true}
+//
+//	local function new_arr()
+//	    return setmetatable({}, arr_mt)
+//	end
+//
+//	local function is_arr(t)
+//	    local mt = getmetatable(t)
+//	    return mt ~= nil and mt.__is_cjson_array == true
+//	end
+//
+//	return cjson.encode({items = new_arr()}) -- {"items":[]}
+//
+// To keep [] across a decode/encode round trip on Redis 8.4+, use a separate
+// instance: local j = cjson.new(); j.decode_array_with_array_mt(true).
+//
+// Redis before 8.4 and Valkey (including its unstable branch) ignore the
+// metatable and still emit {}. Portable alternatives:
+//   - Return Lua tables directly and decode them with GetStruct, where an empty
+//     table decodes as an empty slice and no JSON encoding runs on the server.
+//   - Return cjson.null (or omit the field) for an empty list; Go decodes it as
+//     a nil slice.
+//   - For a top-level list, return (#rows > 0) and cjson.encode(rows) or "[]".
 func (r BaseRes) GetJSON[T any](opts ...json.Options) (T, bool, error) {
 	reply, err := r.reply()
 	if err != nil {
@@ -397,6 +426,7 @@ func (v Value) Get[T RedisType]() (T, bool, error) {
 
 // GetJSON decodes a JSON text value into T using encoding/json/v2.
 // A null Redis value returns (zero, false, nil). JSON null is decoded as present.
+// See BaseRes.GetJSON for cjson empty-array handling.
 func (v Value) GetJSON[T any](opts ...json.Options) (T, bool, error) {
 	var result T
 	if v.Kind() == KindNull {
