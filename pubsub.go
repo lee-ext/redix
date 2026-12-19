@@ -30,7 +30,6 @@ var PubSub PubSubAPI
 // Use one reader and one writer. Close the original Conn after both stop.
 type PubSubReceiver struct {
 	conn Conn
-	ctx  context.Context
 }
 
 // Subscribe subscribes to channels and returns their receiver.
@@ -38,7 +37,7 @@ func (api PubSubAPI) Subscribe(conn Conn, channels ...string) (*PubSubReceiver, 
 	return api.SubscribeWithCtx(baseCtx(), conn, channels...)
 }
 
-// SubscribeWithCtx subscribes to channels and uses ctx for the subscription.
+// SubscribeWithCtx subscribes to channels using ctx for the subscribe handshake.
 func (PubSubAPI) SubscribeWithCtx(ctx context.Context, conn Conn, channels ...string) (*PubSubReceiver, error) {
 	return openPubSub(ctx, conn, "SUBSCRIBE", channels)
 }
@@ -48,7 +47,7 @@ func (api PubSubAPI) PSubscribe(conn Conn, patterns ...string) (*PubSubReceiver,
 	return api.PSubscribeWithCtx(baseCtx(), conn, patterns...)
 }
 
-// PSubscribeWithCtx subscribes to patterns and uses ctx for the subscription.
+// PSubscribeWithCtx subscribes to patterns using ctx for the subscribe handshake.
 func (PubSubAPI) PSubscribeWithCtx(ctx context.Context, conn Conn, patterns ...string) (*PubSubReceiver, error) {
 	return openPubSub(ctx, conn, "PSUBSCRIBE", patterns)
 }
@@ -58,7 +57,7 @@ func (api PubSubAPI) SSubscribe(conn Conn, channels ...string) (*PubSubReceiver,
 	return api.SSubscribeWithCtx(baseCtx(), conn, channels...)
 }
 
-// SSubscribeWithCtx subscribes to shard channels and uses ctx for the subscription.
+// SSubscribeWithCtx subscribes to shard channels using ctx for the subscribe handshake.
 func (PubSubAPI) SSubscribeWithCtx(ctx context.Context, conn Conn, channels ...string) (*PubSubReceiver, error) {
 	return openPubSub(ctx, conn, "SSUBSCRIBE", channels)
 }
@@ -67,8 +66,8 @@ func openPubSub(ctx context.Context, conn Conn, cmd string, channels []string) (
 	if ctx == nil {
 		ctx = baseCtx()
 	}
-	p := &PubSubReceiver{conn: conn, ctx: ctx}
-	if err := p.send(cmd, channels); err != nil {
+	p := &PubSubReceiver{conn: conn}
+	if err := p.send(ctx, cmd, channels); err != nil {
 		return nil, err
 	}
 	return p, nil
@@ -153,49 +152,49 @@ func (PubSubPong) PubSubKind() string { return "pong" }
 
 // Subscribe requests subscriptions to channels. Read acknowledgments with Receive.
 func (p *PubSubReceiver) Subscribe(channels ...string) error {
-	return p.send("SUBSCRIBE", channels)
+	return p.send(baseCtx(), "SUBSCRIBE", channels)
 }
 
 // PSubscribe requests subscriptions to patterns. Read acknowledgments with Receive.
 func (p *PubSubReceiver) PSubscribe(patterns ...string) error {
-	return p.send("PSUBSCRIBE", patterns)
+	return p.send(baseCtx(), "PSUBSCRIBE", patterns)
 }
 
 // SSubscribe requests subscriptions to shard channels. Read acknowledgments with Receive.
 // In a cluster, each call requires channels in one slot. Subscribe before other
 // operations to bind the connection to the node serving that slot.
 func (p *PubSubReceiver) SSubscribe(channels ...string) error {
-	return p.send("SSUBSCRIBE", channels)
+	return p.send(baseCtx(), "SSUBSCRIBE", channels)
 }
 
 // Unsubscribe removes the selected channel subscriptions, or all if none are specified.
 func (p *PubSubReceiver) Unsubscribe(channels ...string) error {
-	return p.send("UNSUBSCRIBE", channels)
+	return p.send(baseCtx(), "UNSUBSCRIBE", channels)
 }
 
 // PUnsubscribe removes the selected pattern subscriptions, or all if none are specified.
 func (p *PubSubReceiver) PUnsubscribe(patterns ...string) error {
-	return p.send("PUNSUBSCRIBE", patterns)
+	return p.send(baseCtx(), "PUNSUBSCRIBE", patterns)
 }
 
 // SUnsubscribe removes the selected shard subscriptions, or all if none are specified.
 func (p *PubSubReceiver) SUnsubscribe(channels ...string) error {
-	return p.send("SUNSUBSCRIBE", channels)
+	return p.send(baseCtx(), "SUNSUBSCRIBE", channels)
 }
 
 // Ping sends a ping while subscribed. Read the PubSubPong with Receive.
 func (p *PubSubReceiver) Ping(data string) error {
-	return p.send("PING", []string{data})
+	return p.send(baseCtx(), "PING", []string{data})
 }
 
-func (p *PubSubReceiver) send(cmd string, channels []string) error {
+func (p *PubSubReceiver) send(ctx context.Context, cmd string, channels []string) error {
 	if p.conn == nil {
-		return _ErrNoConn
+		return ErrNoConn
 	}
-	if err := p.conn.sendWithCtx(p.ctx, _Command{cmd: cmd, words: channels, info: lookupCmdInfo(cmd)}); err != nil {
+	if err := p.conn.sendWithCtx(ctx, _Command{cmd: cmd, words: channels, info: lookupCmdInfo(cmd)}); err != nil {
 		return err
 	}
-	if err := p.conn.flushWithCtx(p.ctx); err != nil {
+	if err := p.conn.flushWithCtx(ctx); err != nil {
 		// The command may still be buffered. Drop the connection instead of
 		// returning it to the pool with a pending subscription change.
 		p.conn.abort(err)
@@ -206,10 +205,18 @@ func (p *PubSubReceiver) send(cmd string, channels []string) error {
 
 // Receive reads the next event using the connection's read timeout.
 func (p *PubSubReceiver) Receive() (PubSubEvent, error) {
+	return p.ReceiveWithCtx(baseCtx())
+}
+
+// ReceiveWithCtx reads the next event with cancellation and deadline support.
+func (p *PubSubReceiver) ReceiveWithCtx(ctx context.Context) (PubSubEvent, error) {
 	if p.conn == nil {
-		return nil, _ErrNoConn
+		return nil, ErrNoConn
 	}
-	reply, err := p.conn.receiveWithCtx(p.ctx)
+	if ctx == nil {
+		ctx = baseCtx()
+	}
+	reply, err := p.conn.receiveWithCtx(ctx)
 	if err != nil {
 		return nil, err
 	}

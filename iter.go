@@ -48,7 +48,7 @@ func (IterAPI) ScanWithCtx(ctx context.Context, ex Executor, match string, count
 
 func scanCluster(ctx context.Context, cluster *Cluster, opts _ScanOpts, yield func(string, error) bool) {
 	if cluster == nil {
-		yield("", _ErrNoConn)
+		yield("", ErrNoConn)
 		return
 	}
 	if err := ctx.Err(); err != nil {
@@ -64,7 +64,7 @@ func scanCluster(ctx context.Context, cluster *Cluster, opts _ScanOpts, yield fu
 	}
 	addrs := cluster.getNodeAddrs(false)
 	if len(addrs) == 0 {
-		yield("", _ErrNoClusterConn)
+		yield("", ErrNoClusterConn)
 		return
 	}
 	slices.Sort(addrs)

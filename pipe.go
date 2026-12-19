@@ -88,7 +88,7 @@ func (p Pipeline) SendWithCtx(ctx context.Context, conn Conn) (*PipeReceiver, er
 		return nil, p.err
 	}
 	if conn == nil {
-		return nil, _ErrNoConn
+		return nil, ErrNoConn
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -124,14 +124,14 @@ func (p Pipeline) ExecWithCtx(ctx context.Context, ex Executor) ([]BaseRes, erro
 		return nil, p.sendErr
 	}
 	if ex == nil {
-		return nil, _ErrNoConn
+		return nil, ErrNoConn
 	}
 	if _, isConn := ex.(Conn); !isConn {
 		for i, item := range p.cmds {
 			q := item.rawCmd()
 			q.resolveClient()
 			if q.info.Set|q.info.Clear != 0 {
-				return nil, fmt.Errorf("redix: pipe command %d (%s): %w", i+1, q.cmd, _ErrNeedsConn)
+				return nil, fmt.Errorf("redix: pipe command %d (%s): %w", i+1, q.cmd, ErrNeedsConn)
 			}
 		}
 	}

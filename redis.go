@@ -20,7 +20,6 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"log/slog"
-	"sync/atomic"
 )
 
 // Error represents an error returned in a command reply.
@@ -64,7 +63,18 @@ type _ConnWithCtx interface {
 	ReceiveWithCtx(ctx context.Context) (reply Value, err error)
 }
 
-var _ErrNoConn = errors.New("redix: no connection")
+var (
+	// ErrClosed reports that a Pool, Cluster, or Conn has been closed.
+	ErrClosed = errors.New("redix: closed")
+	// ErrNoConn reports a nil Executor or Conn.
+	ErrNoConn = errors.New("redix: no connection")
+	// ErrNeedsConn reports that a session-state command requires a borrowed Conn.
+	ErrNeedsConn = errors.New("redix: command requires a borrowed connection")
+	// ErrNoNodeForSlot reports that no cluster node is mapped to the target slot.
+	ErrNoNodeForSlot = errors.New("redix: cluster no node for slot")
+	// ErrNoClusterConn reports that no candidate cluster node could provide a connection.
+	ErrNoClusterConn = errors.New("redix: cluster failed to get a connection")
+)
 
 type _ConnWriterWithCtx interface {
 	sendWithCtx(context.Context, _Command) error
@@ -123,42 +133,48 @@ func JSON(value any, opts ...json.Options) Argument {
 	return _JSONArg{value: value, opts: opts}
 }
 
-// A nil pointer selects slog. A stored nil function disables reporting.
-var _ErrHandler atomic.Pointer[func(error)]
-
-// SetErrHandler sets a global handler for cleanup and background errors that
-// cannot be returned to the caller. By default, redix logs them with slog.Error.
-// Pass nil to disable global error reporting. Debug logs follow slog.Default().
-//
-// The handler runs synchronously and may be called concurrently. Return
-// promptly and avoid calling back into the same connection, pool or cluster.
-// It is safe to replace the handler concurrently.
-func SetErrHandler(handler func(error)) {
-	_ErrHandler.Store(&handler)
+// _ClientLog holds per-client logger and error handler configuration.
+type _ClientLog struct {
+	logger        *slog.Logger
+	errHandler    func(error)
+	errHandlerSet bool
 }
 
 // Check before building fields. The handler can change levels at runtime.
-func debugLogger(ctx context.Context) *slog.Logger {
-	logger := slog.Default()
+func (l _ClientLog) debugLogger(ctx context.Context) *slog.Logger {
+	logger := l.logger
+	if logger == nil {
+		logger = slog.Default()
+	}
 	if logger.Enabled(ctx, slog.LevelDebug) {
 		return logger
 	}
 	return nil
 }
 
-func debugDiscard(ctx context.Context, reason string) {
-	if log := debugLogger(ctx); log != nil {
-		log.DebugContext(ctx, "redix: connection discarded", "reason", reason)
+func (l _ClientLog) debugDiscard(ctx context.Context, addr, reason string) {
+	if log := l.debugLogger(ctx); log != nil {
+		if addr != "" {
+			log.DebugContext(ctx, "redix: conn discarded", "addr", addr, "reason", reason)
+		} else {
+			log.DebugContext(ctx, "redix: conn discarded", "reason", reason)
+		}
 	}
 }
 
-func reportErr(err error) {
+func (l _ClientLog) reportErr(err error) {
 	if err == nil {
 		return
 	}
-	if handlerPtr := _ErrHandler.Load(); handlerPtr == nil {
-		slog.Error("redix", "err", err)
-	} else if handler := *handlerPtr; handler != nil {
-		handler(err)
+	if l.errHandlerSet {
+		if l.errHandler != nil {
+			l.errHandler(err)
+		}
+		return
 	}
+	logger := l.logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	logger.Error("redix: error", "err", err)
 }

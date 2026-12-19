@@ -37,14 +37,14 @@ const (
 // Err returns the original command error without consuming the result, even after Take.
 func (r BaseRes) Err() error {
 	if r.state == _ResUnset {
-		return _ErrNoConn
+		return ErrNoConn
 	}
 	return r.err
 }
 
 func newBaseRes(reply Value, err error) BaseRes {
 	if reply.raw == nil && err == nil {
-		err = _ErrNoConn
+		err = ErrNoConn
 	}
 	return BaseRes{state: _ResPending, data: reply, err: err}
 }
@@ -82,7 +82,7 @@ func connProtocol(conn Conn) Protocol {
 // reply normalizes _ErrNil to RESP null without transferring ownership.
 func (r BaseRes) reply() (Value, error) {
 	if r.state == _ResUnset {
-		return Value{}, _ErrNoConn
+		return Value{}, ErrNoConn
 	}
 	if r.state == _ResRead {
 		return Value{}, ErrResultRead
@@ -312,7 +312,7 @@ func (r BaseRes) MGetJSON[T any](opts ...json.Options) ([]T, []bool, error) {
 // The returned string or writable byte slice remains valid after connection close.
 func (r *BaseRes) Take[T OwnedType]() (T, bool, error) {
 	if r == nil {
-		return *new(T), false, _ErrNoConn
+		return *new(T), false, ErrNoConn
 	}
 	reply, err := r.reply()
 	if r.state == _ResPending {

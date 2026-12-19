@@ -193,7 +193,7 @@ func (f ScriptFallback) ExecWithCtx(ctx context.Context, ex Executor) BaseRes {
 		return newBaseRes(Value{}, _ErrNilScript)
 	}
 	if ex == nil {
-		return newBaseRes(Value{}, _ErrNoConn)
+		return newBaseRes(Value{}, ErrNoConn)
 	}
 	if ctx == nil {
 		ctx = baseCtx()

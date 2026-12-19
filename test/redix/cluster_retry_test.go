@@ -20,7 +20,7 @@ import (
 func testSlotMigration(t *testing.T, ports []string) {
 	const key = "{moving-slot}:order"
 	slot := Slot(key)
-	cluster, err := DialCluster(ports, WithReadTimeout(2*time.Second), WithWriteTimeout(2*time.Second), WithMaxActive(4, false))
+	cluster, err := DialCluster(ports, WithReadTimeout(2*time.Second), WithWriteTimeout(2*time.Second), WithMaxActive(4))
 	check.Require.NoError(t, err)
 	defer cluster.Close()
 	source := cluster.mapping[slot][0]
@@ -165,25 +165,22 @@ func testClusterStreamRetriesInitialMoved(t *testing.T, cursorID string) {
 	})
 	defer source.Close()
 
-	cluster, err := DialCluster([]string{source.Addr}, WithProtocol(RESP2))
-	check.Require.NoError(t, err)
-	defer cluster.Close()
-	// Let the MOVED refresh finish before closing either mock server.
 	refreshed := make(chan error, 1)
-	cluster.layoutRefresh = func(_, _ [HashSlots][]string) { refreshed <- nil }
-	prevHandler := _ErrHandler.Load()
-	t.Cleanup(func() { _ErrHandler.Store(prevHandler) })
-	SetErrHandler(func(err error) {
+	cluster, err := DialCluster([]string{source.Addr}, WithProtocol(RESP2), WithErrHandler(func(err error) {
 		select {
 		case refreshed <- err:
 		default:
 		}
-	})
+	}))
+	check.Require.NoError(t, err)
+	defer cluster.Close()
+	// Let the MOVED refresh finish before closing either mock server.
+	cluster.layoutRefresh = func(_, _ [HashSlots][]string) { refreshed <- nil }
 	conn, err := cluster.GetConn()
 	check.Require.NoError(t, err)
 	defer conn.Close()
-	receiver := Stream.ReadWithCtx(t.Context(), conn, 0, 0, StreamCursor{Key: key, ID: cursorID})
-	batches, err := receiver.Receive()
+	receiver := Stream.Read(conn, 0, 0, StreamCursor{Key: key, ID: cursorID})
+	batches, err := receiver.ReceiveWithCtx(t.Context())
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, 1, len(batches))
 	check.Require.Equal(t, 1, len(batches[0].Msgs))

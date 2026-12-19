@@ -19,6 +19,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"runtime"
 	"sync"
 	"time"
@@ -30,8 +31,8 @@ var _NowFunc = time.Now // for testing
 var ErrPoolExhausted = errors.New("redix: connection pool exhausted")
 
 var (
-	_ErrConnClosed = errors.New("redix: connection closed")
-	_ErrPoolClosed = errors.New("redix: get on closed pool")
+	_ErrConnClosed = fmt.Errorf("redix: connection closed: %w", ErrClosed)
+	_ErrPoolClosed = fmt.Errorf("redix: get on closed pool: %w", ErrClosed)
 )
 
 // Pool executes commands and lends connections for stateful operations.
@@ -48,6 +49,7 @@ type Pool struct {
 	maxConnLifetime time.Duration
 	addr            string
 	hook            Hook
+	log             _ClientLog
 
 	mu           sync.Mutex    // mu protects the following fields
 	closed       bool          // set to true when the pool is closed.
@@ -106,6 +108,7 @@ func newDialPool(address string, options ...Option) *Pool {
 		testOnBorrow:    o.testOnBorrow,
 		addr:            address,
 		hook:            chainHooks(o.hooks),
+		log:             o.log,
 		dialFunc: func(ctx context.Context) (_ConnWithCtx, error) {
 			return o.dial(ctx, address)
 		},
@@ -135,7 +138,7 @@ func (p *Pool) GetConnWithCtx(ctx context.Context) (Conn, error) {
 
 func (p *Pool) connForExec(ctx context.Context) (Conn, bool, error) {
 	if p == nil {
-		return nil, false, _ErrNoConn
+		return nil, false, ErrNoConn
 	}
 	conn, err := p.acquire(ctx)
 	return conn, true, err
@@ -177,8 +180,8 @@ func (p *Pool) borrow(ctx context.Context) (*_ActiveConn, error) {
 			pc := p.idle.back
 			p.idle.popBack()
 			p.mu.Unlock()
-			reportErr(pc.c.Close())
-			debugDiscard(ctx, "idle_timeout")
+			p.log.reportErr(pc.c.Close())
+			p.log.debugDiscard(ctx, p.addr, "idle_timeout")
 			p.mu.Lock()
 			p.active--
 		}
@@ -193,15 +196,15 @@ func (p *Pool) borrow(ctx context.Context) (*_ActiveConn, error) {
 		*ac = _ActiveConn{pc: pc}
 		switch {
 		case p.maxConnLifetime != 0 && _NowFunc().Sub(pc.created) >= p.maxConnLifetime:
-			debugDiscard(ctx, "max_lifetime")
+			p.log.debugDiscard(ctx, p.addr, "max_lifetime")
 		case p.testOnBorrow != nil && p.testOnBorrow(ctx, ac, pc.t) != nil,
 			pc.c.Err() != nil:
-			debugDiscard(ctx, "health_check")
+			p.log.debugDiscard(ctx, p.addr, "health_check")
 		default:
 			ac.p = p
 			return ac, nil
 		}
-		reportErr(pc.c.Close())
+		p.log.reportErr(pc.c.Close())
 		p.mu.Lock()
 		p.active--
 	}
@@ -237,7 +240,7 @@ func (p *Pool) borrow(ctx context.Context) (*_ActiveConn, error) {
 	}
 	pc := &_PoolConn{c: c, created: _NowFunc()}
 	if err := c.Err(); err != nil {
-		reportErr(p.put(pc, true))
+		p.log.reportErr(p.put(pc, true))
 		return nil, err
 	}
 	pc.handle = _ActiveConn{p: p, pc: pc}
@@ -310,7 +313,7 @@ func (p *Pool) Close() error {
 	}
 	p.mu.Unlock()
 	for ; pc != nil; pc = pc.next {
-		reportErr(pc.c.Close())
+		p.log.reportErr(pc.c.Close())
 	}
 	return nil
 }
@@ -405,7 +408,7 @@ func (p *Pool) put(pc *_PoolConn, forceClose bool) error {
 	}
 	p.mu.Unlock()
 	if overLimit {
-		debugDiscard(baseCtx(), "max_idle")
+		p.log.debugDiscard(baseCtx(), p.addr, "max_idle")
 	}
 	return err
 }
@@ -429,8 +432,10 @@ func (ac *_ActiveConn) abort(err error) {
 	if pc := ac.pc; pc != nil {
 		if raw, ok := pc.c.(*_Conn); ok {
 			_ = raw.fatal(err)
+		} else if ac.p != nil {
+			ac.p.log.reportErr(pc.c.Close())
 		} else {
-			reportErr(pc.c.Close())
+			(_ClientLog{}).reportErr(pc.c.Close())
 		}
 	}
 }
@@ -451,7 +456,16 @@ var _ResetSentinel = sync.OnceValue(func() []byte {
 })
 
 func (ac *_ActiveConn) Close() error { return ac.close() }
-func (ac *_ActiveConn) CloseQuiet()  { reportErr(ac.close()) }
+func (ac *_ActiveConn) CloseQuiet() {
+	p := ac.p
+	if err := ac.close(); err != nil {
+		if p != nil {
+			p.log.reportErr(err)
+		} else {
+			(_ClientLog{}).reportErr(err)
+		}
+	}
+}
 
 func (ac *_ActiveConn) close() error {
 	pc := ac.pc
@@ -557,7 +571,7 @@ func (ac *_ActiveConn) Err() error {
 // A normal Exec also drains earlier replies and can return an earlier error.
 func (ac *_ActiveConn) checkPending() error {
 	if ac == nil {
-		return _ErrNoConn
+		return ErrNoConn
 	}
 	if err := ac.Err(); err != nil {
 		return err

@@ -53,13 +53,13 @@ func TestStream(t *testing.T) {
 	check.Require.NoError(t, err)
 	check.Require.True(t, len(metadata) > 0)
 
-	batches, err := redix.Stream.ReadWithCtx(ctx, stream, 1, 0, redix.StreamCursor{Key: key, ID: "0"}).Receive()
+	batches, err := redix.Stream.Read(stream, 1, 0, redix.StreamCursor{Key: key, ID: "0"}).ReceiveWithCtx(ctx)
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, []redix.StreamBatch{{Key: key, Msgs: msgs}}, batches)
 
-	groupReader := redix.Stream.ReadGroupWithCtx(ctx, stream, group, "worker-1", 1, 0,
+	groupReader := redix.Stream.ReadGroup(stream, group, "worker-1", 1, 0,
 		redix.StreamCursor{Key: key, ID: ">"})
-	batches, err = groupReader.Receive()
+	batches, err = groupReader.ReceiveWithCtx(ctx)
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, []redix.StreamBatch{{Key: key, Msgs: msgs}}, batches)
 	check.Require.Equal(t, []string{id}, batches[0].IDs())
@@ -70,8 +70,8 @@ func TestStream(t *testing.T) {
 	check.Require.NoError(t, err)
 	check.Require.Zero(t, count)
 
-	tail := redix.Stream.ReadWithCtx(ctx, stream, 1, 0, redix.StreamCursor{Key: key, ID: "$"})
-	batches, err = tail.Receive()
+	tail := redix.Stream.Read(stream, 1, 0, redix.StreamCursor{Key: key, ID: "$"})
+	batches, err = tail.ReceiveWithCtx(ctx)
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, 0, len(batches))
 
@@ -79,7 +79,7 @@ func TestStream(t *testing.T) {
 	next, present, err := xAddRes.Get[string]()
 	check.Require.NoError(t, err)
 	check.Require.True(t, present)
-	batches, err = tail.Receive()
+	batches, err = tail.ReceiveWithCtx(ctx)
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, 1, len(batches))
 	check.Require.Equal(t, 1, len(batches[0].Msgs))

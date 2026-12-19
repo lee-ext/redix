@@ -504,7 +504,7 @@ func isNodeFailure(err error) bool {
 	return errors.As(err, &netErr) ||
 		errors.Is(err, io.EOF) ||
 		errors.Is(err, io.ErrUnexpectedEOF) ||
-		errors.Is(err, _ErrNoClusterConn)
+		errors.Is(err, ErrNoClusterConn)
 }
 
 func (c *_ClusterConn) observeMove(err error) {
@@ -567,7 +567,13 @@ func (c *_ClusterConn) abort(err error) {
 }
 
 func (c *_ClusterConn) Close() error { return c.close() }
-func (c *_ClusterConn) CloseQuiet()  { reportErr(c.close()) }
+func (c *_ClusterConn) CloseQuiet() {
+	if c.cluster != nil {
+		c.cluster.log.reportErr(c.close())
+		return
+	}
+	(_ClientLog{}).reportErr(c.close())
+}
 
 func (c *_ClusterConn) close() error {
 	c.mu.Lock()

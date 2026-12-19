@@ -110,7 +110,7 @@ func TestIterScanFamily(t *testing.T) {
 func TestClusterNodeFailureAndRefreshInterval(t *testing.T) {
 	check.Require.True(t, isNodeFailure(io.EOF))
 	check.Require.True(t, isNodeFailure(io.ErrUnexpectedEOF))
-	check.Require.True(t, isNodeFailure(_ErrNoClusterConn))
+	check.Require.True(t, isNodeFailure(ErrNoClusterConn))
 	check.Require.True(t, isNodeFailure(&net.OpError{Op: "read", Err: errors.New("connection reset")}))
 
 	check.Require.False(t, isNodeFailure(nil))

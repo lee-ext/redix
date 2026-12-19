@@ -227,7 +227,7 @@ func (c CmdFuncDelete) ExecWithCtx(ctx context.Context, ex Executor) BaseRes {
 
 func execOnExecutorOrMasters(ctx context.Context, ex Executor, q _Command) BaseRes {
 	if ex == nil {
-		return newBaseRes(Value{}, _ErrNoConn)
+		return newBaseRes(Value{}, ErrNoConn)
 	}
 	if ctx == nil {
 		ctx = baseCtx()
@@ -399,7 +399,7 @@ func (f FuncFallback) ExecWithCtx(ctx context.Context, ex Executor) BaseRes {
 		return newBaseRes(Value{}, _ErrNoFuncSource)
 	}
 	if ex == nil {
-		return newBaseRes(Value{}, _ErrNoConn)
+		return newBaseRes(Value{}, ErrNoConn)
 	}
 	if ctx == nil {
 		ctx = baseCtx()

@@ -18,10 +18,9 @@ type StreamAPI struct{}
 var Stream StreamAPI
 
 // StreamReceiver reads successive batches on a borrowed connection.
-// Use Receive from one goroutine and close the original Conn after use.
+// Use Receive or ReceiveWithCtx from one goroutine and close the original Conn after use.
 type StreamReceiver struct {
 	conn     Conn
-	ctx      context.Context
 	cmd      string
 	group    string
 	consumer string
@@ -47,31 +46,15 @@ type StreamCursor struct {
 
 // Read prepares a receiver that reads after each supplied cursor. The receiver
 // copies the cursors and advances its own copy after a successful reply.
-func (s StreamAPI) Read(conn Conn, count int, block time.Duration, cursors ...StreamCursor) *StreamReceiver {
-	return s.ReadWithCtx(baseCtx(), conn, count, block, cursors...)
-}
-
-// ReadWithCtx uses ctx for all reads from the receiver.
-func (StreamAPI) ReadWithCtx(ctx context.Context, conn Conn, count int, block time.Duration, cursors ...StreamCursor) *StreamReceiver {
-	if ctx == nil {
-		ctx = baseCtx()
-	}
-	s := &StreamReceiver{conn: conn, ctx: ctx, cmd: "XREAD", count: count, cursors: slices.Clone(cursors)}
+func (StreamAPI) Read(conn Conn, count int, block time.Duration, cursors ...StreamCursor) *StreamReceiver {
+	s := &StreamReceiver{conn: conn, cmd: "XREAD", count: count, cursors: slices.Clone(cursors)}
 	s.SetBlock(block)
 	return s
 }
 
 // ReadGroup prepares a consumer group receiver. Use ">" to read new entries.
-func (s StreamAPI) ReadGroup(conn Conn, group, consumer string, count int, block time.Duration, cursors ...StreamCursor) *StreamReceiver {
-	return s.ReadGroupWithCtx(baseCtx(), conn, group, consumer, count, block, cursors...)
-}
-
-// ReadGroupWithCtx uses ctx for all reads from the receiver.
-func (StreamAPI) ReadGroupWithCtx(ctx context.Context, conn Conn, group, consumer string, count int, block time.Duration, cursors ...StreamCursor) *StreamReceiver {
-	if ctx == nil {
-		ctx = baseCtx()
-	}
-	s := &StreamReceiver{conn: conn, ctx: ctx, cmd: "XREADGROUP", group: group, consumer: consumer, count: count, cursors: slices.Clone(cursors)}
+func (StreamAPI) ReadGroup(conn Conn, group, consumer string, count int, block time.Duration, cursors ...StreamCursor) *StreamReceiver {
+	s := &StreamReceiver{conn: conn, cmd: "XREADGROUP", group: group, consumer: consumer, count: count, cursors: slices.Clone(cursors)}
 	s.SetBlock(block)
 	return s
 }
@@ -283,13 +266,21 @@ func optionalStreamMsg(value Value) (*StreamMsg, error) {
 // Receive reads one batch and advances cursors only after decoding succeeds.
 // A server-side timeout or an empty reply returns nil, nil.
 func (s *StreamReceiver) Receive() ([]StreamBatch, error) {
+	return s.ReceiveWithCtx(baseCtx())
+}
+
+// ReceiveWithCtx is like Receive with per-call cancellation and deadline support.
+func (s *StreamReceiver) ReceiveWithCtx(ctx context.Context) ([]StreamBatch, error) {
 	if len(s.cursors) == 0 {
 		return nil, errors.New("redix: stream read requires at least one cursor")
 	}
 	if s.conn == nil {
-		return nil, _ErrNoConn
+		return nil, ErrNoConn
 	}
-	if err := s.ctx.Err(); err != nil {
+	if ctx == nil {
+		ctx = baseCtx()
+	}
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 
@@ -317,9 +308,9 @@ func (s *StreamReceiver) Receive() ([]StreamBatch, error) {
 			var data Value
 			var err error
 			if clustered {
-				data, err = cluster.doQueryAtSlot(s.ctx, slot, followRedirects, &q)
+				data, err = cluster.doQueryAtSlot(ctx, slot, followRedirects, &q)
 			} else {
-				data, err = s.conn.exec(s.ctx, q)
+				data, err = s.conn.exec(ctx, q)
 			}
 			if err != nil {
 				return nil, err
@@ -355,9 +346,9 @@ func (s *StreamReceiver) Receive() ([]StreamBatch, error) {
 	var reply Value
 	var err error
 	if clustered {
-		reply, err = cluster.doQueryAtSlot(s.ctx, slot, followRedirects, &q)
+		reply, err = cluster.doQueryAtSlot(ctx, slot, followRedirects, &q)
 	} else {
-		reply, err = s.conn.exec(s.ctx, q)
+		reply, err = s.conn.exec(ctx, q)
 	}
 	if err != nil {
 		return nil, err

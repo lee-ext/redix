@@ -23,6 +23,7 @@ type Cluster struct {
 	poolWaitTime    time.Duration
 	refreshInterval time.Duration
 	layoutRefresh   func(old, new [HashSlots][]string)
+	log             _ClientLog
 
 	mu          sync.RWMutex        // protects following fields
 	err         error               // closed cluster error
@@ -56,6 +57,7 @@ func DialClusterWithCtx(ctx context.Context, startupNodes []string, options ...O
 		poolWaitTime:    o.poolWaitTime,
 		refreshInterval: o.refreshInterval,
 		layoutRefresh:   o.layoutRefresh,
+		log:             o.log,
 	}
 	if err := cluster.RefreshWithCtx(ctx); err != nil {
 		_ = cluster.Close()
@@ -92,18 +94,18 @@ func (c *Cluster) startPeriodicRefresh() {
 	}()
 }
 
-func reportClusterRefreshErr(err error) {
+func (c *Cluster) reportClusterRefreshErr(err error) {
 	if err == nil || errors.Is(err, _ErrClusterClosed) {
 		return
 	}
-	reportErr(fmt.Errorf("redix: cluster refresh failed: %w", err))
+	c.log.reportErr(fmt.Errorf("redix: cluster refresh failed: %w", err))
 }
 
-func reportClusterRetryCloseErr(err error) {
+func (c *Cluster) reportClusterRetryCloseErr(err error) {
 	if err == nil {
 		return
 	}
-	reportErr(fmt.Errorf("redix: cluster retry cleanup failed: %w", err))
+	c.log.reportErr(fmt.Errorf("redix: cluster retry cleanup failed: %w", err))
 }
 
 func (c *Cluster) getConnForAddr(ctx context.Context, addr string) (*_ActiveConn, error) {
@@ -159,18 +161,14 @@ func (c *Cluster) getFromPool(ctx context.Context, p *Pool) (*_ActiveConn, error
 	return p.acquire(ctx)
 }
 
-var (
-	_ErrNoNodeForSlot = errors.New("redix: cluster no node for slot")
-	_ErrClusterClosed = errors.New("redix: cluster closed")
-	_ErrNoClusterConn = errors.New("redix: cluster failed to get a connection")
-)
+var _ErrClusterClosed = fmt.Errorf("redix: cluster closed: %w", ErrClosed)
 
 func (c *Cluster) getConnForSlot(ctx context.Context, slot int, readOnly bool) (*_ActiveConn, string, error) {
 	c.mu.RLock()
 	addrs := c.mapping[slot]
 	c.mu.RUnlock()
 	if len(addrs) == 0 {
-		return nil, "", _ErrNoNodeForSlot
+		return nil, "", ErrNoNodeForSlot
 	}
 
 	// mapping slices are never altered, they are replaced when refreshing
@@ -196,7 +194,7 @@ func (c *Cluster) getNodeConn(ctx context.Context, addr string, readOnly bool) (
 		return conn, err
 	}
 	if _, err := conn.do(ctx, "READONLY"); err != nil {
-		reportErr(conn.discard())
+		c.log.reportErr(conn.discard())
 		return nil, err
 	}
 	return conn, nil
@@ -218,7 +216,7 @@ func (c *Cluster) getRandomConn(ctx context.Context, readOnly bool) (*_ActiveCon
 		}
 		failures = append(failures, err)
 	}
-	return nil, "", errors.Join(append([]error{_ErrNoClusterConn}, failures...)...)
+	return nil, "", errors.Join(append([]error{ErrNoClusterConn}, failures...)...)
 }
 
 func (c *Cluster) getConn(ctx context.Context, preferredSlot int, readOnly bool) (conn *_ActiveConn, addr string, err error) {
@@ -232,14 +230,14 @@ func (c *Cluster) getConn(ctx context.Context, preferredSlot int, readOnly bool)
 			// Keep the fallback for wrapped network timeouts from the dialer.
 			return nil, "", err
 		}
-		if err == _ErrNoNodeForSlot || isNodeFailure(err) {
+		if err == ErrNoNodeForSlot || isNodeFailure(err) {
 			c.requestRefresh(nil)
 		}
 	}
 	if preferredSlot < 0 || err != nil {
 		slotErr := err
 		conn, addr, err = c.getRandomConn(ctx, readOnly)
-		if err != nil && slotErr != nil && slotErr != _ErrNoNodeForSlot {
+		if err != nil && slotErr != nil && slotErr != ErrNoNodeForSlot {
 			err = errors.Join(slotErr, err)
 		}
 	}
@@ -289,7 +287,7 @@ func (c *Cluster) GetConnWithCtx(ctx context.Context) (Conn, error) {
 
 func (c *Cluster) connForExec(ctx context.Context) (Conn, bool, error) {
 	if c == nil {
-		return nil, false, _ErrNoConn
+		return nil, false, ErrNoConn
 	}
 	conn, err := c.GetConnWithCtx(ctx)
 	return conn, true, err

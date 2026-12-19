@@ -19,6 +19,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"time"
 )
@@ -63,6 +64,7 @@ type _Options struct {
 	maxConnLifetime time.Duration
 	testOnBorrow    func(ctx context.Context, c Conn, lastUsed time.Time) error
 	hooks           []Hook
+	log             _ClientLog
 
 	// Cluster options
 	createPool      func(address string, options ...Option) (*Pool, error)
@@ -78,14 +80,41 @@ func WithNetwork(network string) Option {
 	}}
 }
 
-// WithMaxActive sets the active connection limit and wait behavior on each pool,
-// including cluster node pools. Defaults to min(16 * GOMAXPROCS, 128) with
-// wait=false. Pass 0 for unlimited connections. Negative limits are invalid.
-// When the pool is full, wait=false returns ErrPoolExhausted. With wait=true,
-// use a context deadline to bound the wait time.
-func WithMaxActive(maxActive int, wait bool) Option {
+// WithMaxActive sets the active connection limit on each pool, including cluster
+// node pools. Defaults to min(16 * GOMAXPROCS, 128). Pass 0 for unlimited
+// connections. Negative limits are invalid.
+func WithMaxActive(n int) Option {
 	return Option{func(o *_Options) {
-		o.maxActive, o.maxActiveSet, o.wait = maxActive, true, wait
+		o.maxActive, o.maxActiveSet = n, true
+	}}
+}
+
+// WithWait controls whether pool acquisition waits when MaxActive is reached.
+// Defaults to false, returning ErrPoolExhausted immediately. When true, pass a
+// context deadline to bound the wait time.
+func WithWait(wait bool) Option {
+	return Option{func(o *_Options) {
+		o.wait = wait
+	}}
+}
+
+// WithErrHandler sets a client-level handler for cleanup and background errors
+// that cannot be returned to the caller. By default, errors are logged with the
+// client's logger (or slog.Default()). Pass nil to disable error reporting.
+//
+// The handler runs synchronously and may be called concurrently. Return promptly
+// and avoid calling back into the same connection, pool, or cluster.
+func WithErrHandler(handler func(error)) Option {
+	return Option{func(o *_Options) {
+		o.log.errHandler, o.log.errHandlerSet = handler, true
+	}}
+}
+
+// WithLogger sets the slog.Logger used for debug events and default background
+// error logging on this Pool or Cluster. A nil logger falls back to slog.Default().
+func WithLogger(logger *slog.Logger) Option {
+	return Option{func(o *_Options) {
+		o.log.logger = logger
 	}}
 }
 
@@ -294,7 +323,7 @@ func (o _Options) dial(ctx context.Context, address string) (_ConnWithCtx, error
 		if tlsConfig.ServerName == "" {
 			host, _, err := net.SplitHostPort(address)
 			if err != nil {
-				reportErr(netConn.Close())
+				o.log.reportErr(netConn.Close())
 				return nil, err
 			}
 			tlsConfig.ServerName = host
@@ -308,7 +337,7 @@ func (o _Options) dial(ctx context.Context, address string) (_ConnWithCtx, error
 			defer cancel()
 		}
 		if err := tlsConn.HandshakeContext(handshakeCtx); err != nil {
-			reportErr(netConn.Close())
+			o.log.reportErr(netConn.Close())
 			if context.Cause(handshakeCtx) == (_TLSTimeoutErr{}) {
 				return nil, _TLSTimeoutErr{}
 			}
@@ -319,6 +348,7 @@ func (o _Options) dial(ctx context.Context, address string) (_ConnWithCtx, error
 	}
 
 	c := newConnWithBuffers(netConn, o.protocol, o.readTimeout, o.writeTimeout, o.readBufferSize, o.writeBufferSize)
+	c.log = o.log
 
 	if o.protocol == RESP3 {
 		if err := c.hello(ctx, o.username, o.password, o.clientName); err != nil {
@@ -348,8 +378,8 @@ func (o _Options) dial(ctx context.Context, address string) (_ConnWithCtx, error
 		}
 	}
 
-	if log := debugLogger(ctx); log != nil {
-		log.DebugContext(ctx, "redix: connection opened", "addr", address)
+	if log := o.log.debugLogger(ctx); log != nil {
+		log.DebugContext(ctx, "redix: conn opened", "addr", address)
 	}
 	return c, nil
 }

@@ -184,7 +184,7 @@ func (c *_Command) sendError() error {
 
 func (c _Command) run(ctx context.Context, ex Executor) (Value, Protocol, error) {
 	if ex == nil {
-		return Value{}, 0, _ErrNoConn
+		return Value{}, 0, ErrNoConn
 	}
 	if err := c.sendError(); err != nil {
 		return Value{}, 0, err
@@ -193,7 +193,7 @@ func (c _Command) run(ctx context.Context, ex Executor) (Value, Protocol, error)
 	c.resolveClient()
 	if c.cmd == "" || c.info.Set|c.info.Clear != 0 {
 		if _, ok := ex.(Conn); !ok {
-			return Value{}, 0, _ErrNeedsConn
+			return Value{}, 0, ErrNeedsConn
 		}
 	}
 	if ctx == nil {
@@ -214,7 +214,7 @@ func (c _Command) rawCmd() _Command { return c }
 
 func (c _Command) Send(conn Conn) error {
 	if conn == nil {
-		return _ErrNoConn
+		return ErrNoConn
 	}
 	if err := c.sendError(); err != nil {
 		return err

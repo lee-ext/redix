@@ -42,8 +42,8 @@ type Conn interface {
 	// Close drains pending replies, returns the connection to its pool,
 	// and reports any cleanup error.
 	Close() error
-	// CloseQuiet is like Close, forwarding any cleanup error to SetErrHandler
-	// instead of returning it. Convenient for defer conn.CloseQuiet().
+	// CloseQuiet is like Close, forwarding any cleanup error to WithErrHandler
+	// (or the client's logger by default). Convenient for defer conn.CloseQuiet().
 	CloseQuiet()
 	// Err reports why the connection is unusable.
 	Err() error
@@ -69,12 +69,12 @@ type Conn interface {
 var (
 	_ErrPubSubCmd      = errors.New("redix: use PubSub for subscription commands")
 	_ErrNotClusterConn = errors.New("redix: not a cluster connection")
-	_ErrNeedsConn      = errors.New("redix: command requires a borrowed connection")
 )
 
 // _Conn is the low-level implementation of connection
 type _Conn struct {
 	protocol Protocol
+	log      _ClientLog
 
 	// Shared
 	mu      sync.Mutex
@@ -151,7 +151,7 @@ func (c *_Conn) fatal(err error) error {
 		closeErr = c.conn.Close()
 	}
 	c.mu.Unlock()
-	reportErr(closeErr)
+	c.log.reportErr(closeErr)
 	return err
 }
 

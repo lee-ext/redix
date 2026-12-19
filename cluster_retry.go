@@ -77,7 +77,7 @@ func (rc *_RetryConn) doWithCtx(ctx context.Context, slot int, q *_Command) (Val
 			break
 		}
 		if redirect == nil {
-			if log := debugLogger(ctx); log != nil {
+			if log := rc.c.cluster.log.debugLogger(ctx); log != nil {
 				log.DebugContext(ctx, "redix: cluster retry", "reason", "TRYAGAIN",
 					"attempt", attempt+1, "delay", rc.tryAgainDelay)
 			}
@@ -91,7 +91,7 @@ func (rc *_RetryConn) doWithCtx(ctx context.Context, slot int, q *_Command) (Val
 			continue
 		}
 
-		if log := debugLogger(ctx); log != nil {
+		if log := rc.c.cluster.log.debugLogger(ctx); log != nil {
 			log.DebugContext(ctx, "redix: cluster redirect", "type", redirect.Type,
 				"slot", redirect.NewSlot, "addr", redirect.Addr)
 		}
@@ -139,7 +139,7 @@ func (c *_ClusterConn) doAsk(ctx context.Context, addr string, q *_Command) (rep
 		incomplete := err != nil && !isServerError(err)
 		switch {
 		case borrowed && incomplete:
-			reportErr(conn.discard())
+			c.cluster.log.reportErr(conn.discard())
 		case incomplete:
 			conn.abort(err)
 		case borrowed:
@@ -168,7 +168,7 @@ func (c *_ClusterConn) move(ctx context.Context, redirect *_RedirError) error {
 	c.mu.Unlock()
 
 	if closeErr != nil {
-		go reportClusterRetryCloseErr(closeErr)
+		go cluster.reportClusterRetryCloseErr(closeErr)
 	}
 	if readOnly {
 		cluster.mu.RLock()

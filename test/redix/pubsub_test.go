@@ -149,7 +149,7 @@ func TestPubSubSubscribeDefaults(t *testing.T) {
 
 			sub, err := subscribe(conn, "orders")
 			check.Require.NoError(t, err)
-			check.Require.Equal(t, baseCtx(), sub.ctx)
+			check.Require.NotNil(t, sub)
 			check.Require.Contains(t, wire.String(), "\r\n"+cmd+"\r\n")
 		})
 	}
@@ -190,6 +190,6 @@ func TestPubSubReceiveEvents(t *testing.T) {
 	check.Require.Equal(t, int64(43), number)
 
 	cancel()
-	_, err = sub.Receive()
+	_, err = sub.ReceiveWithCtx(ctx)
 	check.Require.ErrorIs(t, err, context.Canceled)
 }

@@ -15,7 +15,7 @@ import (
 )
 
 func TestResultErr(t *testing.T) {
-	check.Require.ErrorIs(t, BaseRes{}.Err(), _ErrNoConn)
+	check.Require.ErrorIs(t, BaseRes{}.Err(), ErrNoConn)
 	check.Require.NoError(t, Cmd.Raw("PING").Exec(hotPool(t, "+PONG\r\n")).Err())
 	pool := hotPool(t, "-ERR failed\r\n")
 	check.Require.ErrorIs(t, Cmd.Raw("FAIL").ExecWithCtx(t.Context(), pool).Err(), Error("ERR failed"))

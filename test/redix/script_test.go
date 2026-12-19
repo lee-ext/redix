@@ -106,7 +106,7 @@ func TestScriptFallbackErrors(t *testing.T) {
 	var script *LuaScript
 	check.Require.ErrorIs(t, script.EvalSHA().Fallback().Exec(&Pool{}).Err(), _ErrNilScript)
 	call := Script.Lua("return 1").EvalSHA().Fallback()
-	check.Require.ErrorIs(t, call.Exec(nil).Err(), _ErrNoConn)
+	check.Require.ErrorIs(t, call.Exec(nil).Err(), ErrNoConn)
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()

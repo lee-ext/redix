@@ -155,7 +155,7 @@ func TestPoolPipeline(t *testing.T) {
 
 func TestPoolGetConn(t *testing.T) {
 	res := Cmd.Raw("PING").Exec(nil)
-	check.Require.ErrorIs(t, res.Err(), _ErrNoConn)
+	check.Require.ErrorIs(t, res.Err(), ErrNoConn)
 
 	d := _PoolDialer{t: t}
 	pool := &Pool{maxIdle: 1, maxActive: 1, dialFunc: d.dialWithCtx}
@@ -248,7 +248,7 @@ func TestPoolContextualConnections(t *testing.T) {
 	check.Require.ErrorIs(t, cmd.ReceiveWithCtx(ctx).Err(), context.Canceled)
 	_, err = PubSub.SubscribeWithCtx(ctx, cmd, "events")
 	check.Require.ErrorIs(t, err, context.Canceled)
-	_, err = Stream.ReadWithCtx(ctx, cmd, 1, 0, StreamCursor{Key: "events", ID: "0"}).Receive()
+	_, err = Stream.Read(cmd, 1, 0, StreamCursor{Key: "events", ID: "0"}).ReceiveWithCtx(ctx)
 	check.Require.ErrorIs(t, err, context.Canceled)
 	check.Require.NoError(t, cmd.Err())
 
@@ -948,7 +948,7 @@ func TestRejectedTransactionCleanup(t *testing.T) {
 	} {
 		for _, mode := range []string{"direct", "pipeline", "unread", "drain", "next command"} {
 			t.Run(tc.end+"/"+mode, func(t *testing.T) {
-				p, err := DialPool(addr, defaultServerOptions(WithMaxActive(1, false), WithReadTimeout(time.Second))...)
+				p, err := DialPool(addr, defaultServerOptions(WithMaxActive(1), WithReadTimeout(time.Second))...)
 				check.Require.NoError(t, err)
 				defer p.Close()
 				conn, err := p.GetConn()
@@ -1009,9 +1009,9 @@ func TestBufferedCleanupTracksOnlyCommandReplies(t *testing.T) {
 }
 
 func TestWithMaxActive(t *testing.T) {
-	_, err := DialPool("", WithMaxActive(-1, true))
+	_, err := DialPool("", WithMaxActive(-1), WithWait(true))
 	check.Require.ErrorContains(t, err, "negative pool limit")
-	opts := []Option{WithMaxActive(1, false), WithProtocol(RESP2), dialTestConn("", io.Discard)}
+	opts := []Option{WithMaxActive(1), WithProtocol(RESP2), dialTestConn("", io.Discard)}
 	p, err := DialPool("", opts...)
 	check.Require.NoError(t, err)
 	defer p.Close()
@@ -1033,7 +1033,7 @@ func TestWithMaxActive(t *testing.T) {
 
 func TestDialPoolLimitWait(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		p, err := DialPool("", WithMaxActive(1, true), WithProtocol(RESP2), dialTestConn("", io.Discard))
+		p, err := DialPool("", WithMaxActive(1), WithWait(true), WithProtocol(RESP2), dialTestConn("", io.Discard))
 		check.Require.NoError(t, err)
 		defer p.Close()
 		conn, err := p.GetConn()

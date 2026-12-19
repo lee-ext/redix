@@ -73,7 +73,7 @@ func TestRESP3StreamReply(t *testing.T) {
 	})
 	stream := pooledTestConn(connection)
 	check.Require.NoError(t, Cmd.XAdd(key, "1-0", "field", "value").ExecWithCtx(t.Context(), stream).Err())
-	batches, err := Stream.ReadWithCtx(t.Context(), stream, 0, 0, StreamCursor{Key: key, ID: "0"}).Receive()
+	batches, err := Stream.Read(stream, 0, 0, StreamCursor{Key: key, ID: "0"}).ReceiveWithCtx(t.Context())
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, []StreamBatch{{Key: key, Msgs: []StreamMsg{{
 		ID:     "1-0",
@@ -207,30 +207,30 @@ func TestStreamReceiver(t *testing.T) {
 	check.Require.Equal(t, want, msgs)
 
 	cursors := []StreamCursor{{Key: key, ID: "0"}}
-	reader := Stream.ReadWithCtx(ctx, stream, 0, 0, cursors...)
-	batches, err := reader.Receive()
+	reader := Stream.Read(stream, 0, 0, cursors...)
+	batches, err := reader.ReceiveWithCtx(ctx)
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, []StreamBatch{{Key: key, Msgs: want}}, batches)
 	check.Require.Equal(t, "0", cursors[0].ID)
 
 	reader.SetBlock(20 * time.Millisecond)
-	batches, err = reader.Receive()
+	batches, err = reader.ReceiveWithCtx(ctx)
 	check.Require.NoError(t, err)
 	check.Require.Nil(t, batches)
 
 	// Redis returns a null field list when reading a deleted pending entry.
 	check.Require.NoError(t, Cmd.XGroupCreate(key, "workers", "0").ExecWithCtx(ctx, stream).Err())
-	_, err = Stream.ReadGroupWithCtx(ctx, stream, "workers", "worker-1", 0, 0,
-		StreamCursor{Key: key, ID: ">"}).Receive()
+	_, err = Stream.ReadGroup(stream, "workers", "worker-1", 0, 0,
+		StreamCursor{Key: key, ID: ">"}).ReceiveWithCtx(ctx)
 	check.Require.NoError(t, err)
 	_, err = admin.Do("XDEL", key, id)
 	check.Require.NoError(t, err)
-	batches, err = Stream.ReadGroupWithCtx(ctx, stream, "workers", "worker-1", 0, 0,
-		StreamCursor{Key: key, ID: "0"}).Receive()
+	batches, err = Stream.ReadGroup(stream, "workers", "worker-1", 0, 0,
+		StreamCursor{Key: key, ID: "0"}).ReceiveWithCtx(ctx)
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, []StreamBatch{{Key: key, Msgs: []StreamMsg{{ID: id}}}}, batches)
 
 	cancel()
-	_, err = Stream.ReadWithCtx(ctx, stream, 0, 0, StreamCursor{Key: key, ID: "0"}).Receive()
+	_, err = Stream.Read(stream, 0, 0, StreamCursor{Key: key, ID: "0"}).ReceiveWithCtx(ctx)
 	check.Require.ErrorIs(t, err, context.Canceled)
 }

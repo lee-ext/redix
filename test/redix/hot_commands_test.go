@@ -51,7 +51,7 @@ func TestHotCommandsReuse(t *testing.T) {
 		// WATCH also accepts string keys, but requires a borrowed connection.
 		blocked := watch.Exec(ex)
 		_, _, err := blocked.Get[string]()
-		check.Require.ErrorIs(t, err, _ErrNeedsConn)
+		check.Require.ErrorIs(t, err, ErrNeedsConn)
 		for i, exec := range []func(Executor) OneRes{set.Exec, get.Exec, update.Exec, exists.Exec} {
 			res := exec(ex)
 			got, _, err := res.Get[string]()
@@ -116,7 +116,7 @@ func TestHotCommandsMutableClient(t *testing.T) {
 		copy(sub, name)
 		result := cmd.Exec(pool)
 		if name == "SETNAME" {
-			check.Require.ErrorIs(t, result.Err(), _ErrNeedsConn)
+			check.Require.ErrorIs(t, result.Err(), ErrNeedsConn)
 		} else {
 			check.Require.NoError(t, result.Err())
 		}

@@ -45,7 +45,7 @@ Share a `*Pool` or `*Cluster` across goroutines. Both implement `redix.Executor`
 
 `DialPool` and default cluster node pools keep up to `min(4 * GOMAXPROCS, 32)` idle connections per pool. Connections open on demand and expire after one minute of inactivity. Pass `redix.WithMaxIdle(n)` and `redix.WithIdleTimeout(d)` to customize retention.
 
-Use `redix.Tx.Batch(...).Exec(pool)` for a transaction with a fixed list of commands. For `WATCH`, manual transactions, pipelines, Pub/Sub, Stream receivers, or commands that change connection state such as `SELECT`, borrow a `redix.Conn`. Both `Pool` and `Cluster` provide `GetConn()` and `GetConnWithCtx(ctx)`. After checking the error, close it with `defer conn.CloseQuiet()` (routes cleanup errors to `SetErrHandler`) or check `conn.Close()` directly (`Conn` implements `io.Closer`). A borrowed connection also implements `Executor` and stays with its caller across commands.
+Use `redix.Tx.Batch(...).Exec(pool)` for a transaction with a fixed list of commands. For `WATCH`, manual transactions, pipelines, Pub/Sub, Stream receivers, or commands that change connection state such as `SELECT`, borrow a `redix.Conn`. Both `Pool` and `Cluster` provide `GetConn()` and `GetConnWithCtx(ctx)`. After checking the error, close it with `defer conn.CloseQuiet()` (routes cleanup errors to `WithErrHandler` / logger) or check `conn.Close()` directly (`Conn` implements `io.Closer`). A borrowed connection also implements `Executor` and stays with its caller across commands.
 
 Connections negotiate RESP3 with `HELLO 3` by default (Redis 6.0+ or Valkey). Pass `redix.WithProtocol(redix.RESP2)` to `DialPool` or `DialCluster` to use RESP2. The RESP3 handshake can also send authentication and the client name. [HELLO](https://redis.io/docs/latest/commands/hello/)
 
@@ -53,7 +53,7 @@ Connections negotiate RESP3 with `HELLO 3` by default (Redis 6.0+ or Valkey). Pa
 
 By default, each pool (including cluster node pools) uses safe defaults:
 
-- `MaxActive`: `min(16 * GOMAXPROCS, 128)` (`wait=false`, pass `WithMaxActive(0, false)` for unlimited)
+- `MaxActive`: `min(16 * GOMAXPROCS, 128)` (`WithWait(false)` by default; pass `WithMaxActive(0)` for unlimited)
 - `MaxIdle`: `min(4 * GOMAXPROCS, 32)`
 - `IdleTimeout`: `1m`
 - `ConnectTimeout`: `5s`
@@ -63,7 +63,8 @@ Customize pools and clusters with `redix.Option` values passed to `DialPool` / `
 
 ```go
 opts := []redix.Option{
-	redix.WithMaxActive(64, false),
+	redix.WithMaxActive(64),
+	redix.WithWait(false),
 	redix.WithMaxIdle(32),
 	redix.WithIdleTimeout(2 * time.Minute),
 	redix.WithConnectTimeout(2 * time.Second),
@@ -156,19 +157,22 @@ The `Cmd.FT*` and `Cmd.TS*` APIs are experimental and may change. They require a
 
 ## Logging
 
-Debug events follow `slog.Default()` and its level. They cover connection creation and eviction, cluster refreshes, redirects, and retries. They omit keys, values, credentials, and script source.
+Debug events follow the client's logger (`WithLogger`, defaulting to `slog.Default()`) and its level. They cover connection creation and eviction, cluster refreshes, redirects, and retries. They omit keys, values, credentials, and script source.
 
-By default, redix calls `slog.Error` for cleanup and background failures that cannot be returned to the caller. Use `redix.SetErrHandler(fn)` to replace global error reporting. Errors already returned by a command are never reported twice.
+By default, redix logs cleanup and background failures that cannot be returned to the caller via the client's logger (`slog.Error`). Pass `redix.WithErrHandler(fn)` to `DialPool` or `DialCluster` to replace per-client error reporting, or `redix.WithErrHandler(nil)` to disable it. Errors already returned by a command are never reported twice.
 
 ```go
-redix.SetErrHandler(func(err error) {
-	slog.Error("Redis client error", "err", err)
-})
+pool, err := redix.DialPool("127.0.0.1:6379",
+	redix.WithLogger(myLogger),
+	redix.WithErrHandler(func(err error) {
+		myLogger.Error("Redis client error", "err", err)
+	}),
+)
 ```
 
 The handler runs synchronously and can be called concurrently. Keep it short and avoid reusing the same connection, pool, or cluster from inside it. Cluster background errors include their source and preserve the cause for `errors.Is`.
 
-`SetErrHandler(nil)` disables global error reporting. Debug events still follow `slog.Default()`.
+Common sentinel errors (`ErrClosed`, `ErrPoolExhausted`, `ErrNoConn`, `ErrNeedsConn`, `ErrNoNodeForSlot`, `ErrNoClusterConn`, `ErrResultRead`) can be matched with `errors.Is`.
 
 ## Reply conversion
 
@@ -335,7 +339,7 @@ Use `tx.Exec(pool)` without a context. Each execution on a pool or cluster borro
 
 ## Pub/Sub
 
-Keep a dedicated connection for subscriptions and publish on a separate connection. Start with `redix.PubSub.Subscribe(conn, channels...)` or use `SubscribeWithCtx(ctx, conn, channels...)` to add cancellation. Call `sub.Receive()` to read [Redis Pub/Sub](https://redis.io/docs/latest/develop/pubsub/) events.
+Keep a dedicated connection for subscriptions and publish on a separate connection. Start with `redix.PubSub.Subscribe(conn, channels...)` or `SubscribeWithCtx(ctx, conn, channels...)` (using `ctx` for the subscribe handshake). Call `sub.Receive()` or `sub.ReceiveWithCtx(ctx)` to read [Redis Pub/Sub](https://redis.io/docs/latest/develop/pubsub/) events with per-call cancellation.
 
 - `PubSubAck` confirms a subscription change. `Action` identifies the operation, `Channel` holds the channel or pattern, and `Count` reports the remaining subscription count.
 - `PubSubMsg` carries a published message. Direct, pattern, and shard messages all report `"message"` from `PubSubKind()`.
@@ -357,7 +361,7 @@ if err != nil {
 	return
 }
 for {
-	event, err := sub.Receive()
+	event, err := sub.ReceiveWithCtx(ctx)
 	if err != nil {
 		log.Print(err)
 		return
@@ -456,10 +460,10 @@ if err != nil {
 }
 defer conn.Close()
 
-stream := redix.Stream.ReadWithCtx(ctx, conn, 10, time.Second,
+stream := redix.Stream.Read(conn, 10, time.Second,
 	redix.StreamCursor{Key: "orders", ID: "0"},
 )
-batches, err := stream.Receive()
+batches, err := stream.ReceiveWithCtx(ctx)
 if err != nil {
 	log.Print(err)
 	return
@@ -473,7 +477,7 @@ for _, batch := range batches {
 }
 ```
 
-`Stream.Read` and `Stream.ReadGroup` create stateful consumer receivers. Their `WithCtx` variants apply the supplied context to each read. Each `Receive` issues one read, updates the cursors after a successful reply, and returns a nil slice when the server returns no entries. Use `SetBlock` to change the wait time for the next read. Zero skips waiting and a negative duration waits indefinitely. For a consumer group, use cursor ID `>` to read new entries and call `stream.Ack(batch).ExecWithCtx(ctx, conn)` (or `redix.Cmd.XAck(key, group, ids...).ExecWithCtx(ctx, conn)`) after processing. In a cluster, streams read together must share a slot. [XREAD](https://redis.io/docs/latest/commands/xread/) · [XREADGROUP](https://redis.io/docs/latest/commands/xreadgroup/)
+`Stream.Read` and `Stream.ReadGroup` create stateful consumer receivers. Call `Receive()` or `ReceiveWithCtx(ctx)` to issue one read with optional per-call cancellation; cursors advance only after a successful reply, and an empty or timed-out read returns a nil slice. Use `SetBlock` to change the wait time for the next read. Zero skips waiting and a negative duration waits indefinitely. For a consumer group, use cursor ID `>` to read new entries and call `stream.Ack(batch).ExecWithCtx(ctx, conn)` (or `redix.Cmd.XAck(key, group, ids...).ExecWithCtx(ctx, conn)`) after processing. In a cluster, streams read together must share a slot. [XREAD](https://redis.io/docs/latest/commands/xread/) · [XREADGROUP](https://redis.io/docs/latest/commands/xreadgroup/)
 
 Use `msg.GetField[int]("user_id")` or `msg.GetFieldJSON[Order]("payload")` to decode the first field with that name. A missing or null field returns the zero value, `false`, and a nil error.
 

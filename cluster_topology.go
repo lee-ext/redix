@@ -113,7 +113,7 @@ func (c *Cluster) refresh(ctx context.Context) error {
 		for _, pool := range unused {
 			_ = pool.Close()
 		}
-		if log := debugLogger(ctx); log != nil {
+		if log := c.log.debugLogger(ctx); log != nil {
 			log.DebugContext(ctx, "redix: cluster refreshed", "masters", len(masters), "replicas", len(replicas))
 		}
 		if c.layoutRefresh != nil {
@@ -175,7 +175,7 @@ func (c *Cluster) requestRefresh(re *_RedirError) {
 	if c.refreshCall == nil {
 		call := &_RefreshCall{done: make(chan struct{})}
 		c.refreshCall = call
-		go func() { reportClusterRefreshErr(c.runRefresh(baseCtx(), call)) }()
+		go func() { c.reportClusterRefreshErr(c.runRefresh(baseCtx(), call)) }()
 	}
 }
 

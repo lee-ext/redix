@@ -434,15 +434,17 @@ func TestClusterRefreshAllFail(t *testing.T) {
 
 func TestClusterNoNode(t *testing.T) {
 	failed := make(chan error, 1)
-	prevHandler := _ErrHandler.Load()
-	t.Cleanup(func() { _ErrHandler.Store(prevHandler) })
-	SetErrHandler(func(err error) {
-		select {
-		case failed <- err:
-		default:
-		}
-	})
-	c := &Cluster{}
+	c := &Cluster{
+		log: _ClientLog{
+			errHandlerSet: true,
+			errHandler: func(err error) {
+				select {
+				case failed <- err:
+				default:
+				}
+			},
+		},
+	}
 	defer func() { _ = c.Close() }()
 
 	conn := getConn(c).(*_ClusterConn)
@@ -811,7 +813,7 @@ func runStreamCommands(t *testing.T, c *Cluster) {
 	check.Require.NoError(t, err)
 	defer reader.Close()
 	cursor := StreamCursor{Key: key, ID: "0"}
-	batches, err := Stream.ReadWithCtx(ctx, reader, 1, 0, cursor, StreamCursor{Key: otherKey, ID: "0"}).Receive()
+	batches, err := Stream.Read(reader, 1, 0, cursor, StreamCursor{Key: otherKey, ID: "0"}).ReceiveWithCtx(ctx)
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, 2, len(batches))
 	check.Require.Equal(t, key, batches[0].Key)
@@ -819,11 +821,11 @@ func runStreamCommands(t *testing.T, c *Cluster) {
 	check.Require.Equal(t, otherKey, batches[1].Key)
 	check.Require.Equal(t, otherID, batches[1].Msgs[0].ID)
 
-	_, err = Stream.ReadWithCtx(ctx, reader, 0, 0, cursor, StreamCursor{Key: "{elsewhere}:events", ID: "0"}).Receive()
+	_, err = Stream.Read(reader, 0, 0, cursor, StreamCursor{Key: "{elsewhere}:events", ID: "0"}).ReceiveWithCtx(ctx)
 	check.Require.True(t, IsCrossSlot(err), "%v", err)
 
 	cursor.ID = ">"
-	batches, err = Stream.ReadGroupWithCtx(ctx, reader, "workers", "worker-1", 0, 0, cursor).Receive()
+	batches, err = Stream.ReadGroup(reader, "workers", "worker-1", 0, 0, cursor).ReceiveWithCtx(ctx)
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, []StreamBatch{{Key: key, Msgs: []StreamMsg{
 		{ID: id, Fields: []T2[string, []byte]{{V0: "name", V1: []byte("order")}}},

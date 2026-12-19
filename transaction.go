@@ -45,7 +45,7 @@ func (b TxBatch) ExecWithCtx(ctx context.Context, ex Executor) BaseRes {
 		return newBaseRes(Value{}, err)
 	}
 	if ex == nil {
-		return newBaseRes(Value{}, _ErrNoConn)
+		return newBaseRes(Value{}, ErrNoConn)
 	}
 	conn, release, err := ex.connForExec(ctx)
 	if err != nil {

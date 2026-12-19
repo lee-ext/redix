@@ -112,5 +112,5 @@ func TestPipeExec(t *testing.T) {
 
 	// Session commands require a borrowed Conn.
 	_, err = Pipe.Batch(Tx.Watch("k")).Exec(pool)
-	check.Require.ErrorIs(t, err, _ErrNeedsConn)
+	check.Require.ErrorIs(t, err, ErrNeedsConn)
 }

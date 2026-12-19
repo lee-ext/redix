@@ -39,33 +39,42 @@ func TestWithHookOrderAndInfo(t *testing.T) {
 		WithProtocol(RESP2),
 		WithHook(nil, h1),
 		WithHook(h2, nil),
-		dialTestConn("+OK\r\n$3\r\nval\r\n-ERR boom\r\n", io.Discard),
+		dialTestConn("+OK\r\n$3\r\nval\r\n*2\r\n$1\r\n1\r\n$1\r\n2\r\n-ERR boom\r\n", io.Discard),
 	)
 	defer pool.Close()
 
-	check.Require.NoError(t, Cmd.Set("user:1", "val").Exec(pool).Err())
+	check.Require.NoError(t, Cmd.Set("user:1", "val").NX().PX(500).Exec(pool).Err())
 	got, ok, err := Cmd.Get("user:1").Exec(pool).Get[string]()
 	check.Require.NoError(t, err)
 	check.Require.True(t, ok)
 	check.Require.Equal(t, "val", got)
+	check.Require.NoError(t, Cmd.MGet("a", "b").Exec(pool).Err())
 	check.Require.ErrorIs(t, Cmd.Raw("FAIL", "k1").Exec(pool).Err(), Error("ERR boom"))
 
 	check.Require.Equal(t, []string{
 		"h1:before:SET", "h2:before:SET", "h2:after:SET", "h1:after:SET",
 		"h1:before:GET", "h2:before:GET", "h2:after:GET", "h1:after:GET",
+		"h1:before:MGET", "h2:before:MGET", "h2:after:MGET", "h1:after:MGET",
 		"h1:before:FAIL", "h2:before:FAIL", "h2:after:FAIL", "h1:after:FAIL",
 	}, trace)
-	check.Require.Equal(t, 3, len(seen))
+	check.Require.Equal(t, 4, len(seen))
 	check.Require.Equal(t, "127.0.0.1:6379", seen[0].Addr)
 	check.Require.Equal(t, "SET", seen[0].Cmd)
 	check.Require.Equal(t, "user:1", seen[0].Key)
+	check.Require.Equal(t, []any{"user:1", "val", "NX", "PX", int64(500)}, seen[0].Args)
 	check.Require.Equal(t, "GET", seen[1].Cmd)
 	check.Require.Equal(t, "user:1", seen[1].Key)
-	check.Require.Equal(t, "FAIL", seen[2].Cmd)
-	check.Require.Equal(t, "k1", seen[2].Key)
+	check.Require.Equal(t, []any{"user:1"}, seen[1].Args)
+	check.Require.Equal(t, "MGET", seen[2].Cmd)
+	check.Require.Equal(t, "a", seen[2].Key)
+	check.Require.Equal(t, []any{"a", "b"}, seen[2].Args)
+	check.Require.Equal(t, "FAIL", seen[3].Cmd)
+	check.Require.Equal(t, "k1", seen[3].Key)
+	check.Require.Equal(t, []any{"k1"}, seen[3].Args)
 	check.Require.NoError(t, seenErrs[0])
 	check.Require.NoError(t, seenErrs[1])
-	check.Require.ErrorIs(t, seenErrs[2], Error("ERR boom"))
+	check.Require.NoError(t, seenErrs[2])
+	check.Require.ErrorIs(t, seenErrs[3], Error("ERR boom"))
 }
 
 func TestWithHookCtxAndShortCircuit(t *testing.T) {

@@ -7,7 +7,7 @@ type HookInfo struct {
 	Addr string // Target server address, when known.
 	Cmd  string // Command name, or "PIPELINE" / "TX" for batched execution.
 	Key  string // Primary key when available.
-	Args []any  // Command arguments, when present.
+	Args []any  // Complete command arguments in wire order for single commands; nil for "PIPELINE" / "TX" batches.
 }
 
 // HookFunc executes a Redis command or batch and returns its error.
@@ -48,7 +48,7 @@ func chainHooks(hooks []Hook) Hook {
 func (ac *_ActiveConn) execWithHook(ctx context.Context, q _Command) (Value, error) {
 	var reply Value
 	key, _ := q.firstKey()
-	info := HookInfo{Addr: ac.p.addr, Cmd: q.cmd, Key: key, Args: q.args}
+	info := HookInfo{Addr: ac.p.addr, Cmd: q.cmd, Key: key, Args: q.sendArgs()}
 	err := ac.p.hook(func(ctx context.Context, _ HookInfo) error {
 		var err error
 		reply, err = ac.pc.c.doCommand(ctx, q)
