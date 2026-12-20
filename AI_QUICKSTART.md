@@ -1,0 +1,194 @@
+# redix AI Quickstart
+
+`redix` is a zero-dependency Go 1.27+ Redis & Valkey client (RESP3 by default).
+Every command follows one uniform, immutable, composable formula:
+
+```go
+val, present, err := redix.Cmd.Get("user:42:name").ExecWithCtx(ctx, pool).Get[string]()
+```
+
+- **No `redis.Nil`**: missing/null replies return `(zero, false, nil)`. Check `err` first, then `present`.
+- **Immutable builders**: every option method returns a copy; reuse builders safely across goroutines.
+- **One canonical API per task**: no `*Flat` decoders, no `Cmd*.Send(conn)`, no `Cmd.XRead*`.
+
+---
+
+## 1. Connect (`Pool` & `Cluster`)
+
+Both `*redix.Pool` and `*redix.Cluster` implement `redix.Executor` and are safe for concurrent use.
+
+```go
+pool, err := redix.DialPool("127.0.0.1:6379",
+	redix.WithAuth("default", "secret"),
+	redix.WithMaxActive(64),
+	redix.WithWait(true), // default false (returns ErrPoolExhausted when full)
+	redix.WithConnectTimeout(2*time.Second),
+	redix.WithReadTimeout(time.Second),
+	redix.WithWriteTimeout(time.Second),
+	redix.WithLogger(logger),             // defaults to slog.Default()
+	redix.WithErrHandler(func(err error) { /* cleanup/background errors */ }),
+)
+defer pool.Close()
+
+cluster, err := redix.DialCluster([]string{"127.0.0.1:7000", "127.0.0.1:7001"},
+	redix.WithPoolWaitTime(time.Second),
+)
+defer cluster.Close()
+```
+
+Key options: `WithProtocol(RESP2|RESP3)`, `WithDatabase(n)`, `WithClientName(s)`, `WithTLSConfig(cfg)`, `WithMaxIdle(n)`, `WithIdleTimeout(d)`, `WithMaxConnLifetime(d)`, `WithTestOnBorrow(fn)`, `WithRefreshInterval(d)`, `WithHook(hooks...)`.
+
+Borrow a dedicated `Conn` (also an `Executor`) for `WATCH`, manual `MULTI`, `Pipe.Batch(...).Send`, `PubSub`, or `Stream`:
+
+```go
+conn, err := pool.GetConnWithCtx(ctx)
+if err != nil { return err }
+defer conn.CloseQuiet() // or check conn.Close()
+```
+
+---
+
+## 2. Result Decoders
+
+All read-only decoders use value receivers, can be chained directly after `Exec`/`ExecWithCtx`, and can be called repeatedly.
+
+| Decoder | Return | Use for |
+| :--- | :--- | :--- |
+| `.Err()` | `error` | Writes or checks where reply value is ignored |
+| `.Get[T]()` | `(T, bool, error)` | Single value (`int*`, `uint*`, `float64`, `bool`, `string`, `[]byte`, `GeoPos`, `Value`) |
+| `.MGet[T]()` | `([]T, []bool, error)` | Arrays (`MGET`, `LRANGE`, `SMEMBERS`, etc.) |
+| `.GetMap[K, V]()` | `(map[K]V, error)` | Maps & flat alternating pairs (`HGETALL`, `ZRANGE ... WITHSCORES`, RESP2/RESP3) |
+| `.GetT2..T8[...]` | `(T2[...], [2]bool, error)` | Single tuple (`SCAN` cursor+items, `TS.GET`, etc.) |
+| `.MGetT2..T8[...]` | `([]T2[...], [][2]bool, error)` | Nested rows or ordered key-value pairs (`ZRANGE WITHSCORES`, Lua rows) |
+| `.GetJSON[T](options...)` | `(T, bool, error)` | JSON bulk string via `encoding/json/v2` |
+| `.MGetJSON[T](options...)` | `([]T, []bool, error)` | Array of JSON bulk strings |
+| `.GetStruct[T]()` | `(T, bool, error)` | **Experimental, RESP3-only**: decode RESP3 map/array (`HGETALL`, Lua `{map=...}`) into struct/slice via `json` tags (auto-parses string numbers & bools) |
+| `res.Take[string\|[]byte]()` | `(T, bool, error)` | Zero-copy ownership transfer (pointer receiver; consumes result, later reads return `ErrResultRead`) |
+| `.WriteToWithCtx(ctx, ex, w)` | `(int64, bool, error)` | Stream large bulk string to `io.Writer` (`Get`, `GetRange`, `GetEx`, `GetDel`, `HGet`, `JSONGet`, `Cmd.Raw`) |
+
+Write JSON anywhere with `redix.JSON(v, options...)`:
+
+```go
+err := redix.Cmd.Set("user:42", redix.JSON(user)).EX(60).ExecWithCtx(ctx, pool).Err()
+got, ok, err := redix.Cmd.Get("user:42").ExecWithCtx(ctx, pool).GetJSON[User]()
+```
+
+---
+
+## 3. Command Builders (`redix.Cmd`)
+
+Every builder exposes `Exec(ex)` and `ExecWithCtx(ctx, ex)`.
+
+- **Strings & Expiry** (last expiry option wins: `.EX(s)`, `.PX(ms)`, `.EXAT(ts)`, `.PXAT(ms)`, `.KeepTTL()` / `.Persist()`):
+  - `Cmd.Set(k, v).NX().PX(5000)` / `.XX()` / `.Get()`
+  - `Cmd.Get(k)`, `Cmd.GetDel(k)`, `Cmd.GetEx(k).EX(60)` / `.Persist()`
+  - `Cmd.MGet(keys...)`, `Cmd.MSet(k1, v1, ...)`, `Cmd.MSetNX(...)`, `Cmd.MSetEx(k1, v1, ...).NX().EX(60)`
+  - `Cmd.Incr(k)`, `Cmd.IncrBy(k, n)`, `Cmd.IncrByFloat(k, f)`, `Cmd.Decr(k)`, `Cmd.DecrBy(k, n)`
+- **Hashes**:
+  - `Cmd.HSet(k, f1, v1, ...)`, `Cmd.HGet(k, f)`, `Cmd.HMGet(k, f1, f2)`, `Cmd.HGetAll(k)`
+  - `Cmd.HGetEx(k, fields...).EX(60)` / `.Persist()`, `Cmd.HSetEx(k, f1, v1, ...).FNX().EX(60)`
+  - `Cmd.HExpire(k, sec, fields...).NX()`, `Cmd.HTTL(k, fields...)`, `Cmd.HScan(k, cur).Match("a*").Count(100).NoValues()`
+- **Lists / Sets / ZSets**:
+  - `Cmd.LPush`, `Cmd.RPush`, `Cmd.LPop`, `Cmd.RPop`, `Cmd.LRange`, `Cmd.LPos(k, elem).Rank(1).Count(5)`, `Cmd.LMPop("LEFT", k1, k2).Count(3)`
+  - `Cmd.SAdd`, `Cmd.SRem`, `Cmd.SMembers`, `Cmd.SIsMember`, `Cmd.SScan(k, cur).Match("a*").Count(100)`
+  - `Cmd.ZAdd(k, score, member).NX().CH()`, `Cmd.ZRange(k, 0, -1).ByScore().Rev().Limit(0, 10).WithScores()`, `Cmd.ZScan(k, cur).Match("a*").Count(100)`
+- **Geo / Bitmap / Bloom / JSON**:
+  - `Cmd.GeoAdd(k, lon, lat, member).NX()`, `Cmd.GeoSearch(k).FromMember("a").ByRadius(20, "km").Asc().Count(5).WithDist().WithCoord()`
+  - `Cmd.GeoSearchStore(dst, src).FromMember("a").ByRadius(20, "km").StoreDist()`
+  - `Cmd.BitCount(k).Range(0, 7).Bit()`, `Cmd.BitPos(k, 1).Range(0, 7).Bit()`, `Cmd.BitField(k).Set("u8", 0, 1).Get("u8", 0)`
+  - `Cmd.BFReserve(k, 0.01, 1000).Expansion(2).NonScaling()`, `Cmd.BFInsert(k, "a", "b").Capacity(1000).Error(0.01)`, `Cmd.BFAdd`, `Cmd.BFExists`, `Cmd.BFMAdd`, `Cmd.BFMExists`, `Cmd.BFInfo`, `Cmd.BFCard`
+  - `Cmd.JSONSet(k, "$", v).NX()`, `Cmd.JSONGet(k, "$")`, `Cmd.JSONMGet("$", k1, k2)`, `Cmd.JSONDel`, `Cmd.JSONMerge`, `Cmd.JSONNumIncrBy`, `Cmd.JSONArr*`, `Cmd.JSONStrAppend`, `Cmd.JSONToggle`, `Cmd.JSONObjLen`
+- **Streams** (non-consumer commands):
+  - `Cmd.XAdd(k, "*", f1, v1).MaxLenApprox(1000).Limit(100)`
+  - `Cmd.XRange(k, "-", "+").Count(10).Exec(pool).Msgs()` / `Cmd.XRevRange`
+  - `Cmd.XTrim(k).MaxLenApprox(1000).Limit(100)`, `Cmd.XAck(k, g, ids...)`, `Cmd.XDel(k, ids...)`
+  - `Cmd.XPending(k, g).Exec(pool).Summary()` / `Cmd.XPending(k, g).Range("-", "+", 10).Idle(5000).Consumer("c1").Exec(pool).Entries()`
+  - `Cmd.XClaim(k, g, c, minIdleMs, ids...).Idle(0).Force().JustID()`, `Cmd.XAutoClaim(k, g, c, minIdleMs, "0-0").Count(10).JustID()`
+  - `Cmd.XGroupCreate(k, g, "0").MKStream()`, `Cmd.XGroupSetID`, `Cmd.XGroupDestroy`, `Cmd.XGroupCreateConsumer`, `Cmd.XGroupDelConsumer`
+  - `Cmd.XInfoStream(k).Full().Count(10).Exec(pool).StreamInfo()`, `Cmd.XInfoGroups(k).Exec(pool).Groups()`, `Cmd.XInfoConsumers(k, g).Exec(pool).Consumers()`
+- **Raw / Experimental**: `Cmd.Raw("COMMAND", args...)`, `Cmd.FT*` (Search), `Cmd.TS*` (Time Series).
+
+---
+
+## 4. Pipelines & Transactions
+
+```go
+// Pipeline (returns []BaseRes in order)
+results, err := redix.Pipe.Batch(
+	redix.Cmd.Get("k1"),
+	redix.Cmd.Incr("cnt"),
+).ExecWithCtx(ctx, pool)
+v1, ok, err := results[0].Get[string]()
+
+// Transaction (atomic MULTI/EXEC, returns BaseRes of EXEC array)
+tx := redix.Tx.Batch(
+	redix.Cmd.Incr("cnt"),
+	redix.Cmd.Expire("cnt", 60),
+)
+vals, _, err := tx.ExecWithCtx(ctx, pool).MGet[int64]()
+
+// Optimistic lock with WATCH on a borrowed Conn
+_ = redix.Tx.Watch("cnt").ExecWithCtx(ctx, conn).Err()
+_, committed, err := tx.ExecWithCtx(ctx, conn).Get[redix.Value]()
+```
+
+---
+
+## 5. Iterators, Streams & Pub/Sub
+
+```go
+// Range-over-func SCAN (automatically scans every master on *Cluster)
+for key, err := range redix.Iter.ScanWithCtx(ctx, pool, "user:*", 100) {
+	if err != nil { return err }
+	fmt.Println(key)
+}
+// Also: Iter.HScan[V], Iter.SScan[T], Iter.ZScan[T]
+
+// Stream consumer (requires dedicated Conn; pass per-call ctx to ReceiveWithCtx)
+reader := redix.Stream.ReadGroup(conn, "workers", "c1", 10, time.Second,
+	redix.StreamCursor{Key: "orders", ID: ">"},
+)
+batches, err := reader.ReceiveWithCtx(ctx)
+for _, b := range batches {
+	for _, msg := range b.Msgs {
+		uid, ok, err := msg.GetField[int64]("user_id")
+		_ = uid; _ = ok; _ = err
+	}
+	_ = reader.Ack(b).ExecWithCtx(ctx, conn).Err()
+}
+
+// Pub/Sub (requires dedicated Conn; pass per-call ctx to ReceiveWithCtx)
+sub, err := redix.PubSub.SubscribeWithCtx(ctx, conn, "orders")
+event, err := sub.ReceiveWithCtx(ctx)
+if msg, ok := event.(redix.PubSubMsg); ok {
+	payload, err := msg.Get[string]() // or msg.GetJSON[T]() / (&msg).Take[string]()
+	_ = payload; _ = err
+}
+// Publish on a separate connection: redix.PubSub.Publish("orders", payload).Exec(pool)
+```
+
+---
+
+## 6. Lua Scripts & Redis Functions
+
+```go
+script := redix.Script.Lua(`return {map = {name = "Lee", score = "99.5", vip = "1"}}`)
+// Prefer EvalSHA(...).Fallback() for auto-retry with EVAL on NOSCRIPT:
+user, ok, err := script.EvalSHA("user:1").Args("arg1").Fallback().ExecWithCtx(ctx, pool).GetStruct[User]()
+
+// Redis Functions (Redis 7.0+)
+fn := redix.Script.RegisterFunc("my_fn", `function(keys, args) return keys[1] end`)
+val, _, err := fn.Call("k1").Args("a1").Fallback().ExecWithCtx(ctx, pool).Get[string]()
+```
+
+---
+
+## 7. Sentinel Errors & Key Rules
+
+- **Match errors with `errors.Is`**: `ErrClosed` (closed `Pool`, `Cluster`, or `Conn`), `ErrPoolExhausted`, `ErrNoConn`, `ErrNeedsConn`, `ErrNoNodeForSlot`, `ErrNoClusterConn`, `ErrResultRead`. Server errors have type `redix.Error`.
+- **Cluster rules**:
+  - Multi-key commands, `Pipe.Batch`, and `Tx.Batch` require keys in the same hash slot (use `{tag}`).
+  - Keyless commands (`DBSIZE`, `FLUSHALL`, `SCRIPT LOAD`) on `*Cluster` run on one arbitrary node; `Iter.Scan` scans all masters automatically.
+  - Redis Sentinel mode is not planned.
+- **Blocking / PubSub pools**: use a separate pool with `WithReadTimeout(0)` (or larger than your block duration).
+- **Hooks**: `WithHook(h)` wraps execution; `HookInfo.Args` contains complete wire-order arguments for single commands (`nil` for `"PIPELINE"` / `"TX"`).

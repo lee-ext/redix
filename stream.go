@@ -423,7 +423,7 @@ func (m StreamMsg) GetField[T RedisType](name string) (T, bool, error) {
 
 // GetFieldJSON decodes the first JSON field with the given name into T using
 // encoding/json/v2. A missing field or null value returns (zero, false, nil).
-func (m StreamMsg) GetFieldJSON[T any](name string, opts ...json.Options) (T, bool, error) {
+func (m StreamMsg) GetFieldJSON[T any](name string, options ...json.Options) (T, bool, error) {
 	var result T
 	for _, field := range m.Fields {
 		if field.V0 != name {
@@ -432,7 +432,7 @@ func (m StreamMsg) GetFieldJSON[T any](name string, opts ...json.Options) (T, bo
 		if field.V1 == nil {
 			break
 		}
-		if err := json.Unmarshal(field.V1, &result, opts...); err != nil {
+		if err := json.Unmarshal(field.V1, &result, options...); err != nil {
 			return *new(T), false, fmt.Errorf("redix: stream field %q: decode JSON: %w", name, err)
 		}
 		return result, true, nil

@@ -320,8 +320,8 @@ func (r _CmdReply) Get[T RedisType]() (T, bool, error) { return r.base.Get[T]() 
 // GetJSON decodes a JSON bulk string into T using encoding/json/v2.
 // A null Redis reply returns (zero, false, nil). JSON null is decoded as present.
 // See BaseRes.GetJSON for cjson empty-array handling.
-func (r _CmdReply) GetJSON[T any](opts ...json.Options) (T, bool, error) {
-	return r.base.GetJSON[T](opts...)
+func (r _CmdReply) GetJSON[T any](options ...json.Options) (T, bool, error) {
+	return r.base.GetJSON[T](options...)
 }
 
 // GetStruct decodes a RESP3 map, array, or set into T using `json` struct tags.
@@ -511,8 +511,8 @@ type MGetRes struct{ _CmdReply }
 
 func (r MGetRes) MGet[T RedisType]() ([]T, []bool, error) { return r.base.MGet[T]() }
 
-func (r MGetRes) MGetJSON[T any](opts ...json.Options) ([]T, []bool, error) {
-	return r.base.MGetJSON[T](opts...)
+func (r MGetRes) MGetJSON[T any](options ...json.Options) ([]T, []bool, error) {
+	return r.base.MGetJSON[T](options...)
 }
 
 // MapRes decodes key-value replies in either RESP version.

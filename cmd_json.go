@@ -6,15 +6,15 @@ import (
 	"slices"
 )
 
-func jsonArg(value any, opts []json.Options) any {
+func jsonArg(value any, options []json.Options) any {
 	switch value.(type) {
 	case []byte, string, Argument:
-		if len(opts) > 0 {
-			return JSON(value, opts...)
+		if len(options) > 0 {
+			return JSON(value, options...)
 		}
 		return value
 	default:
-		return JSON(value, opts...)
+		return JSON(value, options...)
 	}
 }
 
@@ -58,8 +58,8 @@ type CmdJSONSet struct {
 // JSONSet writes JSON at path. Pass []byte or string for pre-encoded JSON,
 // a redix.JSON(...) argument, or any Go value to marshal with encoding/json/v2.
 // Keep mutable byte slices stable during execution.
-func (CmdAPI) JSONSet(key, path string, value any, opts ...json.Options) CmdJSONSet {
-	return CmdJSONSet{key: key, path: path, value: jsonArg(value, opts)}
+func (CmdAPI) JSONSet(key, path string, value any, options ...json.Options) CmdJSONSet {
+	return CmdJSONSet{key: key, path: path, value: jsonArg(value, options)}
 }
 
 // NX writes only if the path does not exist.
@@ -107,8 +107,8 @@ type CmdJSONMerge struct{ _AnyCmd[OneRes] }
 // JSONMerge merges an RFC 7396 JSON patch at path. Pass []byte or string for
 // pre-encoded JSON, a redix.JSON(...) argument, or any Go value to marshal
 // with encoding/json/v2.
-func (CmdAPI) JSONMerge(key, path string, value any, opts ...json.Options) CmdJSONMerge {
-	return CmdJSONMerge{newAnyCmd[OneRes]("JSON.MERGE", key, path, jsonArg(value, opts))}
+func (CmdAPI) JSONMerge(key, path string, value any, options ...json.Options) CmdJSONMerge {
+	return CmdJSONMerge{newAnyCmd[OneRes]("JSON.MERGE", key, path, jsonArg(value, options))}
 }
 
 // CmdJSONNumIncrBy prepares JSON.NUMINCRBY.

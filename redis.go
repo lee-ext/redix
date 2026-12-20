@@ -114,13 +114,13 @@ type Argument interface {
 }
 
 type _JSONArg struct {
-	value any
-	opts  []json.Options
+	value   any
+	options []json.Options
 }
 
 func (a _JSONArg) AppendRedisArg(dst []byte) ([]byte, error) {
 	buf := bytes.NewBuffer(dst)
-	if err := json.MarshalWrite(buf, a.value, a.opts...); err != nil {
+	if err := json.MarshalWrite(buf, a.value, a.options...); err != nil {
 		return nil, err
 	}
 	return buf.Bytes(), nil
@@ -129,8 +129,8 @@ func (a _JSONArg) AppendRedisArg(dst []byte) ([]byte, error) {
 // JSON wraps a Go value for encoding as a JSON bulk string using encoding/json/v2.
 // Pass it anywhere a command accepts a value argument, such as Cmd.Set, Cmd.HSet,
 // PubSub.Publish, or Cmd.JSONSet.
-func JSON(value any, opts ...json.Options) Argument {
-	return _JSONArg{value: value, opts: opts}
+func JSON(value any, options ...json.Options) Argument {
+	return _JSONArg{value: value, options: options}
 }
 
 // _ClientLog holds per-client logger and error handler configuration.

@@ -204,24 +204,32 @@ func (r BaseRes) Get[T RedisType]() (T, bool, error) {
 // field. Since Redis 8.4, cjson.encode emits [] for tables whose metatable sets
 // __is_cjson_array:
 //
-//	local arr_mt = {__is_cjson_array = true}
-//
-//	local function new_arr()
-//	    return setmetatable({}, arr_mt)
+//	local ARRAY_MT = { __is_cjson_array = true }
+//	local function arr(t)
+//	    return setmetatable(t or {}, ARRAY_MT)
 //	end
 //
-//	local function is_arr(t)
-//	    local mt = getmetatable(t)
-//	    return mt ~= nil and mt.__is_cjson_array == true
-//	end
-//
-//	return cjson.encode({items = new_arr()}) -- {"items":[]}
+//	return cjson.encode({ items = arr(items) }) -- {"items":[]}
 //
 // To keep [] across a decode/encode round trip on Redis 8.4+, use a separate
 // instance: local j = cjson.new(); j.decode_array_with_array_mt(true).
 //
 // Redis before 8.4 and Valkey (including its unstable branch) ignore the
-// metatable and still emit {}. Portable alternatives:
+// metatable and still emit {}. To encode nested empty arrays on those servers,
+// substitute a sentinel element and strip it only when needed:
+//
+//	local EMPTY_ARR = { "\238\128\128EMPTY\238\128\129" }
+//	local has_empty = false
+//	local function arr(t)
+//	    if t and #t > 0 then return t end
+//	    has_empty = true
+//	    return EMPTY_ARR
+//	end
+//
+//	local json = cjson.encode({ items = arr(items) })
+//	return has_empty and (json:gsub('"' .. EMPTY_ARR[1] .. '"', "")) or json
+//
+// Other portable alternatives:
 //   - Return Lua tables directly and decode them with GetStruct, where an empty
 //     table decodes as an empty slice and no JSON encoding runs on the server.
 //   - Return cjson.null (or omit the field) for an empty list; Go decodes it as
@@ -229,12 +237,12 @@ func (r BaseRes) Get[T RedisType]() (T, bool, error) {
 //   - Only when the whole reply is a list, return
 //     (#rows > 0) and cjson.encode(rows) or "[]". Do not use this for a nested
 //     field: the outer cjson.encode would quote "[]" as a JSON string.
-func (r BaseRes) GetJSON[T any](opts ...json.Options) (T, bool, error) {
+func (r BaseRes) GetJSON[T any](options ...json.Options) (T, bool, error) {
 	reply, err := r.reply()
 	if err != nil {
 		return *new(T), false, err
 	}
-	return reply.GetJSON[T](opts...)
+	return reply.GetJSON[T](options...)
 }
 
 // GetStruct decodes a RESP3 map, array, or set (such as HGETALL or a Lua
@@ -299,12 +307,12 @@ func (r BaseRes) GetStruct[T any]() (T, bool, error) {
 
 // MGetJSON decodes an array of JSON bulk strings into []T using encoding/json/v2.
 // Null elements return their zero value with present[i] == false.
-func (r BaseRes) MGetJSON[T any](opts ...json.Options) ([]T, []bool, error) {
+func (r BaseRes) MGetJSON[T any](options ...json.Options) ([]T, []bool, error) {
 	reply, err := r.reply()
 	if err != nil {
 		return nil, nil, err
 	}
-	return reply.MGetJSON[T](opts...)
+	return reply.MGetJSON[T](options...)
 }
 
 // Take consumes the result even on error and transfers a bulk string payload
@@ -429,7 +437,7 @@ func (v Value) Get[T RedisType]() (T, bool, error) {
 // GetJSON decodes a JSON text value into T using encoding/json/v2.
 // A null Redis value returns (zero, false, nil). JSON null is decoded as present.
 // See BaseRes.GetJSON for cjson empty-array handling.
-func (v Value) GetJSON[T any](opts ...json.Options) (T, bool, error) {
+func (v Value) GetJSON[T any](options ...json.Options) (T, bool, error) {
 	var result T
 	if v.Kind() == KindNull {
 		return result, false, nil
@@ -441,7 +449,7 @@ func (v Value) GetJSON[T any](opts ...json.Options) (T, bool, error) {
 		}
 		return result, false, err
 	}
-	if err := json.Unmarshal(payload, &result, opts...); err != nil {
+	if err := json.Unmarshal(payload, &result, options...); err != nil {
 		return *new(T), false, fmt.Errorf("redix: decode JSON: %w", err)
 	}
 	return result, true, nil
@@ -654,7 +662,7 @@ func (e *_StructEncoder) appendValue(v Value, depth int) error {
 
 // MGetJSON decodes an array of JSON text values into []T using encoding/json/v2.
 // Null elements have their zero value and present[i] == false.
-func (v Value) MGetJSON[T any](opts ...json.Options) ([]T, []bool, error) {
+func (v Value) MGetJSON[T any](options ...json.Options) ([]T, []bool, error) {
 	values, err := v.arrayReply()
 	if err != nil || len(values.offsets) == 0 {
 		return nil, nil, err
@@ -662,7 +670,7 @@ func (v Value) MGetJSON[T any](opts ...json.Options) ([]T, []bool, error) {
 	result := make([]T, values.Len())
 	present := make([]bool, values.Len())
 	for i := range values.Len() {
-		item, ok, err := values.at(i).GetJSON[T](opts...)
+		item, ok, err := values.at(i).GetJSON[T](options...)
 		if err != nil {
 			return nil, nil, fmt.Errorf("redix: array element %d: %w", i, err)
 		}

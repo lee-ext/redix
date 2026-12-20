@@ -62,7 +62,7 @@ By default, each pool (including cluster node pools) uses safe defaults:
 Customize pools and clusters with `redix.Option` values passed to `DialPool` / `DialPoolWithCtx` or `DialCluster` / `DialClusterWithCtx`.
 
 ```go
-opts := []redix.Option{
+options := []redix.Option{
 	redix.WithMaxActive(64),
 	redix.WithWait(false),
 	redix.WithMaxIdle(32),
@@ -73,7 +73,7 @@ opts := []redix.Option{
 	redix.WithAuth("default", "secret"),
 	redix.WithTLSConfig(&tls.Config{MinVersion: tls.VersionTLS12}), // non-nil config enables TLS automatically
 }
-pool, err := redix.DialPool("127.0.0.1:6379", opts...)
+pool, err := redix.DialPool("127.0.0.1:6379", options...)
 ```
 
 The limit counts idle and borrowed connections **per node**. With `WithWait(false)` (the default), a full pool returns `redix.ErrPoolExhausted`. With `WithWait(true)`, use a context deadline when borrowing or executing commands. Pass `redix.WithPoolWaitTime(d)` to `DialCluster` to bound each node acquisition, including background refreshes. For blocking reads and subscriptions, use a separate pool with a read timeout that accommodates the expected wait.
@@ -124,8 +124,8 @@ written, present, err := redix.Cmd.MSetEx(firstKey, "Ada", secondKey, "Grace").N
 
 `redix` integrates `encoding/json/v2` across ordinary Redis commands, Pub/Sub messages, Stream entries, and RedisJSON commands:
 
-- **Write JSON anywhere**: wrap any Go value with `redix.JSON(v, opts...)` (implements `redix.Argument`) and pass it to `Cmd.Set`, `Cmd.HSet`, `Cmd.LPush`, `PubSub.Publish`, `Cmd.JSONSet`, and more.
-- **Read JSON anywhere**: call `GetJSON[T](opts...)` on any command result (`OneRes`, `BaseRes`, `Value`), `MGetJSON[T](opts...)` on `MGetRes`/`BaseRes`/`Value`, `msg.GetJSON[T](opts...)` on `PubSubMsg`, or `msg.GetFieldJSON[T](name, opts...)` on `StreamMsg`. Any `encoding/json/v2` `json.Options` can be passed through.
+- **Write JSON anywhere**: wrap any Go value with `redix.JSON(v, options...)` (implements `redix.Argument`) and pass it to `Cmd.Set`, `Cmd.HSet`, `Cmd.LPush`, `PubSub.Publish`, `Cmd.JSONSet`, and more.
+- **Read JSON anywhere**: call `GetJSON[T](options...)` on any command result (`OneRes`, `BaseRes`, `Value`), `MGetJSON[T](options...)` on `MGetRes`/`BaseRes`/`Value`, `msg.GetJSON[T](options...)` on `PubSubMsg`, or `msg.GetFieldJSON[T](name, options...)` on `StreamMsg`. Any `encoding/json/v2` `json.Options` can be passed through.
 
 ```go
 type User struct {
@@ -145,7 +145,7 @@ users, flags, err := redix.Cmd.MGet("user:42", "user:43").Exec(pool).MGetJSON[Us
 
 These commands require a server with the corresponding feature, such as Redis 8 or Valkey with the matching modules enabled.
 
-- `JSONSet` accepts `[]byte`/`string` (raw JSON), `redix.JSON(...)`, or any Go value (marshaled with `encoding/json/v2`) and supports `NX()` and `XX()`. `JSONGet` and `JSONMGet` return JSON text through `Get[[]byte]()` / `MGet[[]byte]()` or decode it into Go values through `GetJSON[T](opts...)` / `MGetJSON[T](opts...)`. Match `T` to the reply shape (e.g., `[]Product` for `$` and `Product` for legacy `.`). Additional JSON commands include `JSONDel`, `JSONMerge`, `JSONNumIncrBy`, `JSONArrAppend`, `JSONArrInsert`, `JSONArrPop`, `JSONArrLen`, `JSONStrAppend`, `JSONToggle`, and `JSONObjLen`. [JSON commands](https://redis.io/docs/latest/commands/?group=json)
+- `JSONSet` accepts `[]byte`/`string` (raw JSON), `redix.JSON(...)`, or any Go value (marshaled with `encoding/json/v2`) and supports `NX()` and `XX()`. `JSONGet` and `JSONMGet` return JSON text through `Get[[]byte]()` / `MGet[[]byte]()` or decode it into Go values through `GetJSON[T](options...)` / `MGetJSON[T](options...)`. Match `T` to the reply shape (e.g., `[]Product` for `$` and `Product` for legacy `.`). Additional JSON commands include `JSONDel`, `JSONMerge`, `JSONNumIncrBy`, `JSONArrAppend`, `JSONArrInsert`, `JSONArrPop`, `JSONArrLen`, `JSONStrAppend`, `JSONToggle`, and `JSONObjLen`. [JSON commands](https://redis.io/docs/latest/commands/?group=json)
 - `BFReserve` creates a Bloom filter. `BFAdd` and `BFExists` support `Get[bool]()`. Use `MGet[bool]()` with `BFMAdd`, `BFInsert`, and `BFMExists` to read replies in input order. `BFInfo` inspects filter metadata and `BFCard` returns the estimated cardinality. A positive membership result means the item may be present. [Bloom commands](https://redis.io/docs/latest/commands/?group=bf)
 
 ### Experimental Search and Time Series commands
@@ -345,7 +345,7 @@ Keep a dedicated connection for subscriptions and publish on a separate connecti
 - `PubSubMsg` carries a published message. Direct, pattern, and shard messages all report `"message"` from `PubSubKind()`.
 - `PubSubPong` carries the reply to `Ping` in `Data`.
 
-Use `msg.Get[T]()` or `msg.GetJSON[T](opts...)` for repeated or concurrent reads. Strings, byte slices, and `Value` results are independent copies. For a single read, `msg.Take[string]()` or `msg.Take[[]byte]()` transfers the payload without copying. The returned bytes are writable. Stop using all other copies of the message before calling `Take`. Later calls to `Get`, `GetJSON`, or `Take` on that message return `redix.ErrResultRead`. The payload remains valid after the next `Receive` and after the connection closes.
+Use `msg.Get[T]()` or `msg.GetJSON[T](options...)` for repeated or concurrent reads. Strings, byte slices, and `Value` results are independent copies. For a single read, `msg.Take[string]()` or `msg.Take[[]byte]()` transfers the payload without copying. The returned bytes are writable. Stop using all other copies of the message before calling `Take`. Later calls to `Get`, `GetJSON`, or `Take` on that message return `redix.ErrResultRead`. The payload remains valid after the next `Receive` and after the connection closes.
 
 ```go
 conn, err := pool.GetConnWithCtx(ctx)

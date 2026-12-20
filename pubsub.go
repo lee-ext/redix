@@ -104,12 +104,12 @@ func (m PubSubMsg) Get[T RedisType]() (T, error) {
 // GetJSON decodes the JSON payload into T using encoding/json/v2 without
 // consuming the message. GetJSON returns ErrResultRead after Take.
 // Concurrent use is safe.
-func (m PubSubMsg) GetJSON[T any](opts ...json.Options) (T, error) {
+func (m PubSubMsg) GetJSON[T any](options ...json.Options) (T, error) {
 	var result T
 	if m.taken {
 		return result, ErrResultRead
 	}
-	if err := json.Unmarshal(m.data, &result, opts...); err != nil {
+	if err := json.Unmarshal(m.data, &result, options...); err != nil {
 		return *new(T), fmt.Errorf("redix: decode JSON: %w", err)
 	}
 	return result, nil
