@@ -401,7 +401,10 @@ end
 return rows
 `)
 
-rows, _, err := script.Eval("orders:42:counts").Args("pending", 2, "shipped", 1).ExecWithCtx(ctx, pool).MGetT2[string, int64]()
+rows, _, err := script.Eval("orders:42:counts").
+	Args("pending", 2, "shipped", 1).
+	ExecWithCtx(ctx, pool).
+	MGetT2[string, int64]()
 if err != nil {
 	log.Print(err)
 	return
