@@ -390,10 +390,11 @@ This script increments several hash fields and returns a pair for each field and
 
 ```go
 script := redix.Script.Lua(`
+local key = KEYS[1]
 local rows, n = {}, 0
 for i = 1, #ARGV, 2 do
-    local field = ARGV[i]
-    local count = redis.call("HINCRBY", KEYS[1], field, ARGV[i + 1])
+    local field, delta = ARGV[i], ARGV[i + 1]
+    local count = redis.call("HINCRBY", key, field, delta)
     n = n + 1
     rows[n] = {field, count}
 end
