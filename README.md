@@ -386,16 +386,16 @@ For sharded Pub/Sub, start with `redix.PubSub.SSubscribe`, use `SUnsubscribe` on
 
 ## Lua scripts & Redis Functions
 
-This script increments several hash fields and appends a pair for each field and its new count. The local `insert` alias appends to the reply array when called with two arguments. [Lua 5.1 table library](https://www.lua.org/manual/5.1/manual.html#5.5)
+This script increments several hash fields and returns a pair for each field and its new count, maintaining an explicit index `n` for fast array appends.
 
 ```go
 script := redix.Script.Lua(`
-local insert = table.insert
-local rows = {}
+local rows, n = {}, 0
 for i = 1, #ARGV, 2 do
     local field = ARGV[i]
     local count = redis.call("HINCRBY", KEYS[1], field, ARGV[i + 1])
-    insert(rows, {field, count})
+    n = n + 1
+    rows[n] = {field, count}
 end
 return rows
 `)
