@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -509,4 +510,83 @@ func TestZeroAllocErrorClassifiers(t *testing.T) {
 		}
 	})
 	check.Require.Zero(t, allocs)
+}
+
+func TestClusterPipelinePartialMovedAndAskRetry(t *testing.T) {
+	var nodeCAsking atomic.Int32
+	var nodeAHits atomic.Int32
+
+	nodeC := fixture.StartMockServer(t, func(cmd string, args ...string) any {
+		switch strings.ToUpper(cmd) {
+		case "ASKING":
+			nodeCAsking.Add(1)
+			return "OK"
+		case "CLUSTER":
+			return fixture.Error("ERR unsupported")
+		default:
+			return "C:" + args[0]
+		}
+	})
+	defer nodeC.Close()
+
+	nodeA := fixture.StartMockServer(t, func(cmd string, args ...string) any {
+		if strings.EqualFold(cmd, "CLUSTER") {
+			return fixture.Error("ERR unsupported")
+		}
+		if args[0] == "{a}:ask" {
+			return fixture.Error("ASK " + strconv.Itoa(Slot("{a}:ask")) + " " + nodeC.Addr)
+		}
+		nodeAHits.Add(1)
+		return "A:" + args[0]
+	})
+	defer nodeA.Close()
+
+	nodeB := fixture.StartMockServer(t, func(cmd string, args ...string) any {
+		if strings.EqualFold(cmd, "CLUSTER") {
+			return fixture.Error("ERR unsupported")
+		}
+		if args[0] == "{b}:moved" {
+			return fixture.Error("MOVED " + strconv.Itoa(Slot("{b}:moved")) + " " + nodeC.Addr)
+		}
+		return fixture.Error("WRONGTYPE Operation against a key holding the wrong kind of value")
+	})
+	defer nodeB.Close()
+
+	cluster := &Cluster{opts: []Option{WithProtocol(RESP2)}}
+	defer cluster.Close()
+	setTestClusterSlot(cluster, Slot("{a}:ok"), nodeA.Addr)
+	setTestClusterSlot(cluster, Slot("{b}:moved"), nodeB.Addr)
+
+	results, err := Pipe.Batch(
+		Cmd.Get("{a}:ok"),
+		Cmd.Get("{b}:moved"),
+		Cmd.Get("{a}:ask"),
+		Cmd.Get("{b}:err"),
+	).Exec(cluster)
+	check.Require.NoError(t, err)
+	check.Require.Equal(t, 4, len(results))
+
+	// Command 0 succeeded on first pass and must not be re-executed.
+	v0, ok, err := results[0].Get[string]()
+	check.Require.NoError(t, err)
+	check.Require.True(t, ok)
+	check.Require.Equal(t, "A:{a}:ok", v0)
+	check.Require.Equal(t, int32(1), nodeAHits.Load())
+
+	// Command 1 followed MOVED to nodeC and updated the lock-free slot snapshot.
+	v1, ok, err := results[1].Get[string]()
+	check.Require.NoError(t, err)
+	check.Require.True(t, ok)
+	check.Require.Equal(t, "C:{b}:moved", v1)
+	check.Require.Equal(t, []string{nodeC.Addr}, getTestClusterSlot(cluster, Slot("{b}:moved")))
+
+	// Command 2 followed ASK with ASKING to nodeC.
+	v2, ok, err := results[2].Get[string]()
+	check.Require.NoError(t, err)
+	check.Require.True(t, ok)
+	check.Require.Equal(t, "C:{a}:ask", v2)
+	check.Require.Equal(t, int32(1), nodeCAsking.Load())
+
+	// Command 3 kept its non-redirect Redis error untouched.
+	check.Require.ErrorContains(t, results[3].Err(), "WRONGTYPE")
 }

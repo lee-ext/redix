@@ -290,7 +290,7 @@ func (p Pipeline) execCluster(ctx context.Context, cluster *Cluster, readOnly bo
 		}
 	}
 
-	// Single-node fast path: avoid spawning goroutines.
+	// Single-node fast path: avoid spawning goroutines unless redirects occur.
 	if len(groups) == 1 {
 		g := groups[0]
 		conn, err := cluster.getNodeConn(ctx, g.addr, g.readOnly)
@@ -300,16 +300,32 @@ func (p Pipeline) execCluster(ctx context.Context, cluster *Cluster, readOnly bo
 			}
 			return nil, err
 		}
-		defer conn.CloseQuiet()
 		results, err := execPreparedBatch(ctx, conn, prepared)
-		observeBatchMoves(cluster, g.addr, results, err)
+		conn.CloseQuiet()
+		if err != nil {
+			if isNodeFailure(err) {
+				cluster.requestRefresh(nil)
+			}
+			return results, err
+		}
+		if hasPipeRedirects(results) {
+			sources := make([]string, len(prepared))
+			for i := range sources {
+				sources[i] = g.addr
+			}
+			err = retryClusterPipeRedirects(ctx, cluster, prepared, sources, results)
+		}
 		return results, err
 	}
 
 	results := make([]BaseRes, len(p.cmds))
+	sources := make([]string, len(p.cmds))
 	errs := make([]error, len(groups))
 	var wg sync.WaitGroup
 	for gi, g := range groups {
+		for _, idx := range g.indices {
+			sources[idx] = g.addr
+		}
 		wg.Go(func() {
 			conn, err := cluster.getNodeConn(ctx, g.addr, g.readOnly)
 			if err != nil {
@@ -321,7 +337,9 @@ func (p Pipeline) execCluster(ctx context.Context, cluster *Cluster, readOnly bo
 			}
 			defer conn.CloseQuiet()
 			subRes, err := execPreparedBatch(ctx, conn, g.cmds)
-			observeBatchMoves(cluster, g.addr, subRes, err)
+			if isNodeFailure(err) {
+				cluster.requestRefresh(nil)
+			}
 			for i, r := range subRes {
 				results[g.indices[i]] = r
 			}
@@ -332,6 +350,171 @@ func (p Pipeline) execCluster(ctx context.Context, cluster *Cluster, readOnly bo
 
 	for _, err := range errs {
 		if err != nil {
+			return results, err
+		}
+	}
+	if hasPipeRedirects(results) {
+		if err := retryClusterPipeRedirects(ctx, cluster, prepared, sources, results); err != nil {
+			return results, err
+		}
+	}
+	return results, nil
+}
+
+func hasPipeRedirects(results []BaseRes) bool {
+	for _, r := range results {
+		if err := r.Err(); err != nil && parseRedir(err) != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// retryClusterPipeRedirects selectively replays only commands that received
+// MOVED or ASK replies (which Redis guaranteed were not executed).
+func retryClusterPipeRedirects(ctx context.Context, cluster *Cluster, prepared []_Command, sources []string, results []BaseRes) error {
+	const maxRounds = 3
+	for range maxRounds {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		var movedGroups, askGroups []*_PipeGroup
+		var movedByAddr, askByAddr map[string]*_PipeGroup
+
+		for i, r := range results {
+			err := r.Err()
+			if err == nil {
+				continue
+			}
+			redir := parseRedir(err)
+			if redir == nil {
+				continue
+			}
+			target := redirectAddress(redir.Addr, sources[i])
+			redir.Addr = target
+			if redir.Type == "MOVED" {
+				cluster.requestRefresh(redir)
+				if movedByAddr == nil {
+					movedByAddr = make(map[string]*_PipeGroup, 2)
+				}
+				g := movedByAddr[target]
+				if g == nil {
+					g = &_PipeGroup{addr: target}
+					movedByAddr[target] = g
+					movedGroups = append(movedGroups, g)
+				}
+				g.indices = append(g.indices, i)
+				g.cmds = append(g.cmds, prepared[i])
+			} else {
+				if askByAddr == nil {
+					askByAddr = make(map[string]*_PipeGroup, 2)
+				}
+				g := askByAddr[target]
+				if g == nil {
+					g = &_PipeGroup{addr: target}
+					askByAddr[target] = g
+					askGroups = append(askGroups, g)
+				}
+				g.indices = append(g.indices, i)
+				g.cmds = append(g.cmds, prepared[i])
+			}
+		}
+
+		total := len(movedGroups) + len(askGroups)
+		if total == 0 {
+			return nil
+		}
+
+		errs := make([]error, total)
+		var wg sync.WaitGroup
+		for gi, g := range movedGroups {
+			wg.Go(func() {
+				conn, err := cluster.getNodeConn(ctx, g.addr, false)
+				if err != nil {
+					if isNodeFailure(err) {
+						cluster.requestRefresh(nil)
+					}
+					errs[gi] = err
+					return
+				}
+				defer conn.CloseQuiet()
+				subRes, err := execPreparedBatch(ctx, conn, g.cmds)
+				if isNodeFailure(err) {
+					cluster.requestRefresh(nil)
+				}
+				for i, r := range subRes {
+					results[g.indices[i]] = r
+					sources[g.indices[i]] = g.addr
+				}
+				errs[gi] = err
+			})
+		}
+		offset := len(movedGroups)
+		for gi, g := range askGroups {
+			wg.Go(func() {
+				conn, err := cluster.getNodeConn(ctx, g.addr, false)
+				if err != nil {
+					if isNodeFailure(err) {
+						cluster.requestRefresh(nil)
+					}
+					errs[offset+gi] = err
+					return
+				}
+				subRes, err := execAskBatch(ctx, conn, g.cmds)
+				if err != nil {
+					cluster.log.reportErr(conn.discard())
+					if isNodeFailure(err) {
+						cluster.requestRefresh(nil)
+					}
+				} else {
+					conn.CloseQuiet()
+				}
+				for i, r := range subRes {
+					results[g.indices[i]] = r
+					sources[g.indices[i]] = g.addr
+				}
+				errs[offset+gi] = err
+			})
+		}
+		wg.Wait()
+
+		for _, err := range errs {
+			if err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// execAskBatch sends ASKING before each command in one flush and returns the
+// per-command replies in order.
+func execAskBatch(ctx context.Context, conn Conn, cmds []_Command) ([]BaseRes, error) {
+	asking := _Command{cmd: "ASKING", flags: _CmdPrepared}
+	for i, cmd := range cmds {
+		if err := conn.sendWithCtx(ctx, asking); err != nil {
+			conn.abort(err)
+			return nil, err
+		}
+		if err := conn.sendWithCtx(ctx, cmd); err != nil {
+			conn.abort(err)
+			return nil, formatBatchErr(false, i, len(cmds), cmd.cmd, err)
+		}
+	}
+	if err := conn.flushWithCtx(ctx); err != nil {
+		conn.abort(err)
+		return nil, err
+	}
+	recv := &PipeReceiver{conn: conn, ctx: ctx, remaining: 2 * len(cmds)}
+	results := make([]BaseRes, 0, len(cmds))
+	for range cmds {
+		askRes := recv.Receive()
+		if err := askRes.Err(); err != nil {
+			return results, err
+		}
+		res := recv.Receive()
+		results = append(results, res)
+		if err := res.Err(); err != nil && !isServerError(err) {
 			return results, err
 		}
 	}
@@ -373,22 +556,6 @@ func execPreparedBatch(ctx context.Context, conn Conn, cmds []_Command) ([]BaseR
 		return results, err
 	}
 	return run(ctx)
-}
-
-func observeBatchMoves(cluster *Cluster, sourceAddr string, results []BaseRes, batchErr error) {
-	if isNodeFailure(batchErr) {
-		cluster.requestRefresh(nil)
-		return
-	}
-	for _, r := range results {
-		if err := r.Err(); err != nil {
-			if redir := parseRedir(err); redir != nil && redir.Type == "MOVED" {
-				redir.Addr = redirectAddress(redir.Addr, sourceAddr)
-				cluster.requestRefresh(redir)
-				return
-			}
-		}
-	}
 }
 
 // send runs after validation. A transaction includes MULTI and EXEC in cmds.
