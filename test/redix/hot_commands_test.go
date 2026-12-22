@@ -28,7 +28,7 @@ func TestHotCommandsReuse(t *testing.T) {
 	defer cluster.Close()
 
 	keys := []string{"a{x}", "b{x}"}
-	cluster.mapping[Slot(keys[0])] = []string{server.Addr}
+	setTestClusterSlot(cluster, Slot(keys[0]), server.Addr)
 	value := []byte("A\x00B\r\n")
 	get := Cmd.Get(keys[0])
 	set := Cmd.Set(keys[0], value).NX().PX(10_000)

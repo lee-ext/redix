@@ -7,9 +7,12 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
+	"time"
 )
 
 // CmdAPI builds Redis commands.
@@ -77,6 +80,7 @@ const (
 	_ExpiryKeepTTL
 	_ExpiryPersist
 	_ExpiryOverflow
+	_CmdPrepared
 	_SetCondition    = _SetNX | _SetXX
 	_ExpiryWithValue = _ExpiryEX | _ExpiryPX | _ExpiryEXAT | _ExpiryPXAT
 	_SetExpiry       = _ExpiryWithValue | _ExpiryKeepTTL | _ExpiryOverflow
@@ -182,6 +186,65 @@ func (c *_Command) sendError() error {
 	return nil
 }
 
+func isScalarArg(arg any) bool {
+	switch arg.(type) {
+	case string, []byte,
+		int, int8, int16, int32, int64,
+		uint, uint8, uint16, uint32, uint64,
+		float32, float64,
+		bool, nil:
+		return true
+	}
+	return false
+}
+
+func unsupportedArgErr(arg any) error {
+	return fmt.Errorf("redix: unsupported argument type %T (use redix.JSON or implement Argument)", arg)
+}
+
+// prepare validates argument types and pre-encodes any Argument values before
+// any bytes are written to a connection. It copies args lazily so reusable
+// command builders are never mutated.
+func (q *_Command) prepare() error {
+	if q.flags&_CmdPrepared != 0 {
+		return nil
+	}
+	if q.flags&_CmdSet != 0 {
+		if !isScalarArg(q.value) {
+			arg, ok := q.value.(Argument)
+			if !ok {
+				return unsupportedArgErr(q.value)
+			}
+			encoded, err := arg.AppendRedisArg(nil)
+			if err != nil {
+				return err
+			}
+			q.value = encoded
+		}
+	}
+	cloned := false
+	for i, a := range q.args {
+		if isScalarArg(a) {
+			continue
+		}
+		arg, ok := a.(Argument)
+		if !ok {
+			return unsupportedArgErr(a)
+		}
+		encoded, err := arg.AppendRedisArg(nil)
+		if err != nil {
+			return err
+		}
+		if !cloned {
+			q.args = slices.Clone(q.args)
+			cloned = true
+		}
+		q.args[i] = encoded
+	}
+	q.flags |= _CmdPrepared
+	return nil
+}
+
 func (c _Command) run(ctx context.Context, ex Executor) (Value, Protocol, error) {
 	if ex == nil {
 		return Value{}, 0, ErrNoConn
@@ -196,18 +259,95 @@ func (c _Command) run(ctx context.Context, ex Executor) (Value, Protocol, error)
 			return Value{}, 0, ErrNeedsConn
 		}
 	}
+	if err := c.prepare(); err != nil {
+		return Value{}, 0, err
+	}
 	if ctx == nil {
 		ctx = baseCtx()
 	}
-	conn, release, err := ex.connForExec(ctx)
-	if err != nil {
-		return Value{}, 0, err
+	if cluster, readOnly, ok := unwrapClusterExec(ex); ok {
+		if cluster == nil {
+			return Value{}, 0, ErrNoConn
+		}
+		cluster.mu.RLock()
+		err := cluster.err
+		cluster.mu.RUnlock()
+		if err == nil {
+			err = ctx.Err()
+		}
+		if err != nil {
+			return Value{}, 0, err
+		}
+		var cc _ClusterConn
+		cc.cluster = cluster
+		cc.readOnly = readOnly
+		reply, execErr := cc.exec(ctx, c)
+		proto := connProtocol(&cc)
+		cc.CloseQuiet()
+		return reply, proto, execErr
 	}
-	if release {
-		defer conn.CloseQuiet()
+	maxRetries, maxStaleRetries := 0, 0
+	if pool, ok := ex.(*Pool); ok {
+		maxRetries = pool.maxRetries
+		if maxRetries > 0 {
+			maxStaleRetries = max(pool.maxIdle, 1) + 1
+		}
 	}
-	reply, err := conn.exec(ctx, c)
-	return reply, connProtocol(conn), err
+	freshAttempts, staleRetries := 0, 0
+	for {
+		conn, release, err := ex.connForExec(ctx)
+		if err != nil {
+			return Value{}, 0, err
+		}
+		reused := false
+		if ac, ok := conn.(*_ActiveConn); ok {
+			reused = ac.reused
+		}
+		reply, execErr := conn.exec(ctx, c)
+		proto := connProtocol(conn)
+		if release {
+			conn.CloseQuiet()
+		}
+		if execErr == nil {
+			return reply, proto, nil
+		}
+		if !release || ctx.Err() != nil ||
+			(c.stream != nil && c.stream.present) || !isRetryableNetErr(execErr) {
+			return reply, proto, execErr
+		}
+		if reused && staleRetries < maxStaleRetries {
+			staleRetries++
+			continue
+		}
+		if freshAttempts < maxRetries {
+			freshAttempts++
+			continue
+		}
+		return reply, proto, execErr
+	}
+}
+
+func isRetryableNetErr(err error) bool {
+	if err == nil || isServerError(err) {
+		return false
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, ErrClosed) || errors.Is(err, ErrPoolExhausted) ||
+		errors.Is(err, ErrNoConn) || errors.Is(err, ErrNeedsConn) {
+		return false
+	}
+	if _, ok := errors.AsType[_ProtocolError](err); ok {
+		return false
+	}
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, net.ErrClosed) ||
+		errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) {
+		return true
+	}
+	if netErr, ok := errors.AsType[net.Error](err); ok {
+		return !netErr.Timeout()
+	}
+	return false
 }
 
 func (c _Command) rawCmd() _Command { return c }
@@ -217,6 +357,9 @@ func (c _Command) Send(conn Conn) error {
 		return ErrNoConn
 	}
 	if err := c.sendError(); err != nil {
+		return err
+	}
+	if err := c.prepare(); err != nil {
 		return err
 	}
 	switch conn.(type) {
@@ -652,6 +795,115 @@ func changesClientState(arg any) bool {
 		return true
 	}
 	return false
+}
+
+// blockingTimeout reports whether q is a Redis blocking command and returns its
+// server-side block duration. A duration of 0 with ok == true means the server
+// blocks indefinitely.
+func (q *_Command) blockingTimeout() (time.Duration, bool) {
+	switch strings.ToUpper(q.cmd) {
+	case "BLPOP", "BRPOP", "BRPOPLPUSH", "BLMOVE", "BZPOPMIN", "BZPOPMAX":
+		if len(q.args) == 0 {
+			return 0, false
+		}
+		return parseTimeoutSeconds(q.args[len(q.args)-1])
+	case "BLMPOP", "BZMPOP":
+		if len(q.args) > 0 {
+			return parseTimeoutSeconds(q.args[0])
+		}
+		if len(q.words) > 0 {
+			return parseTimeoutSeconds(q.words[0])
+		}
+		return 0, false
+	case "XREAD", "XREADGROUP":
+		for i := 0; i < len(q.args); i++ {
+			token, ok := argAsString(q.args[i])
+			if !ok {
+				continue
+			}
+			if strings.EqualFold(token, "STREAMS") {
+				return 0, false
+			}
+			if strings.EqualFold(token, "BLOCK") && i+1 < len(q.args) {
+				return parseTimeoutMillis(q.args[i+1])
+			}
+		}
+		return 0, false
+	case "WAIT", "WAITAOF":
+		if len(q.args) == 0 {
+			return 0, false
+		}
+		return parseTimeoutMillis(q.args[len(q.args)-1])
+	default:
+		return 0, false
+	}
+}
+
+func argAsFloat64(arg any) (float64, bool) {
+	switch v := arg.(type) {
+	case float64:
+		return v, true
+	case float32:
+		return float64(v), true
+	case int:
+		return float64(v), true
+	case int8:
+		return float64(v), true
+	case int16:
+		return float64(v), true
+	case int32:
+		return float64(v), true
+	case int64:
+		return float64(v), true
+	case uint:
+		return float64(v), true
+	case uint8:
+		return float64(v), true
+	case uint16:
+		return float64(v), true
+	case uint32:
+		return float64(v), true
+	case uint64:
+		return float64(v), true
+	case string:
+		f, err := strconv.ParseFloat(v, 64)
+		return f, err == nil
+	case []byte:
+		f, err := strconv.ParseFloat(string(v), 64)
+		return f, err == nil
+	default:
+		return 0, false
+	}
+}
+
+func parseTimeoutSeconds(arg any) (time.Duration, bool) {
+	secs, ok := argAsFloat64(arg)
+	if !ok || math.IsNaN(secs) {
+		return 0, false
+	}
+	if secs <= 0 {
+		return 0, true
+	}
+	const maxSecs = float64(math.MaxInt64) / float64(time.Second)
+	if secs >= maxSecs {
+		return math.MaxInt64, true
+	}
+	return time.Duration(math.Ceil(secs * float64(time.Second))), true
+}
+
+func parseTimeoutMillis(arg any) (time.Duration, bool) {
+	ms, ok := argAsFloat64(arg)
+	if !ok || math.IsNaN(ms) {
+		return 0, false
+	}
+	if ms <= 0 {
+		return 0, true
+	}
+	const maxMs = float64(math.MaxInt64) / float64(time.Millisecond)
+	if ms >= maxMs {
+		return math.MaxInt64, true
+	}
+	return time.Duration(math.Ceil(ms * float64(time.Millisecond))), true
 }
 
 // CLIENT subcommands can be mutable []byte values. Inspect them at execution.

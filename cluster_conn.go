@@ -37,16 +37,22 @@ func (e *_RedirError) Error() string {
 }
 
 func isRedisErr(err error, typ string) bool {
-	var re Error
-	if !errors.As(err, &re) {
+	re, ok := errors.AsType[Error](err)
+	if !ok {
 		return false
 	}
-	parts := strings.Fields(re.Error())
-	return len(parts) > 0 && parts[0] == typ
+	for part := range strings.FieldsSeq(re.Error()) {
+		return part == typ
+	}
+	return false
 }
 
 func isTryAgain(err error) bool {
 	return isRedisErr(err, "TRYAGAIN")
+}
+
+func isClusterFailoverErr(err error) bool {
+	return isRedisErr(err, "CLUSTERDOWN") || isRedisErr(err, "LOADING") || isRedisErr(err, "READONLY")
 }
 
 // IsCrossSlot reports whether err contains a Redis CROSSSLOT error.
@@ -55,22 +61,39 @@ func IsCrossSlot(err error) bool {
 }
 
 func parseRedir(err error) *_RedirError {
-	var re Error
-	if !errors.As(err, &re) {
+	re, ok := errors.AsType[Error](err)
+	if !ok {
 		return nil
 	}
-	parts := strings.Fields(re.Error())
-	if len(parts) != 3 || (parts[0] != "MOVED" && parts[0] != "ASK") {
+	var p0, p1, p2 string
+	n := 0
+	for part := range strings.FieldsSeq(re.Error()) {
+		switch n {
+		case 0:
+			p0 = part
+			if p0 != "MOVED" && p0 != "ASK" {
+				return nil
+			}
+		case 1:
+			p1 = part
+		case 2:
+			p2 = part
+		default:
+			return nil
+		}
+		n++
+	}
+	if n != 3 {
 		return nil
 	}
-	slot, err := strconv.Atoi(parts[1])
+	slot, err := strconv.Atoi(p1)
 	if err != nil || slot < 0 || slot >= HashSlots {
 		return nil
 	}
 	return &_RedirError{
-		Type:    parts[0],
+		Type:    p0,
 		NewSlot: slot,
-		Addr:    parts[2],
+		Addr:    p2,
 		raw:     re.Error(),
 	}
 }
@@ -500,9 +523,10 @@ func isNodeFailure(err error) bool {
 		errors.Is(err, ErrPoolExhausted) || errors.Is(err, _ErrClusterClosed) {
 		return false
 	}
-	var netErr net.Error
-	return errors.As(err, &netErr) ||
-		errors.Is(err, io.EOF) ||
+	if _, ok := errors.AsType[net.Error](err); ok {
+		return true
+	}
+	return errors.Is(err, io.EOF) ||
 		errors.Is(err, io.ErrUnexpectedEOF) ||
 		errors.Is(err, ErrNoClusterConn)
 }
@@ -591,11 +615,6 @@ func (c *_ClusterConn) closeLocked() error {
 	c.conn = nil
 	if rc == nil {
 		return nil
-	}
-	if c.readOnly && rc.Err() == nil {
-		if _, err := rc.do(baseCtx(), "READWRITE"); err != nil {
-			return errors.Join(err, rc.discard())
-		}
 	}
 	return rc.close()
 }

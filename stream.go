@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"iter"
 	"slices"
 	"sync/atomic"
 	"time"
@@ -32,6 +33,35 @@ type StreamReceiver struct {
 // SetBlock sets the next read's server wait time. Zero reads without waiting,
 // a positive duration bounds the wait, and a negative duration waits indefinitely.
 func (s *StreamReceiver) SetBlock(block time.Duration) { s.block.Store(int64(block)) }
+
+// Batches yields non-empty stream batches until ctx is canceled, an error occurs,
+// or the caller stops iterating. In non-blocking mode (block == 0), iteration ends
+// once no more entries are returned; in blocking mode, empty timed-out polls are
+// skipped while ctx remains active. On error, it yields (nil, err) and stops.
+func (s *StreamReceiver) Batches(ctx context.Context) iter.Seq2[[]StreamBatch, error] {
+	return func(yield func([]StreamBatch, error) bool) {
+		for {
+			batches, err := s.ReceiveWithCtx(ctx)
+			if err != nil {
+				yield(nil, err)
+				return
+			}
+			if len(batches) == 0 {
+				if s.block.Load() == 0 {
+					return
+				}
+				if ctx != nil && ctx.Err() != nil {
+					yield(nil, ctx.Err())
+					return
+				}
+				continue
+			}
+			if !yield(batches, nil) {
+				return
+			}
+		}
+	}
+}
 
 // Ack prepares XACK for all entries in batch using this receiver's group.
 func (s *StreamReceiver) Ack(batch StreamBatch) CmdXAck {

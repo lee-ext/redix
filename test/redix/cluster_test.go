@@ -271,15 +271,14 @@ func testClusterQueries(t *testing.T, ports []string) {
 
 	// Route the first command to a different node to exercise MOVED with Do.
 	slot := Slot(first)
-	cluster.mu.Lock()
-	owner := cluster.mapping[slot][0]
-	for addr := range cluster.masters {
+	st := cluster.state.Load()
+	owner := st.mapping[slot][0]
+	for addr := range st.masters {
 		if addr != owner {
-			cluster.mapping[slot] = []string{addr}
+			setTestClusterSlot(cluster, slot, addr)
 			break
 		}
 	}
-	cluster.mu.Unlock()
 
 	reply, err := cmdOnBorrowed(getConn(cluster), "GET", first)
 	check.Require.NoError(t, err)
@@ -397,7 +396,7 @@ func testClusterRefresh(t *testing.T, ports []string) {
 
 	err := c.Refresh()
 	if check.Assert.NoError(t, err, "Refresh") {
-		assertMapping(t, c.mapping, ports, nil)
+		assertMapping(t, c.state.Load().mapping, ports, nil)
 	}
 }
 
@@ -409,7 +408,7 @@ func testClusterRefreshStartWithReplica(t *testing.T, ports []string) {
 
 	err := c.Refresh()
 	if check.Assert.NoError(t, err, "Refresh") {
-		assertMapping(t, c.mapping, ports[:NumClusterNodes], ports[NumClusterNodes:])
+		assertMapping(t, c.state.Load().mapping, ports[:NumClusterNodes], ports[NumClusterNodes:])
 	}
 }
 
@@ -476,20 +475,14 @@ func testClusterNeedsRefresh(t *testing.T, ports []string) {
 	defer conn.Close()
 
 	// at this point, no mapping is stored
-	c.mu.Lock()
-	for i, v := range c.mapping {
-		if !check.Assert.Equal(t, 0, len(v), "No addr for %d", i) {
-			break
-		}
-	}
-	c.mu.Unlock()
+	check.Assert.Nil(t, c.state.Load(), "No initial state")
 
 	// calling Do may or may not generate a MOVED error (it will get a
 	// random node, because no mapping is known yet)
 	_, _ = conn.doOnce("GET", "b")
 
 	waitForClusterRefresh(c, func() {
-		for i, v := range c.mapping {
+		for i, v := range c.state.Load().mapping {
 			if !check.Assert.True(t, len(v) > 0, "Addr for %d", i) {
 				break
 			}
@@ -721,9 +714,7 @@ func TestClusterCommands(t *testing.T) {
 	t.Run("cross-slot on one node", func(t *testing.T) {
 		const first, second = "s{b}", "s{bcd}"
 		firstSlot, secondSlot := Slot(first), Slot(second)
-		c.mu.RLock()
-		firstNodes, secondNodes := c.mapping[firstSlot], c.mapping[secondSlot]
-		c.mu.RUnlock()
+		firstNodes, secondNodes := getTestClusterSlot(c, firstSlot), getTestClusterSlot(c, secondSlot)
 		check.Require.True(t, firstSlot != secondSlot)
 		check.Require.True(t, len(firstNodes) > 0)
 		check.Require.Equal(t, firstNodes, secondNodes)
@@ -905,12 +896,14 @@ func TestClusterIterScan(t *testing.T) {
 
 	c := &Cluster{
 		opts: []Option{WithProtocol(RESP2)},
+	}
+	c.state.Store(&_ClusterState{
 		masters: map[string]bool{
 			servers[0].Addr: true,
 			servers[1].Addr: true,
 			servers[2].Addr: true,
 		},
-	}
+	})
 	defer func() { _ = c.Close() }()
 
 	var got []string

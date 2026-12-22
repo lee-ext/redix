@@ -238,10 +238,13 @@ func execOnExecutorOrMasters(ctx context.Context, ex Executor, q _Command) BaseR
 	}
 	cluster.mu.RLock()
 	err := cluster.err
-	masters := slices.Collect(maps.Keys(cluster.masters))
 	cluster.mu.RUnlock()
 	if err != nil {
 		return newBaseRes(Value{}, err)
+	}
+	var masters []string
+	if st := cluster.state.Load(); st != nil {
+		masters = slices.Collect(maps.Keys(st.masters))
 	}
 	if len(masters) == 0 {
 		return q.exec(ctx, ex)

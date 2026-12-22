@@ -8,11 +8,18 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
-// HashSlots is the number of slots supported by redis cluster.
+// HashSlots is the total number of Redis Cluster hash slots.
 const HashSlots = 16384
+
+type _ClusterState struct {
+	mapping  [HashSlots][]string // slot -> [master, replicas...]
+	masters  map[string]bool
+	replicas map[string]bool
+}
 
 // Cluster routes commands through a pool per Redis node.
 // Concurrent use is safe.
@@ -21,18 +28,21 @@ type Cluster struct {
 	opts            []Option
 	createPool      func(address string, options ...Option) (*Pool, error)
 	poolWaitTime    time.Duration
+	maxRetries      int
 	refreshInterval time.Duration
 	layoutRefresh   func(old, new [HashSlots][]string)
+	useTLS          bool
 	log             _ClientLog
 
-	mu          sync.RWMutex        // protects following fields
-	err         error               // closed cluster error
-	pools       map[string]*Pool    // created pools per node address
-	masters     map[string]bool     // set of known active master nodes addresses, kept up-to-date
-	replicas    map[string]bool     // set of known active replica nodes addresses, kept up-to-date
-	mapping     [HashSlots][]string // hash slot number to master and replica(s) addresses, master is always at [0]
-	refreshCall *_RefreshCall       // in-flight topology refresh, nil when idle
-	stopRefresh chan struct{}       // closed by Close to stop periodic refresh goroutine
+	state atomic.Pointer[_ClusterState] // lock-free immutable topology snapshot
+	rr    atomic.Uint64                 // round-robin counter for replica selection
+
+	mu          sync.RWMutex
+	err         error
+	pools       map[string]*Pool
+	refreshCall *_RefreshCall // in-flight topology refresh, nil when idle
+	lastRefresh time.Time     // timestamp of last completed topology refresh
+	stopRefresh chan struct{} // closed by Close to stop periodic refresh goroutine
 }
 
 // DialCluster discovers the cluster using the supplied startup nodes and
@@ -50,13 +60,22 @@ func DialClusterWithCtx(ctx context.Context, startupNodes []string, options ...O
 	if o.refreshInterval < 0 {
 		return nil, errors.New("redix: negative refresh interval")
 	}
+	if o.maxRetries < 0 {
+		return nil, errors.New("redix: negative max retries")
+	}
+	maxRetries := 1
+	if o.maxRetriesSet {
+		maxRetries = o.maxRetries
+	}
 	cluster := &Cluster{
 		startupNodes:    slices.Clone(startupNodes),
 		opts:            slices.Clone(options),
 		createPool:      o.createPool,
 		poolWaitTime:    o.poolWaitTime,
+		maxRetries:      maxRetries,
 		refreshInterval: o.refreshInterval,
 		layoutRefresh:   o.layoutRefresh,
+		useTLS:          o.tlsConfig != nil,
 		log:             o.log,
 	}
 	if err := cluster.RefreshWithCtx(ctx); err != nil {
@@ -164,22 +183,23 @@ func (c *Cluster) getFromPool(ctx context.Context, p *Pool) (*_ActiveConn, error
 var _ErrClusterClosed = fmt.Errorf("redix: cluster closed: %w", ErrClosed)
 
 func (c *Cluster) getConnForSlot(ctx context.Context, slot int, readOnly bool) (*_ActiveConn, string, error) {
-	c.mu.RLock()
-	addrs := c.mapping[slot]
-	c.mu.RUnlock()
+	st := c.state.Load()
+	if st == nil {
+		return nil, "", ErrNoNodeForSlot
+	}
+	addrs := st.mapping[slot]
 	if len(addrs) == 0 {
 		return nil, "", ErrNoNodeForSlot
 	}
 
-	// mapping slices are never altered, they are replaced when refreshing
-	// or on a MOVED response, so it's non-racy to read them outside the lock.
 	addr := addrs[0]
 	if readOnly && len(addrs) > 1 {
-		// get the address of a replica
+		// Round-robin across replicas (index 0 is the master).
 		if len(addrs) == 2 {
 			addr = addrs[1]
 		} else {
-			addr = addrs[1+rand.IntN(len(addrs)-1)] // Index 0 is the master.
+			idx := c.rr.Add(1) % uint64(len(addrs)-1)
+			addr = addrs[1+idx]
 		}
 	} else {
 		readOnly = false
@@ -188,14 +208,44 @@ func (c *Cluster) getConnForSlot(ctx context.Context, slot int, readOnly bool) (
 	return conn, addr, err
 }
 
+func (c *Cluster) slotNodeAddr(slot int, readOnly bool) (string, bool, bool) {
+	st := c.state.Load()
+	if st == nil || slot < 0 || slot >= HashSlots {
+		return "", false, false
+	}
+	addrs := st.mapping[slot]
+	if len(addrs) == 0 {
+		return "", false, false
+	}
+	if readOnly && len(addrs) > 1 {
+		if len(addrs) == 2 {
+			return addrs[1], true, true
+		}
+		idx := c.rr.Add(1) % uint64(len(addrs)-1)
+		return addrs[1+idx], true, true
+	}
+	return addrs[0], false, true
+}
+
 func (c *Cluster) getNodeConn(ctx context.Context, addr string, readOnly bool) (*_ActiveConn, error) {
 	conn, err := c.getConnForAddr(ctx, addr)
-	if err != nil || !readOnly {
-		return conn, err
-	}
-	if _, err := conn.do(ctx, "READONLY"); err != nil {
-		c.log.reportErr(conn.discard())
+	if err != nil {
 		return nil, err
+	}
+	if conn.pc != nil {
+		if readOnly && !conn.pc.readOnly {
+			if _, err := conn.do(ctx, "READONLY"); err != nil {
+				c.log.reportErr(conn.discard())
+				return nil, err
+			}
+			conn.pc.readOnly = true
+		} else if !readOnly && conn.pc.readOnly {
+			if _, err := conn.do(ctx, "READWRITE"); err != nil {
+				c.log.reportErr(conn.discard())
+				return nil, err
+			}
+			conn.pc.readOnly = false
+		}
 	}
 	return conn, nil
 }
@@ -245,20 +295,48 @@ func (c *Cluster) getConn(ctx context.Context, preferredSlot int, readOnly bool)
 }
 
 func (c *Cluster) getNodeAddrs(preferReplicas bool) []string {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	if c.masters == nil {
+	st := c.state.Load()
+	if st == nil || st.masters == nil {
 		return slices.Clone(c.startupNodes)
 	}
-	from := c.masters
-	if preferReplicas && len(c.replicas) > 0 {
-		from = c.replicas
+	from := st.masters
+	if preferReplicas && len(st.replicas) > 0 {
+		from = st.replicas
 	}
 	addrs := make([]string, 0, len(from))
 	for addr := range from {
 		addrs = append(addrs, addr)
 	}
 	return addrs
+}
+
+// ReadOnly returns a lightweight Executor view that routes commands to cluster
+// replicas when available (falling back to masters if a slot has no replicas).
+func (c *Cluster) ReadOnly() Executor {
+	return _ClusterReadOnly{cluster: c}
+}
+
+type _ClusterReadOnly struct {
+	cluster *Cluster
+}
+
+func (r _ClusterReadOnly) connForExec(ctx context.Context) (Conn, bool, error) {
+	if r.cluster == nil {
+		return nil, false, ErrNoConn
+	}
+	if ctx == nil {
+		ctx = baseCtx()
+	}
+	r.cluster.mu.RLock()
+	err := r.cluster.err
+	r.cluster.mu.RUnlock()
+	if err == nil {
+		err = ctx.Err()
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	return &_ClusterConn{cluster: r.cluster, readOnly: true}, true, nil
 }
 
 // GetConn borrows a connection that selects its node on first use.
@@ -293,14 +371,13 @@ func (c *Cluster) connForExec(ctx context.Context) (Conn, bool, error) {
 	return conn, true, err
 }
 
-// Close releases the resources used by the cluster. It closes all the pools
-// that were created, if any.
+// Close shuts down periodic refreshes and closes all node pools.
+// Calling Close more than once returns nil.
 func (c *Cluster) Close() error {
 	c.mu.Lock()
 	if c.err != nil {
-		err := c.err
 		c.mu.Unlock()
-		return err
+		return nil
 	}
 	c.err = _ErrClusterClosed
 	pools := c.pools
@@ -318,8 +395,7 @@ func (c *Cluster) Close() error {
 	return nil
 }
 
-// Stats returns the current statistics for all pools. Keys are node's
-// addresses.
+// Stats returns a snapshot of PoolStats keyed by node address.
 func (c *Cluster) Stats() map[string]PoolStats {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
@@ -331,7 +407,7 @@ func (c *Cluster) Stats() map[string]PoolStats {
 	return stats
 }
 
-// Slot returns the hash slot for the key.
+// Slot computes the Redis Cluster hash slot (0..16383) for key, honoring {hash tags}.
 func Slot(key string) int {
 	if _, rest, ok := strings.Cut(key, "{"); ok {
 		if tag, _, ok := strings.Cut(rest, "}"); ok && tag != "" {

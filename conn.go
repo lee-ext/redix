@@ -18,7 +18,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
-	"fmt"
+	"math"
 	"net"
 	"strconv"
 	"sync"
@@ -205,6 +205,10 @@ func (c *_Conn) writeInt64(n int64) error {
 	return c.writeBytes(strconv.AppendInt(c.numScratch[:0], n, 10))
 }
 
+func (c *_Conn) writeUint64(n uint64) error {
+	return c.writeBytes(strconv.AppendUint(c.numScratch[:0], n, 10))
+}
+
 func (c *_Conn) writeFloat64(n float64) error {
 	return c.writeBytes(strconv.AppendFloat(c.numScratch[:0], n, 'g', -1, 64))
 }
@@ -271,10 +275,26 @@ func (c *_Conn) writeArg(arg any) error {
 		return c.writeBytes(arg)
 	case int:
 		return c.writeInt64(int64(arg))
+	case int8:
+		return c.writeInt64(int64(arg))
+	case int16:
+		return c.writeInt64(int64(arg))
 	case int32:
 		return c.writeInt64(int64(arg))
 	case int64:
 		return c.writeInt64(arg)
+	case uint:
+		return c.writeUint64(uint64(arg))
+	case uint8:
+		return c.writeUint64(uint64(arg))
+	case uint16:
+		return c.writeUint64(uint64(arg))
+	case uint32:
+		return c.writeUint64(uint64(arg))
+	case uint64:
+		return c.writeUint64(arg)
+	case float32:
+		return c.writeBytes(strconv.AppendFloat(c.numScratch[:0], float64(arg), 'g', -1, 32))
 	case float64:
 		return c.writeFloat64(arg)
 	case bool:
@@ -295,7 +315,7 @@ func (c *_Conn) writeArg(arg any) error {
 		}
 		return c.writeBytes(encoded)
 	}
-	return c.writeBytes(fmt.Append(nil, arg))
+	return unsupportedArgErr(arg)
 }
 
 func (c *_Conn) Send(cmd string, args ...any) error {
@@ -329,6 +349,9 @@ func (c *_Conn) send(q _Command) error {
 }
 
 func (c *_Conn) sendWithWriteTimeout(writeTimeout time.Duration, q _Command) error {
+	if err := q.prepare(); err != nil {
+		return err
+	}
 	c.mu.Lock()
 	c.pending.count++
 	if q.info.Clear != 0 {
@@ -507,8 +530,27 @@ func (c *_Conn) receiveWithReadTimeout(timeout time.Duration) (reply Value, err 
 	return
 }
 
+func (c *_Conn) effectiveReadTimeout(q *_Command) time.Duration {
+	base := c.readTimeout
+	if base <= 0 {
+		return 0
+	}
+	block, ok := q.blockingTimeout()
+	if !ok {
+		return base
+	}
+	if block <= 0 {
+		return 0
+	}
+	if block > math.MaxInt64-base {
+		return math.MaxInt64
+	}
+	return base + block
+}
+
 func (c *_Conn) Do(cmd string, args ...any) (Value, error) {
-	return c.do(c.readTimeout, c.writeTimeout, _Command{cmd: cmd, args: args})
+	q := _Command{cmd: cmd, args: args}
+	return c.do(c.effectiveReadTimeout(&q), c.writeTimeout, q)
 }
 
 func (c *_Conn) DoWithCtx(ctx context.Context, cmd string, args ...any) (Value, error) {
@@ -516,10 +558,11 @@ func (c *_Conn) DoWithCtx(ctx context.Context, cmd string, args ...any) (Value, 
 }
 
 func (c *_Conn) doCommand(ctx context.Context, q _Command) (Value, error) {
+	baseRead := c.effectiveReadTimeout(&q)
 	if ctx == nil || ctx == baseCtx() {
-		return c.do(c.readTimeout, c.writeTimeout, q)
+		return c.do(baseRead, c.writeTimeout, q)
 	}
-	readTimeout, err := timeoutFor(ctx, c.readTimeout)
+	readTimeout, err := timeoutFor(ctx, baseRead)
 	if err != nil {
 		return Value{}, c.fatal(err)
 	}
@@ -551,6 +594,11 @@ func (c *_Conn) takePending() _PendingReplies {
 }
 
 func (c *_Conn) do(readTimeout, writeTimeout time.Duration, q _Command) (Value, error) {
+	if q.cmd != "" {
+		if err := q.prepare(); err != nil {
+			return Value{}, err
+		}
+	}
 	pending := c.takePending()
 	if q.cmd == "" && pending.count == 0 {
 		return _NullValue, nil

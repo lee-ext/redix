@@ -4,12 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"net"
 	"strconv"
+	"time"
 )
 
-// Refresh updates the cluster's internal mapping of hash slots to redis node.
-// It calls CLUSTER SLOTS on each known node until one of them succeeds.
+const _RefreshCooldown = 500 * time.Millisecond
+
+// Refresh reloads the cluster topology from known nodes, preferring CLUSTER SHARDS
+// and falling back to CLUSTER SLOTS when unsupported.
 func (c *Cluster) Refresh() error {
 	return c.RefreshWithCtx(baseCtx())
 }
@@ -62,6 +66,7 @@ func (c *Cluster) runRefresh(ctx context.Context, call *_RefreshCall) error {
 		if c.refreshCall == call {
 			c.refreshCall = nil
 		}
+		c.lastRefresh = _NowFunc()
 		c.mu.Unlock()
 		close(call.done)
 	}()
@@ -81,15 +86,17 @@ func (c *Cluster) refresh(ctx context.Context) error {
 			continue
 		}
 
-		var mapping [HashSlots][]string
-		masters, replicas := make(map[string]bool), make(map[string]bool)
+		next := &_ClusterState{
+			masters:  make(map[string]bool),
+			replicas: make(map[string]bool),
+		}
 		for _, sm := range m {
-			masters[sm.nodes[0]] = true
+			next.masters[sm.nodes[0]] = true
 			for _, replica := range sm.nodes[1:] {
-				replicas[replica] = true
+				next.replicas[replica] = true
 			}
 			for slot := sm.start; slot <= sm.end; slot++ {
-				mapping[slot] = sm.nodes
+				next.mapping[slot] = sm.nodes
 			}
 		}
 
@@ -99,11 +106,10 @@ func (c *Cluster) refresh(ctx context.Context) error {
 			c.mu.Unlock()
 			return err
 		}
-		old := c.mapping
-		c.mapping, c.masters, c.replicas = mapping, masters, replicas
+		oldState := c.state.Swap(next)
 		var unused []*Pool
 		for addr, pool := range c.pools {
-			if !masters[addr] && !replicas[addr] {
+			if !next.masters[addr] && !next.replicas[addr] {
 				unused = append(unused, pool)
 				delete(c.pools, addr)
 			}
@@ -114,10 +120,14 @@ func (c *Cluster) refresh(ctx context.Context) error {
 			_ = pool.Close()
 		}
 		if log := c.log.debugLogger(ctx); log != nil {
-			log.DebugContext(ctx, "redix: cluster refreshed", "masters", len(masters), "replicas", len(replicas))
+			log.DebugContext(ctx, "redix: cluster refreshed", "masters", len(next.masters), "replicas", len(next.replicas))
 		}
 		if c.layoutRefresh != nil {
-			c.layoutRefresh(old, mapping)
+			var oldMapping [HashSlots][]string
+			if oldState != nil {
+				oldMapping = oldState.mapping
+			}
+			c.layoutRefresh(oldMapping, next.mapping)
 		}
 
 		return nil
@@ -127,16 +137,20 @@ func (c *Cluster) refresh(ctx context.Context) error {
 }
 
 func (c *Cluster) refreshNodes() []string {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-
+	st := c.state.Load()
 	seen := make(map[string]bool)
 	var nodes []string
-	for _, group := range []map[string]bool{c.masters, c.replicas} {
-		for node := range group {
-			if !seen[node] {
-				seen[node] = true
-				nodes = append(nodes, node)
+	if st != nil {
+		for _, group := range []map[string]bool{st.masters, st.replicas} {
+			start := len(nodes)
+			for node := range group {
+				if !seen[node] {
+					seen[node] = true
+					nodes = append(nodes, node)
+				}
+			}
+			if sub := nodes[start:]; len(sub) > 1 {
+				rand.Shuffle(len(sub), func(i, j int) { sub[i], sub[j] = sub[j], sub[i] })
 			}
 		}
 	}
@@ -158,19 +172,22 @@ func (c *Cluster) requestRefresh(re *_RedirError) {
 		return
 	}
 	if re != nil {
-		// update the mapping only if the address has changed, so that if a
-		// READONLY replica read returns a MOVED to a master, it doesn't overwrite
-		// that slot's replicas by setting just the master (i.e. this is not a
-		// MOVED because the cluster is updating, it is a MOVED because the replica
-		// cannot serve that key). Same goes for a request to a random connection
-		// that gets a MOVED, should not overwrite the moved-to slot's
-		// configuration if the master's address is the same.
-		if current := c.mapping[re.NewSlot]; len(current) == 0 || current[0] != re.Addr {
-			c.mapping[re.NewSlot] = []string{re.Addr}
-		} else {
-			// no refresh needed, the mapping already points to this address
-			return
+		// Update the mapping only if the master address has changed, so a MOVED
+		// from a replica or random node does not clobber known replicas.
+		cur := c.state.Load()
+		if cur != nil {
+			if current := cur.mapping[re.NewSlot]; len(current) > 0 && current[0] == re.Addr {
+				return
+			}
 		}
+		next := &_ClusterState{}
+		if cur != nil {
+			*next = *cur
+		}
+		next.mapping[re.NewSlot] = []string{re.Addr}
+		c.state.Store(next)
+	} else if !c.lastRefresh.IsZero() && _NowFunc().Sub(c.lastRefresh) < _RefreshCooldown {
+		return
 	}
 	if c.refreshCall == nil {
 		call := &_RefreshCall{done: make(chan struct{})}
@@ -181,7 +198,7 @@ func (c *Cluster) requestRefresh(re *_RedirError) {
 
 type _SlotMapping struct {
 	start, end int
-	nodes      []string // master is always at [0]
+	nodes      []string // [master, replicas...]
 }
 
 func (c *Cluster) getClusterSlots(ctx context.Context, addr string) ([]_SlotMapping, error) {
@@ -192,7 +209,7 @@ func (c *Cluster) getClusterSlots(ctx context.Context, addr string) ([]_SlotMapp
 	defer conn.CloseQuiet()
 
 	host, _, hostErr := net.SplitHostPort(addr)
-	useTLS := buildOptions(c.opts).tlsConfig != nil
+	useTLS := c.useTLS || (len(c.opts) > 0 && buildOptions(c.opts).tlsConfig != nil)
 
 	// Prefer CLUSTER SHARDS (Redis 7+ / Valkey). Fall back to CLUSTER SLOTS
 	// when the server rejects SHARDS with a Redis error.
@@ -309,9 +326,6 @@ func parseClusterShards(reply Value, fallbackHost string, hostErr error, useTLS 
 }
 
 func respFieldMap(v Value) (map[string]Value, error) {
-	if v.Kind() == KindMap {
-		return v.GetMap[string, Value]()
-	}
 	return v.GetMap[string, Value]()
 }
 

@@ -21,7 +21,7 @@ func TestConcurrentExecutors(t *testing.T) {
 	pool := newDialPool(server.Addr, WithProtocol(RESP2))
 	pool.maxActive, pool.wait = 2, true
 	cluster := &Cluster{pools: map[string]*Pool{server.Addr: pool}}
-	cluster.mapping[Slot("key")] = []string{server.Addr}
+	setTestClusterSlot(cluster, Slot("key"), server.Addr)
 	defer cluster.Close()
 
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -102,7 +102,7 @@ func BenchmarkExecutor(b *testing.B) {
 		},
 	}
 	cluster := &Cluster{startupNodes: []string{"node"}, pools: map[string]*Pool{"node": pool}}
-	cluster.mapping[Slot("key")] = []string{"node"}
+	setTestClusterSlot(cluster, Slot("key"), "node")
 	defer cluster.Close()
 
 	run := func(name string, ex Executor, cmd CmdRaw) {

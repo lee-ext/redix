@@ -47,6 +47,7 @@ func TestPoolExecutor(t *testing.T) {
 		server.Addr,
 		redix.WithProtocol(redix.RESP2),
 		redix.WithMaxActive(1),
+		redix.WithWait(false),
 		redix.WithTestOnBorrow(func(context.Context, redix.Conn, time.Time) error {
 			borrows++
 			return nil
@@ -125,6 +126,7 @@ func TestScriptFallback(t *testing.T) {
 		server.Addr,
 		redix.WithProtocol(redix.RESP2),
 		redix.WithMaxActive(1),
+		redix.WithWait(false),
 		redix.WithTestOnBorrow(func(context.Context, redix.Conn, time.Time) error {
 			borrows++
 			return nil

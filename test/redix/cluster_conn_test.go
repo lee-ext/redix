@@ -128,7 +128,7 @@ func TestClusterExecWithCtxCancelsNodeDial(t *testing.T) {
 			return nil, dialCtx.Err()
 		})},
 	}
-	cluster.mapping[Slot(key)] = []string{"127.0.0.1:6379"}
+	setTestClusterSlot(cluster, Slot(key), "127.0.0.1:6379")
 	conn, err := cluster.GetConnWithCtx(ctx)
 	check.Require.NoError(t, err)
 	defer conn.Close()
@@ -281,7 +281,7 @@ func testWithReplicaBindEmptySlot(t *testing.T, c *Cluster) {
 	}
 
 	waitForClusterRefresh(c, func() {
-		for i, v := range c.mapping {
+		for i, v := range c.state.Load().mapping {
 			if !check.Assert.True(t, len(v) > 0, "Addr for %d", i) {
 				break
 			}
@@ -302,9 +302,10 @@ func testWithReplicaClusterRefresh(t *testing.T, c *Cluster, ports []string) {
 	if check.Assert.NoError(t, err, "Refresh") {
 		var prev string
 		pix := -1
-		for ix, node := range c.mapping {
+		m := c.state.Load().mapping
+		for ix, node := range m {
 			if check.Assert.Equal(t, 2, len(node), "Mapping for slot %d must have 2 nodes", ix) {
-				if node[0] != prev || ix == len(c.mapping)-1 {
+				if node[0] != prev || ix == len(m)-1 {
 					prev = node[0]
 					t.Logf("%5d: %s\n", ix, node[0])
 					pix++

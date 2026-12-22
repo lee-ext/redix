@@ -1,17 +1,3 @@
-// Copyright 2012 Gary Burd
-//
-// Licensed under the Apache License, Version 2.0 (the "License"): you may
-// not use this file except in compliance with the License. You may obtain
-// a copy of the License at
-//
-//     http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS, WITHOUT
-// WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the
-// License for the specific language governing permissions and limitations
-// under the License.
-
 package redix
 
 import (
@@ -59,9 +45,12 @@ type _Options struct {
 	maxActive       int
 	maxActiveSet    bool
 	wait            bool
+	waitSet         bool
 	idleTimeout     time.Duration
 	idleTimeoutSet  bool
 	maxConnLifetime time.Duration
+	maxRetries      int
+	maxRetriesSet   bool
 	testOnBorrow    func(ctx context.Context, c Conn, lastUsed time.Time) error
 	hooks           []Hook
 	log             _ClientLog
@@ -90,11 +79,21 @@ func WithMaxActive(n int) Option {
 }
 
 // WithWait controls whether pool acquisition waits when MaxActive is reached.
-// Defaults to false, returning ErrPoolExhausted immediately. When true, pass a
-// context deadline to bound the wait time.
+// Defaults to true, waiting up to WithPoolWaitTime (default: ConnectTimeout)
+// when the caller's context has no deadline. Pass false to return
+// ErrPoolExhausted immediately.
 func WithWait(wait bool) Option {
 	return Option{func(o *_Options) {
-		o.wait = wait
+		o.wait, o.waitSet = wait, true
+	}}
+}
+
+// WithMaxRetries sets how many times a Pool or Cluster retries a standalone
+// command after a transient network or stale-connection error. Defaults to 1.
+// Pass 0 to disable retries. Negative values are invalid.
+func WithMaxRetries(n int) Option {
+	return Option{func(o *_Options) {
+		o.maxRetries, o.maxRetriesSet = n, true
 	}}
 }
 
@@ -157,8 +156,9 @@ func WithCreatePool(fn func(address string, options ...Option) (*Pool, error)) O
 	}}
 }
 
-// WithPoolWaitTime bounds each node pool acquisition in a Cluster, including
-// background topology refreshes.
+// WithPoolWaitTime bounds each pool acquisition in a Pool or Cluster when
+// waiting for an active connection slot. In a Pool, when zero and WithWait is
+// true, it defaults to ConnectTimeout if the caller's context has no deadline.
 func WithPoolWaitTime(d time.Duration) Option {
 	return Option{func(o *_Options) {
 		o.poolWaitTime = d
@@ -302,6 +302,9 @@ func buildOptions(options []Option) _Options {
 func (o _Options) dial(ctx context.Context, address string) (_ConnWithCtx, error) {
 	if o.maxActive < 0 {
 		return nil, errors.New("redix: negative pool limit")
+	}
+	if o.maxRetries < 0 {
+		return nil, errors.New("redix: negative max retries")
 	}
 	if o.readBufferSize < 0 || o.writeBufferSize < 0 {
 		return nil, errors.New("redix: negative buffer size")

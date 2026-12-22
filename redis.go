@@ -28,8 +28,8 @@ type Error string
 func (err Error) Error() string { return string(err) }
 
 func isServerError(err error) bool {
-	var serverErr Error
-	return errors.As(err, &serverErr)
+	_, ok := errors.AsType[Error](err)
+	return ok
 }
 
 // _ConnWithCtx represents a physical connection held by a pool.

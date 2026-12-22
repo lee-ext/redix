@@ -46,6 +46,8 @@ type Pool struct {
 	maxActive       int
 	idleTimeout     time.Duration
 	wait            bool
+	poolWaitTime    time.Duration
+	maxRetries      int
 	maxConnLifetime time.Duration
 	addr            string
 	hook            Hook
@@ -99,9 +101,23 @@ func newDialPool(address string, options ...Option) *Pool {
 	if o.idleTimeoutSet {
 		idleTimeout = o.idleTimeout
 	}
+	wait := true
+	if o.waitSet {
+		wait = o.wait
+	}
+	poolWaitTime := o.poolWaitTime
+	if poolWaitTime == 0 && wait {
+		poolWaitTime = o.dialer.Timeout
+	}
+	maxRetries := 1
+	if o.maxRetriesSet {
+		maxRetries = o.maxRetries
+	}
 	return &Pool{
 		maxActive:       maxActive,
-		wait:            o.wait,
+		wait:            wait,
+		poolWaitTime:    poolWaitTime,
+		maxRetries:      maxRetries,
 		maxIdle:         maxIdle,
 		idleTimeout:     idleTimeout,
 		maxConnLifetime: o.maxConnLifetime,
@@ -197,11 +213,14 @@ func (p *Pool) borrow(ctx context.Context) (*_ActiveConn, error) {
 		switch {
 		case p.maxConnLifetime != 0 && _NowFunc().Sub(pc.created) >= p.maxConnLifetime:
 			p.log.debugDiscard(ctx, p.addr, "max_lifetime")
+		case pc.c.Err() != nil || connStale(pc.c):
+			p.log.debugDiscard(ctx, p.addr, "stale_conn")
 		case p.testOnBorrow != nil && p.testOnBorrow(ctx, ac, pc.t) != nil,
 			pc.c.Err() != nil:
 			p.log.debugDiscard(ctx, p.addr, "health_check")
 		default:
 			ac.p = p
+			ac.reused = true
 			return ac, nil
 		}
 		p.log.reportErr(pc.c.Close())
@@ -326,7 +345,7 @@ func (p *Pool) lazyInit() {
 		if p.closed {
 			close(p.ch)
 		} else {
-			for i := 0; i < p.maxActive; i++ {
+			for range p.maxActive {
 				p.ch <- struct{}{}
 			}
 		}
@@ -347,12 +366,30 @@ func (p *Pool) waitVacantConn(ctx context.Context) (waited time.Duration, err er
 
 	p.lazyInit()
 
-	// wait indicates if we believe it will block so its not 100% accurate
-	// however for stats it should be good enough.
-	wait := len(p.ch) == 0
-	var start time.Time
-	if wait {
-		start = time.Now()
+	// Fast path: acquire without allocating a timer when a slot is available.
+	select {
+	case _, ok := <-p.ch:
+		if !ok {
+			return 0, _ErrPoolClosed
+		}
+		if err := ctx.Err(); err != nil {
+			p.mu.Lock()
+			if !p.closed {
+				p.ch <- struct{}{}
+			}
+			p.mu.Unlock()
+			return 0, err
+		}
+		return 0, nil
+	default:
+	}
+
+	start := time.Now()
+	var waitCh <-chan time.Time
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline && p.poolWaitTime > 0 {
+		timer := time.NewTimer(p.poolWaitTime)
+		defer timer.Stop()
+		waitCh = timer.C
 	}
 
 	select {
@@ -370,14 +407,13 @@ func (p *Pool) waitVacantConn(ctx context.Context) (waited time.Duration, err er
 			p.mu.Unlock()
 			return 0, err
 		}
+	case <-waitCh:
+		return 0, ErrPoolExhausted
 	case <-ctx.Done():
 		return 0, ctx.Err()
 	}
 
-	if wait {
-		return time.Since(start), nil
-	}
-	return 0, nil
+	return time.Since(start), nil
 }
 
 func (p *Pool) put(pc *_PoolConn, forceClose bool) error {
@@ -414,9 +450,10 @@ func (p *Pool) put(pc *_PoolConn, forceClose bool) error {
 }
 
 type _ActiveConn struct {
-	p     *Pool
-	pc    *_PoolConn
-	state uint8
+	p      *Pool
+	pc     *_PoolConn
+	state  uint8
+	reused bool
 }
 
 func (ac *_ActiveConn) connForExec(context.Context) (Conn, bool, error) {
@@ -669,6 +706,14 @@ func (ac *_ActiveConn) receiveWithCtx(ctx context.Context) (Value, error) {
 	return receiveConn(ctx, ac.pc.c)
 }
 
+func connStale(c _ConnWithCtx) bool {
+	raw, ok := c.(*_Conn)
+	if !ok {
+		return false
+	}
+	return checkConnAlive(raw.conn) != nil
+}
+
 type _IdleList struct {
 	count       int
 	front, back *_PoolConn
@@ -677,6 +722,7 @@ type _IdleList struct {
 type _PoolConn struct {
 	c          _ConnWithCtx
 	handle     _ActiveConn // Exclusive to the current internal borrower until Close.
+	readOnly   bool        // True when READONLY mode is active on this socket.
 	t          time.Time
 	created    time.Time
 	next, prev *_PoolConn

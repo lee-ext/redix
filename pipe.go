@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"reflect"
+	"sync"
 )
 
 // PipeAPI builds command batches.
@@ -138,6 +139,9 @@ func (p Pipeline) ExecWithCtx(ctx context.Context, ex Executor) ([]BaseRes, erro
 	if len(p.cmds) == 0 {
 		return []BaseRes{}, nil
 	}
+	if cluster, readOnly, ok := unwrapClusterExec(ex); ok {
+		return p.execCluster(ctx, cluster, readOnly)
+	}
 	conn, release, err := ex.connForExec(ctx)
 	if err != nil {
 		return nil, err
@@ -186,30 +190,244 @@ func (p Pipeline) ExecWithCtx(ctx context.Context, ex Executor) ([]BaseRes, erro
 	return run(ctx)
 }
 
-// send runs after validation. A transaction includes MULTI and EXEC in cmds.
-func (p Pipeline) send(ctx context.Context, conn Conn, tx bool) (*PipeReceiver, error) {
+func unwrapClusterExec(ex Executor) (*Cluster, bool, bool) {
+	switch e := ex.(type) {
+	case *Cluster:
+		return e, false, true
+	case _ClusterReadOnly:
+		return e.cluster, true, true
+	default:
+		return nil, false, false
+	}
+}
+
+type _PipeGroup struct {
+	addr     string
+	readOnly bool
+	indices  []int
+	cmds     []_Command
+}
+
+// execCluster validates each command's single-slot constraint, groups commands
+// by target cluster node, executes node batches in parallel, and reassembles
+// replies in the original batch order.
+func (p Pipeline) execCluster(ctx context.Context, cluster *Cluster, readOnly bool) ([]BaseRes, error) {
+	if cluster == nil {
+		return nil, ErrNoConn
+	}
+	cluster.mu.RLock()
+	err := cluster.err
+	cluster.mu.RUnlock()
+	if err != nil {
+		return nil, err
+	}
+
+	prepared := make([]_Command, len(p.cmds))
+	slots := make([]int, len(p.cmds))
 	for i, item := range p.cmds {
 		cmd := item.rawCmd()
+		if err := cmd.prepare(); err != nil {
+			return nil, formatBatchErr(false, i, len(p.cmds), cmd.cmd, err)
+		}
+		slot, ok := cmd.mergeSlot(-1)
+		if !ok {
+			return nil, Error("CROSSSLOT pipeline keys must share a hash slot")
+		}
+		prepared[i] = cmd
+		slots[i] = slot
+	}
+
+	groupsByAddr := make(map[string]*_PipeGroup, 4)
+	var groups []*_PipeGroup
+	var fallbackAddr string
+	var fallbackRO bool
+	var unmapped []int
+
+	for i, slot := range slots {
+		if slot < 0 {
+			unmapped = append(unmapped, i)
+			continue
+		}
+		addr, ro, ok := cluster.slotNodeAddr(slot, readOnly)
+		if !ok {
+			unmapped = append(unmapped, i)
+			continue
+		}
+		if fallbackAddr == "" {
+			fallbackAddr, fallbackRO = addr, ro
+		}
+		g := groupsByAddr[addr]
+		if g == nil {
+			g = &_PipeGroup{addr: addr, readOnly: ro}
+			groupsByAddr[addr] = g
+			groups = append(groups, g)
+		}
+		g.indices = append(g.indices, i)
+		g.cmds = append(g.cmds, prepared[i])
+	}
+
+	if len(unmapped) > 0 {
+		if fallbackAddr == "" {
+			// Fall back to a single cluster connection when no slot is mapped.
+			var cc _ClusterConn
+			cc.cluster = cluster
+			cc.readOnly = readOnly
+			defer cc.CloseQuiet()
+			if _, _, err := cc.bind(ctx, slots[0]); err != nil {
+				return nil, err
+			}
+			return execPreparedBatch(ctx, &cc, prepared)
+		}
+		g := groupsByAddr[fallbackAddr]
+		if g == nil {
+			g = &_PipeGroup{addr: fallbackAddr, readOnly: fallbackRO}
+			groupsByAddr[fallbackAddr] = g
+			groups = append(groups, g)
+		}
+		for _, idx := range unmapped {
+			g.indices = append(g.indices, idx)
+			g.cmds = append(g.cmds, prepared[idx])
+		}
+	}
+
+	// Single-node fast path: avoid spawning goroutines.
+	if len(groups) == 1 {
+		g := groups[0]
+		conn, err := cluster.getNodeConn(ctx, g.addr, g.readOnly)
+		if err != nil {
+			if isNodeFailure(err) {
+				cluster.requestRefresh(nil)
+			}
+			return nil, err
+		}
+		defer conn.CloseQuiet()
+		results, err := execPreparedBatch(ctx, conn, prepared)
+		observeBatchMoves(cluster, g.addr, results, err)
+		return results, err
+	}
+
+	results := make([]BaseRes, len(p.cmds))
+	errs := make([]error, len(groups))
+	var wg sync.WaitGroup
+	for gi, g := range groups {
+		wg.Go(func() {
+			conn, err := cluster.getNodeConn(ctx, g.addr, g.readOnly)
+			if err != nil {
+				if isNodeFailure(err) {
+					cluster.requestRefresh(nil)
+				}
+				errs[gi] = err
+				return
+			}
+			defer conn.CloseQuiet()
+			subRes, err := execPreparedBatch(ctx, conn, g.cmds)
+			observeBatchMoves(cluster, g.addr, subRes, err)
+			for i, r := range subRes {
+				results[g.indices[i]] = r
+			}
+			errs[gi] = err
+		})
+	}
+	wg.Wait()
+
+	for _, err := range errs {
+		if err != nil {
+			return results, err
+		}
+	}
+	return results, nil
+}
+
+func execPreparedBatch(ctx context.Context, conn Conn, cmds []_Command) ([]BaseRes, error) {
+	run := func(ctx context.Context) ([]BaseRes, error) {
+		for i, cmd := range cmds {
+			if err := conn.sendWithCtx(ctx, cmd); err != nil {
+				if i > 0 {
+					conn.abort(err)
+				}
+				return nil, formatBatchErr(false, i, len(cmds), cmd.cmd, err)
+			}
+		}
+		if err := conn.flushWithCtx(ctx); err != nil {
+			conn.abort(err)
+			return nil, err
+		}
+		recv := &PipeReceiver{conn: conn, ctx: ctx, remaining: len(cmds)}
+		results := make([]BaseRes, 0, len(cmds))
+		for recv.Remaining() > 0 {
+			res := recv.Receive()
+			results = append(results, res)
+			if err := res.Err(); err != nil && !isServerError(err) {
+				return results, err
+			}
+		}
+		return results, nil
+	}
+	if hook, addr := connHook(conn); hook != nil {
+		var results []BaseRes
+		err := hook(func(ctx context.Context, _ HookInfo) error {
+			var runErr error
+			results, runErr = run(ctx)
+			return runErr
+		})(ctx, HookInfo{Addr: addr, Cmd: "PIPELINE"})
+		return results, err
+	}
+	return run(ctx)
+}
+
+func observeBatchMoves(cluster *Cluster, sourceAddr string, results []BaseRes, batchErr error) {
+	if isNodeFailure(batchErr) {
+		cluster.requestRefresh(nil)
+		return
+	}
+	for _, r := range results {
+		if err := r.Err(); err != nil {
+			if redir := parseRedir(err); redir != nil && redir.Type == "MOVED" {
+				redir.Addr = redirectAddress(redir.Addr, sourceAddr)
+				cluster.requestRefresh(redir)
+				return
+			}
+		}
+	}
+}
+
+// send runs after validation. A transaction includes MULTI and EXEC in cmds.
+// All commands are validated and pre-encoded before writing to conn so an
+// encoding error never leaves a partial batch on the wire or drops conn.
+func (p Pipeline) send(ctx context.Context, conn Conn, tx bool) (*PipeReceiver, error) {
+	prepared := make([]_Command, len(p.cmds))
+	for i, item := range p.cmds {
+		cmd := item.rawCmd()
+		if err := cmd.prepare(); err != nil {
+			return nil, formatBatchErr(tx, i, len(p.cmds), cmd.cmd, err)
+		}
+		prepared[i] = cmd
+	}
+	for i, cmd := range prepared {
 		if err := conn.sendWithCtx(ctx, cmd); err != nil {
 			if i > 0 {
 				conn.abort(err)
 			}
-			if tx {
-				if i == 0 || i == len(p.cmds)-1 {
-					return nil, fmt.Errorf("redix: tx %s: %w", cmd.cmd, err)
-				}
-				return nil, fmt.Errorf("redix: tx command %d (%s): %w", i, cmd.cmd, err)
-			}
-			return nil, fmt.Errorf("redix: pipe command %d (%s): %w", i+1, cmd.cmd, err)
+			return nil, formatBatchErr(tx, i, len(prepared), cmd.cmd, err)
 		}
 	}
-	if len(p.cmds) > 0 {
+	if len(prepared) > 0 {
 		if err := conn.flushWithCtx(ctx); err != nil {
 			conn.abort(err)
 			return nil, err
 		}
 	}
-	return &PipeReceiver{conn: conn, ctx: ctx, remaining: len(p.cmds)}, nil
+	return &PipeReceiver{conn: conn, ctx: ctx, remaining: len(prepared)}, nil
+}
+
+func formatBatchErr(tx bool, i, total int, cmd string, err error) error {
+	if tx {
+		if i == 0 || i == total-1 {
+			return fmt.Errorf("redix: tx %s: %w", cmd, err)
+		}
+		return fmt.Errorf("redix: tx command %d (%s): %w", i, cmd, err)
+	}
+	return fmt.Errorf("redix: pipe command %d (%s): %w", i+1, cmd, err)
 }
 
 // PipeReceiver reads one batch on a borrowed connection. Read every reply

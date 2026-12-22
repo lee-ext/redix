@@ -1011,7 +1011,7 @@ func TestBufferedCleanupTracksOnlyCommandReplies(t *testing.T) {
 func TestWithMaxActive(t *testing.T) {
 	_, err := DialPool("", WithMaxActive(-1), WithWait(true))
 	check.Require.ErrorContains(t, err, "negative pool limit")
-	opts := []Option{WithMaxActive(1), WithProtocol(RESP2), dialTestConn("", io.Discard)}
+	opts := []Option{WithMaxActive(1), WithWait(false), WithProtocol(RESP2), dialTestConn("", io.Discard)}
 	p, err := DialPool("", opts...)
 	check.Require.NoError(t, err)
 	defer p.Close()
@@ -1022,8 +1022,9 @@ func TestWithMaxActive(t *testing.T) {
 
 	cluster := &Cluster{opts: opts}
 	defer cluster.Close()
-	cluster.mapping[Slot("key")] = []string{"a"}
-	cluster.masters = map[string]bool{"a": true, "b": true}
+	setTestClusterSlot(cluster, Slot("key"), "a")
+	st := cluster.state.Load()
+	st.masters = map[string]bool{"a": true, "b": true}
 	bound := getConn(cluster)
 	defer bound.Close()
 	check.Require.NoError(t, bound.Bind("key"))

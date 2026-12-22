@@ -36,6 +36,7 @@ type _RetryConn struct {
 func (rc *_RetryConn) doWithCtx(ctx context.Context, slot int, q *_Command) (Value, error) {
 	var askAddr string
 	var lastErr error
+	netRetries := 0
 	for attempt := 1; rc.maxAttempts <= 0 || attempt <= rc.maxAttempts; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return Value{}, err
@@ -58,7 +59,14 @@ func (rc *_RetryConn) doWithCtx(ctx context.Context, slot int, q *_Command) (Val
 			return reply, err
 		}
 		redirect := parseRedir(err)
-		if redirect == nil && !isTryAgain(err) {
+		failoverErr := isClusterFailoverErr(err)
+		if redirect == nil && !isTryAgain(err) && !failoverErr {
+			if askAddr == "" && netRetries < rc.c.cluster.maxRetries &&
+				ctx.Err() == nil && isRetryableNetErr(err) {
+				netRetries++
+				rc.c.unbindBroken()
+				continue
+			}
 			return reply, err
 		}
 		if redirect != nil {
@@ -77,11 +85,24 @@ func (rc *_RetryConn) doWithCtx(ctx context.Context, slot int, q *_Command) (Val
 			break
 		}
 		if redirect == nil {
-			if log := rc.c.cluster.log.debugLogger(ctx); log != nil {
-				log.DebugContext(ctx, "redix: cluster retry", "reason", "TRYAGAIN",
-					"attempt", attempt+1, "delay", rc.tryAgainDelay)
+			if failoverErr {
+				askAddr = ""
+				rc.c.cluster.requestRefresh(nil)
+				rc.c.unbindBroken()
 			}
-			timer := time.NewTimer(rc.tryAgainDelay)
+			delay := rc.tryAgainDelay
+			if failoverErr && attempt > 1 {
+				delay = rc.tryAgainDelay << min(attempt-1, 4)
+			}
+			if log := rc.c.cluster.log.debugLogger(ctx); log != nil {
+				reason := "TRYAGAIN"
+				if failoverErr {
+					reason = "FAILOVER"
+				}
+				log.DebugContext(ctx, "redix: cluster retry", "reason", reason,
+					"attempt", attempt+1, "delay", delay)
+			}
+			timer := time.NewTimer(delay)
 			select {
 			case <-ctx.Done():
 				timer.Stop()
@@ -154,6 +175,17 @@ func (c *_ClusterConn) doAsk(ctx context.Context, addr string, q *_Command) (rep
 	return reply, cmdErr, nil
 }
 
+func (c *_ClusterConn) unbindBroken() {
+	c.mu.Lock()
+	conn := c.conn
+	c.conn = nil
+	c.boundAddr = ""
+	c.mu.Unlock()
+	if conn != nil {
+		c.cluster.reportClusterRetryCloseErr(conn.discard())
+	}
+}
+
 func (c *_ClusterConn) move(ctx context.Context, redirect *_RedirError) error {
 	cluster := c.cluster
 	c.mu.Lock()
@@ -171,9 +203,9 @@ func (c *_ClusterConn) move(ctx context.Context, redirect *_RedirError) error {
 		go cluster.reportClusterRetryCloseErr(closeErr)
 	}
 	if readOnly {
-		cluster.mu.RLock()
-		readOnly = !slices.Contains(cluster.mapping[redirect.NewSlot], source)
-		cluster.mu.RUnlock()
+		if st := cluster.state.Load(); st != nil {
+			readOnly = !slices.Contains(st.mapping[redirect.NewSlot], source)
+		}
 	}
 
 	addr := redirect.Addr
@@ -182,7 +214,7 @@ func (c *_ClusterConn) move(ctx context.Context, redirect *_RedirError) error {
 	if readOnly {
 		conn, addr, err = cluster.getConnForSlot(ctx, redirect.NewSlot, true)
 	} else {
-		conn, err = cluster.getConnForAddr(ctx, addr)
+		conn, err = cluster.getNodeConn(ctx, addr, false)
 	}
 	if err != nil {
 		return err

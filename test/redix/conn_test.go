@@ -1227,7 +1227,12 @@ func TestDefaultOptionsAndOverrides(t *testing.T) {
 
 	p := newDialPool("127.0.0.1:6379")
 	check.Require.True(t, p.maxActive > 0 && p.maxActive <= 128)
-	check.Require.False(t, p.wait)
+	check.Require.True(t, p.wait)
+	check.Require.Equal(t, 1, p.maxRetries)
+
+	pNoWait := newDialPool("127.0.0.1:6379", WithWait(false), WithMaxRetries(0))
+	check.Require.False(t, pNoWait.wait)
+	check.Require.Zero(t, pNoWait.maxRetries)
 
 	// Zero explicitly disables limits and timeouts.
 	oZero := buildOptions([]Option{WithReadTimeout(0), WithWriteTimeout(0), WithMaxActive(0)})

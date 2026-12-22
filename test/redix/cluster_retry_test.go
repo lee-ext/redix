@@ -23,7 +23,7 @@ func testSlotMigration(t *testing.T, ports []string) {
 	cluster, err := DialCluster(ports, WithReadTimeout(2*time.Second), WithWriteTimeout(2*time.Second), WithMaxActive(4))
 	check.Require.NoError(t, err)
 	defer cluster.Close()
-	source := cluster.mapping[slot][0]
+	source := getTestClusterSlot(cluster, slot)[0]
 	nodes := make(map[string]_ConnWithCtx)
 	var target string
 	for _, addr := range cluster.getNodeAddrs(false) {
@@ -54,7 +54,7 @@ func testSlotMigration(t *testing.T, ports []string) {
 	value, _, err := res.Get[string]()
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, "42", value)
-	check.Require.Equal(t, source, cluster.mapping[slot][0])
+	check.Require.Equal(t, source, getTestClusterSlot(cluster, slot)[0])
 
 	// A transaction must never replay its commands on the ASK target.
 	tx := Tx.Batch(Cmd.Incr(key)).Exec(cluster)
@@ -99,7 +99,7 @@ func testSlotMigration(t *testing.T, ports []string) {
 	check.Require.NoError(t, err)
 	check.Require.Equal(t, "42", value)
 	waitForClusterRefresh(cluster, nil)
-	check.Require.Equal(t, target, cluster.mapping[slot][0])
+	check.Require.Equal(t, target, getTestClusterSlot(cluster, slot)[0])
 }
 
 func TestCancelClusterRetryDelay(t *testing.T) {
@@ -505,11 +505,9 @@ func testRetryConnMoved(t *testing.T, ports []string) {
 
 	// cluster's mapping for "a" should be 15495, "b" is 3300, check that
 	// the MOVED did update the mapping of "b", and did not touch "a"
-	c.mu.Lock()
-	addrA := c.mapping[15495]
-	addrB := c.mapping[3300]
-	c.mapping[3300] = []string{"x"}
-	c.mu.Unlock()
+	addrA := getTestClusterSlot(c, 15495)
+	addrB := getTestClusterSlot(c, 3300)
+	setTestClusterSlot(c, 3300, "x")
 
 	// set key "b", which is on a different node (generates a MOVED) - this is NOT a newRetryConn
 	_, err := conn.doOnce("SET", "b", "x")
@@ -521,11 +519,9 @@ func testRetryConnMoved(t *testing.T, ports []string) {
 	}
 
 	// cluster updated its mapping even though it did not follow the redirection
-	c.mu.Lock()
-	check.Assert.Equal(t, addrA, c.mapping[15495], "Addr A")
-	check.Assert.Equal(t, addrB, c.mapping[3300], "Sentinel value B")
-	c.mapping[3300] = []string{"x"}
-	c.mu.Unlock()
+	check.Assert.Equal(t, addrA, getTestClusterSlot(c, 15495), "Addr A")
+	check.Assert.Equal(t, addrB, getTestClusterSlot(c, 3300), "Sentinel value B")
+	setTestClusterSlot(c, 3300, "x")
 
 	// now wrap it in a newRetryConn
 	rc := newRetryConn(conn, 3, 100*time.Millisecond)
@@ -534,10 +530,8 @@ func testRetryConnMoved(t *testing.T, ports []string) {
 	check.Assert.NoError(t, err, "SET b")
 
 	// the cluster should've updated its mapping
-	c.mu.Lock()
-	check.Assert.Equal(t, addrA, c.mapping[15495], "Addr A")
-	check.Assert.Equal(t, addrB, c.mapping[3300], "Addr B")
-	c.mu.Unlock()
+	check.Assert.Equal(t, addrA, getTestClusterSlot(c, 15495), "Addr A")
+	check.Assert.Equal(t, addrB, getTestClusterSlot(c, 3300), "Addr B")
 
 	reply, err := rc.Do("GET", "b")
 	check.Require.NoError(t, err, "GET b")

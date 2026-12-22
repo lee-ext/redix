@@ -170,7 +170,7 @@ func TestClusterShardsAndFallback(t *testing.T) {
 		defer cluster.Close()
 
 		check.Require.NoError(t, cluster.Refresh())
-		check.Require.Equal(t, []string{"127.0.0.1:7000"}, cluster.mapping[0])
+		check.Require.Equal(t, []string{"127.0.0.1:7000"}, getTestClusterSlot(cluster, 0))
 		check.Require.Contains(t, written.String(), "SHARDS")
 		check.Require.Contains(t, written.String(), "SLOTS")
 	})
