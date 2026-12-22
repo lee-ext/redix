@@ -53,32 +53,34 @@ Connections negotiate RESP3 with `HELLO 3` by default (Redis 6.0+ or Valkey). Pa
 
 By default, each pool (including cluster node pools) uses safe defaults:
 
-- `MaxActive`: `min(16 * GOMAXPROCS, 128)` (`WithWait(false)` by default; pass `WithMaxActive(0)` for unlimited)
+- `MaxActive`: `min(16 * GOMAXPROCS, 128)` (`WithWait(true)` by default, waiting up to `WithPoolWaitTime` / `ConnectTimeout` when no context deadline is set; pass `WithWait(false)` to fail fast with `ErrPoolExhausted`, or `WithMaxActive(0)` for unlimited)
 - `MaxIdle`: `min(4 * GOMAXPROCS, 32)`
 - `IdleTimeout`: `1m`
 - `ConnectTimeout`: `5s`
-- `ReadTimeout` / `WriteTimeout`: `3s` (pass `0` for blocking reads or Pub/Sub pools)
+- `ReadTimeout` / `WriteTimeout`: `3s` (blocking commands such as `BLPOP`/`BRPOP`/`BLMOVE`/`XREAD BLOCK` automatically extend the read timeout; pass `0` for Pub/Sub pools)
+- `MaxRetries`: `1` (retries standalone `Pool` / `Cluster` commands on transient disconnects or stale idle connections; pass `WithMaxRetries(0)` to disable)
 
 Customize pools and clusters with `redix.Option` values passed to `DialPool` / `DialPoolWithCtx` or `DialCluster` / `DialClusterWithCtx`.
 
 ```go
 options := []redix.Option{
 	redix.WithMaxActive(64),
-	redix.WithWait(false),
+	redix.WithWait(true),
 	redix.WithMaxIdle(32),
 	redix.WithIdleTimeout(2 * time.Minute),
 	redix.WithConnectTimeout(2 * time.Second),
 	redix.WithReadTimeout(time.Second),
 	redix.WithWriteTimeout(time.Second),
+	redix.WithMaxRetries(1),
 	redix.WithAuth("default", "secret"),
 	redix.WithTLSConfig(&tls.Config{MinVersion: tls.VersionTLS12}), // non-nil config enables TLS automatically
 }
 pool, err := redix.DialPool("127.0.0.1:6379", options...)
 ```
 
-The limit counts idle and borrowed connections **per node**. With `WithWait(false)` (the default), a full pool returns `redix.ErrPoolExhausted`. With `WithWait(true)`, use a context deadline when borrowing or executing commands. Pass `redix.WithPoolWaitTime(d)` to `DialCluster` to bound each node acquisition, including background refreshes. For blocking reads and subscriptions, use a separate pool with a read timeout that accommodates the expected wait.
+The limit counts idle and borrowed connections **per node**. With `WithWait(true)` (the default), a full pool waits for a slot until the caller's context expires or `WithPoolWaitTime` (defaulting to `ConnectTimeout`) elapses, returning `redix.ErrPoolExhausted` on pool-wait timeout. Pass `WithWait(false)` to return `redix.ErrPoolExhausted` immediately. On Unix, idle connections are checked non-blockingly before reuse. For Pub/Sub subscriptions, use a separate pool with `WithReadTimeout(0)`.
 
-Additional pool and cluster options include `WithNetwork`, `WithBufferSize`, `WithRefreshInterval`, `WithMaxConnLifetime`, `WithTestOnBorrow`, `WithCreatePool`, `WithLayoutRefresh`, `WithDialFunc`, `WithDatabase`, `WithClientName`, and `WithTLSHandshakeTimeout`.
+Additional pool and cluster options include `WithNetwork`, `WithBufferSize`, `WithPoolWaitTime`, `WithMaxRetries`, `WithRefreshInterval`, `WithMaxConnLifetime`, `WithTestOnBorrow`, `WithCreatePool`, `WithLayoutRefresh`, `WithDialFunc`, `WithDatabase`, `WithClientName`, and `WithTLSHandshakeTimeout`. On a `*Cluster`, call `cluster.ReadOnly()` to obtain a lightweight `Executor` view that round-robins reads across replicas.
 
 ## Command builders
 
@@ -313,7 +315,7 @@ for recv.Remaining() > 0 {
 }
 ```
 
-The batch writes commands in order and flushes once. Each reply is a `BaseRes` value; individual Redis errors stay in their own `BaseRes`, while a transport error ends the batch. A send error can leave earlier commands already executed. When using `Send`, read all replies before reusing the connection, or close it. On a cluster, `Exec` validates that all routable keys share a hash slot; with `Send`, call `conn.Bind(keys...)` before starting the pipeline.
+The batch validates and pre-encodes all arguments before writing any command, writes commands in order, and flushes once. Each reply is a `BaseRes` value; individual Redis errors stay in their own `BaseRes`, while a transport error ends the batch. When using `Send`, read all replies before reusing the connection, or close it. On a cluster, `Exec` automatically groups cross-slot commands by target node in parallel and reassembles replies in batch order (individual multi-key commands must still stay within one slot); with `Send`, call `conn.Bind(keys...)` before starting the pipeline.
 
 ## Transactions
 
@@ -339,7 +341,7 @@ Use `tx.Exec(pool)` without a context. Each execution on a pool or cluster borro
 
 ## Pub/Sub
 
-Keep a dedicated connection for subscriptions and publish on a separate connection. Start with `redix.PubSub.Subscribe(conn, channels...)` or `SubscribeWithCtx(ctx, conn, channels...)` (using `ctx` for the subscribe handshake). Call `sub.Receive()` or `sub.ReceiveWithCtx(ctx)` to read [Redis Pub/Sub](https://redis.io/docs/latest/develop/pubsub/) events with per-call cancellation.
+Keep a dedicated connection for subscriptions and publish on a separate connection. Start with `redix.PubSub.Subscribe(conn, channels...)` or `SubscribeWithCtx(ctx, conn, channels...)` (using `ctx` for the subscribe handshake). Call `sub.Receive()` / `sub.ReceiveWithCtx(ctx)`, or range over `sub.Events(ctx)` (`iter.Seq2[PubSubEvent, error]`), to read [Redis Pub/Sub](https://redis.io/docs/latest/develop/pubsub/) events with per-call cancellation.
 
 - `PubSubAck` confirms a subscription change. `Action` identifies the operation, `Channel` holds the channel or pattern, and `Count` reports the remaining subscription count.
 - `PubSubMsg` carries a published message. Direct, pattern, and shard messages all report `"message"` from `PubSubKind()`.
@@ -454,7 +456,7 @@ val, _, err := lib.Func("peek").CallRO("counter").Exec(pool).Get[int64]()
 
 ## Streams
 
-`redix.Stream` provides stateful long-lived consumer receivers built on `XREAD` / `XREADGROUP` (analogous to `redix.Iter` for `SCAN`). Because Streams are a core Redis data structure, other Stream commands (`XAdd`, `XRange`, `XAck`, `XTrim`, etc.) stay under `redix.Cmd.X*`, whereas protocol-level mechanisms (`Tx`, `PubSub`, `Script`) keep all of their commands under their own namespaces.
+`redix.Stream` provides stateful long-lived consumer receivers built on `XREAD` / `XREADGROUP` (analogous to `redix.Iter` for `SCAN`). Call `stream.Receive()` / `stream.ReceiveWithCtx(ctx)`, or range over `stream.Batches(ctx)` (`iter.Seq2[[]StreamBatch, error]`). Because Streams are a core Redis data structure, other Stream commands (`XAdd`, `XRange`, `XAck`, `XTrim`, etc.) stay under `redix.Cmd.X*`, whereas protocol-level mechanisms (`Tx`, `PubSub`, `Script`) keep all of their commands under their own namespaces.
 
 ```go
 conn, err := pool.GetConnWithCtx(ctx)

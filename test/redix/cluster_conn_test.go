@@ -408,14 +408,13 @@ func testClusterReadTimeout(t *testing.T, ports []string) {
 	defer func() { _ = cluster.Close() }()
 	check.Require.NoError(t, cluster.Refresh())
 
-	t.Run("command uses dial timeout", func(t *testing.T) {
+	t.Run("blocking command extends dial timeout", func(t *testing.T) {
 		conn := getConn(cluster)
 		defer conn.Close()
 
-		var timeout net.Error
-		blpopRes := Cmd.Raw("BLPOP", "x", 2).Exec(conn)
-		check.Require.ErrorAs(t, blpopRes.Err(), &timeout)
-		check.Require.True(t, timeout.Timeout())
+		_, present, err := Cmd.Raw("BLPOP", "x", 2).Exec(conn).Get[string]()
+		check.Require.NoError(t, err)
+		check.Require.False(t, present)
 	})
 	t.Run("context cannot extend dial timeout", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)

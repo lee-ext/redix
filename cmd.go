@@ -281,10 +281,9 @@ func (c _Command) run(ctx context.Context, ex Executor) (Value, Protocol, error)
 		var cc _ClusterConn
 		cc.cluster = cluster
 		cc.readOnly = readOnly
+		defer cc.CloseQuiet()
 		reply, execErr := cc.exec(ctx, c)
-		proto := connProtocol(&cc)
-		cc.CloseQuiet()
-		return reply, proto, execErr
+		return reply, connProtocol(&cc), execErr
 	}
 	maxRetries, maxStaleRetries := 0, 0
 	if pool, ok := ex.(*Pool); ok {
@@ -295,19 +294,7 @@ func (c _Command) run(ctx context.Context, ex Executor) (Value, Protocol, error)
 	}
 	freshAttempts, staleRetries := 0, 0
 	for {
-		conn, release, err := ex.connForExec(ctx)
-		if err != nil {
-			return Value{}, 0, err
-		}
-		reused := false
-		if ac, ok := conn.(*_ActiveConn); ok {
-			reused = ac.reused
-		}
-		reply, execErr := conn.exec(ctx, c)
-		proto := connProtocol(conn)
-		if release {
-			conn.CloseQuiet()
-		}
+		reply, proto, release, reused, execErr := c.execOnce(ctx, ex)
 		if execErr == nil {
 			return reply, proto, nil
 		}
@@ -325,6 +312,22 @@ func (c _Command) run(ctx context.Context, ex Executor) (Value, Protocol, error)
 		}
 		return reply, proto, execErr
 	}
+}
+
+func (c _Command) execOnce(ctx context.Context, ex Executor) (Value, Protocol, bool, bool, error) {
+	conn, release, err := ex.connForExec(ctx)
+	if err != nil {
+		return Value{}, 0, false, false, err
+	}
+	if release {
+		defer conn.CloseQuiet()
+	}
+	reused := false
+	if ac, ok := conn.(*_ActiveConn); ok {
+		reused = ac.reused
+	}
+	reply, execErr := conn.exec(ctx, c)
+	return reply, connProtocol(conn), release, reused, execErr
 }
 
 func isRetryableNetErr(err error) bool {

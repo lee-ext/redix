@@ -21,10 +21,11 @@ Both `*redix.Pool` and `*redix.Cluster` implement `redix.Executor` and are safe 
 pool, err := redix.DialPool("127.0.0.1:6379",
 	redix.WithAuth("default", "secret"),
 	redix.WithMaxActive(64),
-	redix.WithWait(true), // default false (returns ErrPoolExhausted when full)
+	redix.WithWait(true), // default true (pass false to fail fast with ErrPoolExhausted)
 	redix.WithConnectTimeout(2*time.Second),
 	redix.WithReadTimeout(time.Second),
 	redix.WithWriteTimeout(time.Second),
+	redix.WithMaxRetries(1),              // default 1 (0 disables retries)
 	redix.WithLogger(logger),             // defaults to slog.Default()
 	redix.WithErrHandler(func(err error) { /* cleanup/background errors */ }),
 )
@@ -34,9 +35,11 @@ cluster, err := redix.DialCluster([]string{"127.0.0.1:7000", "127.0.0.1:7001"},
 	redix.WithPoolWaitTime(time.Second),
 )
 defer cluster.Close()
+// Read from replicas with round-robin routing:
+// val, ok, err := redix.Cmd.Get("k").ExecWithCtx(ctx, cluster.ReadOnly()).Get[string]()
 ```
 
-Key options: `WithProtocol(RESP2|RESP3)`, `WithDatabase(n)`, `WithClientName(s)`, `WithTLSConfig(cfg)`, `WithMaxIdle(n)`, `WithIdleTimeout(d)`, `WithMaxConnLifetime(d)`, `WithTestOnBorrow(fn)`, `WithRefreshInterval(d)`, `WithHook(hooks...)`.
+Key options: `WithProtocol(RESP2|RESP3)`, `WithDatabase(n)`, `WithClientName(s)`, `WithTLSConfig(cfg)`, `WithMaxIdle(n)`, `WithIdleTimeout(d)`, `WithMaxConnLifetime(d)`, `WithMaxRetries(n)`, `WithTestOnBorrow(fn)`, `WithRefreshInterval(d)`, `WithHook(hooks...)`.
 
 Borrow a dedicated `Conn` (also an `Executor`) for `WATCH`, manual `MULTI`, `Pipe.Batch(...).Send`, `PubSub`, or `Stream`:
 
@@ -144,25 +147,29 @@ for key, err := range redix.Iter.ScanWithCtx(ctx, pool, "user:*", 100) {
 }
 // Also: Iter.HScan[V], Iter.SScan[T], Iter.ZScan[T]
 
-// Stream consumer (requires dedicated Conn; pass per-call ctx to ReceiveWithCtx)
+// Stream consumer (requires dedicated Conn; also supports reader.Batches(ctx) iter.Seq2)
 reader := redix.Stream.ReadGroup(conn, "workers", "c1", 10, time.Second,
 	redix.StreamCursor{Key: "orders", ID: ">"},
 )
-batches, err := reader.ReceiveWithCtx(ctx)
-for _, b := range batches {
-	for _, msg := range b.Msgs {
-		uid, ok, err := msg.GetField[int64]("user_id")
-		_ = uid; _ = ok; _ = err
+for batches, err := range reader.Batches(ctx) {
+	if err != nil { return err }
+	for _, b := range batches {
+		for _, msg := range b.Msgs {
+			uid, ok, err := msg.GetField[int64]("user_id")
+			_ = uid; _ = ok; _ = err
+		}
+		_ = reader.Ack(b).ExecWithCtx(ctx, conn).Err()
 	}
-	_ = reader.Ack(b).ExecWithCtx(ctx, conn).Err()
 }
 
-// Pub/Sub (requires dedicated Conn; pass per-call ctx to ReceiveWithCtx)
+// Pub/Sub (requires dedicated Conn; also supports sub.ReceiveWithCtx(ctx))
 sub, err := redix.PubSub.SubscribeWithCtx(ctx, conn, "orders")
-event, err := sub.ReceiveWithCtx(ctx)
-if msg, ok := event.(redix.PubSubMsg); ok {
-	payload, err := msg.Get[string]() // or msg.GetJSON[T]() / (&msg).Take[string]()
-	_ = payload; _ = err
+for event, err := range sub.Events(ctx) {
+	if err != nil { return err }
+	if msg, ok := event.(redix.PubSubMsg); ok {
+		payload, err := msg.Get[string]() // or msg.GetJSON[T]() / (&msg).Take[string]()
+		_ = payload; _ = err
+	}
 }
 // Publish on a separate connection: redix.PubSub.Publish("orders", payload).Exec(pool)
 ```
@@ -187,8 +194,10 @@ val, _, err := fn.Call("k1").Args("a1").Fallback().ExecWithCtx(ctx, pool).Get[st
 
 - **Match errors with `errors.Is`**: `ErrClosed` (closed `Pool`, `Cluster`, or `Conn`), `ErrPoolExhausted`, `ErrNoConn`, `ErrNeedsConn`, `ErrNoNodeForSlot`, `ErrNoClusterConn`, `ErrResultRead`. Server errors have type `redix.Error`.
 - **Cluster rules**:
-  - Multi-key commands, `Pipe.Batch`, and `Tx.Batch` require keys in the same hash slot (use `{tag}`).
+  - Single multi-key commands and `Tx.Batch` require keys in the same hash slot (use `{tag}`). `Pipe.Batch(...).Exec(cluster)` automatically groups cross-slot commands by node in parallel.
+  - Use `cluster.ReadOnly()` as an `Executor` for replica round-robin reads.
   - Keyless commands (`DBSIZE`, `FLUSHALL`, `SCRIPT LOAD`) on `*Cluster` run on one arbitrary node; `Iter.Scan` scans all masters automatically.
   - Redis Sentinel mode is not planned.
-- **Blocking / PubSub pools**: use a separate pool with `WithReadTimeout(0)` (or larger than your block duration).
+- **Arguments**: strictly validated and pre-encoded before writing; pass Go scalars or `redix.JSON(v)` / `Argument` (structs and pointers return an error without dropping the connection).
+- **Blocking commands & Pub/Sub**: blocking commands (`BLPop`, `BRPop`, `BLMove`, `XREAD BLOCK`, etc.) automatically extend the client read timeout; for Pub/Sub pools, still use `WithReadTimeout(0)`.
 - **Hooks**: `WithHook(h)` wraps execution; `HookInfo.Args` contains complete wire-order arguments for single commands (`nil` for `"PIPELINE"` / `"TX"`).

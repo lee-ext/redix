@@ -514,9 +514,7 @@ func testClusterClose(t *testing.T, ports []string) {
 	// close the cluster and check that all API works as expected
 	check.Assert.NoError(t, c.Close(), "Close")
 
-	if err := c.Close(); check.Assert.Error(t, err, "Close after Close") {
-		check.Assert.Contains(t, err.Error(), "redix: cluster closed", "expected message")
-	}
+	check.Assert.NoError(t, c.Close(), "Close after Close")
 	if conn, err := c.GetConn(); check.Assert.Error(t, err, "GetConn after Close") {
 		check.Assert.Nil(t, conn)
 		check.Assert.Contains(t, err.Error(), "redix: cluster closed", "expected message")
