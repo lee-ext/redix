@@ -532,4 +532,4 @@ See [CONTRIBUTING.md](.github/CONTRIBUTING.md).
 
 ## License
 
-[MIT](LICENSE) (see [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES) for third-party license notices)
+[Apache-2.0](LICENSE)
