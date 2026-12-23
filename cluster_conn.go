@@ -283,6 +283,19 @@ func (q *_Command) visitKeys(fn func(string) bool) {
 				return
 			}
 		}
+	case _RouteTimeoutCounted:
+		if len(q.args) < 3 {
+			return
+		}
+		n, ok := parseKeyCount(q.args[1])
+		if !ok {
+			return
+		}
+		for i := 0; i < n && 2+i < len(q.args); i++ {
+			if !visitAnyKey(q.args[2+i], fn) {
+				return
+			}
+		}
 	case _RouteStoreCounted:
 		if len(q.args) < 3 {
 			return
@@ -336,9 +349,18 @@ func (q *_Command) visitKeys(fn func(string) bool) {
 			}
 		}
 	case _RouteXRead:
-		for _, a := range streamKeys(q.args) {
-			if !visitAnyKey(a, fn) {
-				return
+		keys := streamKeys(q.args)
+		if len(keys) > 0 {
+			for _, a := range keys {
+				if !visitAnyKey(a, fn) {
+					return
+				}
+			}
+		} else if len(q.words) >= 2 && len(q.words)%2 == 0 {
+			for _, w := range q.words[:len(q.words)/2] {
+				if !fn(w) {
+					return
+				}
 			}
 		}
 	}
@@ -563,12 +585,12 @@ func (c *_ClusterConn) Flush() error {
 
 func (c *_ClusterConn) flushWithCtx(ctx context.Context) error {
 	c.mu.Lock()
-	err := c.err
-	if err == nil && c.conn != nil {
-		err = c.conn.flushWithCtx(ctx)
-	}
+	rc, err := c.conn, c.err
 	c.mu.Unlock()
-	return err
+	if err != nil || rc == nil {
+		return err
+	}
+	return rc.flushWithCtx(ctx)
 }
 
 func (c *_ClusterConn) Err() error {

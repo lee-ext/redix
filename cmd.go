@@ -376,7 +376,7 @@ func (c _Command) Send(conn Conn) error {
 
 // sendArgs materializes the public variadic form only for external Conn wrappers.
 func (c *_Command) sendArgs() []any {
-	if c.flags == 0 && len(c.words) == 0 {
+	if c.flags&^_CmdPrepared == 0 && len(c.words) == 0 {
 		return c.args
 	}
 	var options [3]string
@@ -708,6 +708,7 @@ const (
 	_RouteTailOne
 	_RouteScript
 	_RouteCounted
+	_RouteTimeoutCounted
 	_RouteStoreCounted
 	_RouteBitOp
 	_RouteXGroup
@@ -735,7 +736,7 @@ func lookupCmdInfo(cmd string) _CmdInfo {
 		"SDIFF", "SINTER", "SUNION", "SDIFFSTORE", "SINTERSTORE", "SUNIONSTORE",
 		"PFCOUNT", "PFMERGE", "RENAME", "RENAMENX":
 		return _CmdInfo{route: _RouteAllKeys}
-	case "LMOVE", "BLMOVE", "SMOVE", "GEOSEARCHSTORE", "COPY", "TS.CREATERULE", "TS.DELETERULE":
+	case "LMOVE", "BLMOVE", "BRPOPLPUSH", "SMOVE", "GEOSEARCHSTORE", "COPY", "TS.CREATERULE", "TS.DELETERULE":
 		return _CmdInfo{route: _RouteTwoKeys}
 	case "MSET", "MSETNX":
 		return _CmdInfo{route: _RouteKeyPairs}
@@ -743,13 +744,15 @@ func lookupCmdInfo(cmd string) _CmdInfo {
 		return _CmdInfo{route: _RouteCountedPairs}
 	case "TS.MADD":
 		return _CmdInfo{route: _RouteKeyTriples}
-	case "BLPOP", "BRPOP", "JSON.MGET":
+	case "BLPOP", "BRPOP", "BZPOPMIN", "BZPOPMAX", "JSON.MGET":
 		return _CmdInfo{route: _RouteTailOne}
 	case "EVAL", "EVALSHA", "EVAL_RO", "EVALSHA_RO", "FCALL", "FCALL_RO":
 		return _CmdInfo{route: _RouteScript}
 	case "LMPOP", "ZMPOP", "SINTERCARD", "ZINTERCARD", "ZINTER", "ZUNION", "ZDIFF",
 		"TS.NRANGE", "TS.NREVRANGE":
 		return _CmdInfo{route: _RouteCounted}
+	case "BLMPOP", "BZMPOP":
+		return _CmdInfo{route: _RouteTimeoutCounted}
 	case "ZINTERSTORE", "ZUNIONSTORE", "ZDIFFSTORE":
 		return _CmdInfo{route: _RouteStoreCounted}
 	case "BITOP":
@@ -818,7 +821,7 @@ func (q *_Command) blockingTimeout() (time.Duration, bool) {
 			return parseTimeoutSeconds(q.words[0])
 		}
 		return 0, false
-	case "XREAD", "XREADGROUP":
+	case "XREAD", "XREADGROUP", "TS.READ":
 		for i := 0; i < len(q.args); i++ {
 			token, ok := argAsString(q.args[i])
 			if !ok {

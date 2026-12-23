@@ -40,9 +40,12 @@ type Cluster struct {
 	mu          sync.RWMutex
 	err         error
 	pools       map[string]*Pool
-	refreshCall *_RefreshCall // in-flight topology refresh, nil when idle
-	lastRefresh time.Time     // timestamp of last completed topology refresh
-	stopRefresh chan struct{} // closed by Close to stop periodic refresh goroutine
+	refreshCall *_RefreshCall      // in-flight topology refresh, nil when idle
+	lastRefresh time.Time          // timestamp of last completed topology refresh
+	stopRefresh chan struct{}      // closed by Close to stop periodic refresh goroutine
+	bgCtx       context.Context    // canceled by Close to abort background refreshes
+	bgCancel    context.CancelFunc // cancels bgCtx on Close
+	tlsChecked  bool
 }
 
 // DialCluster discovers the cluster using the supplied startup nodes and
@@ -76,6 +79,7 @@ func DialClusterWithCtx(ctx context.Context, startupNodes []string, options ...O
 		refreshInterval: o.refreshInterval,
 		layoutRefresh:   o.layoutRefresh,
 		useTLS:          o.tlsConfig != nil,
+		tlsChecked:      true,
 		log:             o.log,
 	}
 	if err := cluster.RefreshWithCtx(ctx); err != nil {
@@ -183,28 +187,11 @@ func (c *Cluster) getFromPool(ctx context.Context, p *Pool) (*_ActiveConn, error
 var _ErrClusterClosed = fmt.Errorf("redix: cluster closed: %w", ErrClosed)
 
 func (c *Cluster) getConnForSlot(ctx context.Context, slot int, readOnly bool) (*_ActiveConn, string, error) {
-	st := c.state.Load()
-	if st == nil {
+	addr, ro, ok := c.slotNodeAddr(slot, readOnly)
+	if !ok {
 		return nil, "", ErrNoNodeForSlot
 	}
-	addrs := st.mapping[slot]
-	if len(addrs) == 0 {
-		return nil, "", ErrNoNodeForSlot
-	}
-
-	addr := addrs[0]
-	if readOnly && len(addrs) > 1 {
-		// Round-robin across replicas (index 0 is the master).
-		if len(addrs) == 2 {
-			addr = addrs[1]
-		} else {
-			idx := c.rr.Add(1) % uint64(len(addrs)-1)
-			addr = addrs[1+idx]
-		}
-	} else {
-		readOnly = false
-	}
-	conn, err := c.getNodeConn(ctx, addr, readOnly)
+	conn, err := c.getNodeConn(ctx, addr, ro)
 	return conn, addr, err
 }
 
@@ -383,9 +370,14 @@ func (c *Cluster) Close() error {
 	pools := c.pools
 	stop := c.stopRefresh
 	c.stopRefresh = nil
+	bgCancel := c.bgCancel
+	c.bgCancel = nil
 	c.mu.Unlock()
 	if stop != nil {
 		close(stop)
+	}
+	if bgCancel != nil {
+		bgCancel()
 	}
 
 	// Once closed, pools stays available for Stats and is no longer modified.

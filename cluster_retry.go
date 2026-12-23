@@ -64,7 +64,10 @@ func (rc *_RetryConn) doWithCtx(ctx context.Context, slot int, q *_Command) (Val
 			if askAddr == "" && netRetries < rc.c.cluster.maxRetries &&
 				ctx.Err() == nil && isRetryableNetErr(err) {
 				netRetries++
+				lastErr = err
 				rc.c.unbindBroken()
+				// Network retries have their own budget independent of redirect attempts.
+				attempt--
 				continue
 			}
 			return reply, err
@@ -200,7 +203,7 @@ func (c *_ClusterConn) move(ctx context.Context, redirect *_RedirError) error {
 	c.mu.Unlock()
 
 	if closeErr != nil {
-		go cluster.reportClusterRetryCloseErr(closeErr)
+		cluster.reportClusterRetryCloseErr(closeErr)
 	}
 	if readOnly {
 		if st := cluster.state.Load(); st != nil {

@@ -232,7 +232,7 @@ func execOnExecutorOrMasters(ctx context.Context, ex Executor, q _Command) BaseR
 	if ctx == nil {
 		ctx = baseCtx()
 	}
-	cluster, ok := ex.(*Cluster)
+	cluster, _, ok := unwrapClusterExec(ex)
 	if !ok {
 		return q.exec(ctx, ex)
 	}
@@ -251,7 +251,7 @@ func execOnExecutorOrMasters(ctx context.Context, ex Executor, q _Command) BaseR
 	}
 	var last Value
 	for _, addr := range masters {
-		conn, err := cluster.getConnForAddr(ctx, addr)
+		conn, err := cluster.getNodeConn(ctx, addr, false)
 		if err != nil {
 			return newBaseRes(Value{}, err)
 		}

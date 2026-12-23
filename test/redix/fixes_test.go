@@ -590,3 +590,119 @@ func TestClusterPipelinePartialMovedAndAskRetry(t *testing.T) {
 	// Command 3 kept its non-redirect Redis error untouched.
 	check.Require.ErrorContains(t, results[3].Err(), "WRONGTYPE")
 }
+
+func TestExpiredCtxDoesNotCloseConn(t *testing.T) {
+	raw, err := dial("tcp", "", WithProtocol(RESP2), dialTestConn("+PONG\r\n", io.Discard))
+	check.Require.NoError(t, err)
+	conn := pooledTestConn(raw)
+	defer conn.Close()
+
+	expired, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer cancel()
+
+	check.Require.ErrorIs(t, Cmd.Ping().ExecWithCtx(expired, conn).Err(), context.DeadlineExceeded)
+	check.Require.NoError(t, conn.Err())
+
+	check.Require.ErrorIs(t, conn.ReceiveWithCtx(expired).Err(), context.DeadlineExceeded)
+	check.Require.NoError(t, conn.Err())
+
+	// Connection remains completely usable afterwards.
+	val, ok, err := Cmd.Ping().Exec(conn).Get[string]()
+	check.Require.NoError(t, err)
+	check.Require.True(t, ok)
+	check.Require.Equal(t, "PONG", val)
+}
+
+func TestBlockingRoutesAndTSReadTimeout(t *testing.T) {
+	qBLMPop := rawCommand("BLMPOP", 5, 2, "{a}:1", "{a}:2", "LEFT")
+	slot, ok := qBLMPop.mergeSlot(-1)
+	check.Require.True(t, ok)
+	check.Require.Equal(t, Slot("{a}:1"), slot)
+
+	qBLMPopCross := rawCommand("BLMPOP", 5, 2, "{a}:1", "{b}:2", "LEFT")
+	_, ok = qBLMPopCross.mergeSlot(-1)
+	check.Require.False(t, ok)
+
+	qBZPopCross := rawCommand("BZPOPMIN", "{a}:1", "{b}:2", 5)
+	_, ok = qBZPopCross.mergeSlot(-1)
+	check.Require.False(t, ok)
+
+	qBRPopLPushCross := rawCommand("BRPOPLPUSH", "{a}:1", "{b}:2", 5)
+	_, ok = qBRPopLPushCross.mergeSlot(-1)
+	check.Require.False(t, ok)
+
+	c := &_Conn{readTimeout: 3 * time.Second}
+	qTSRead := Cmd.TSRead("ts:1", 0, "BLOCK", 5000).rawCmd()
+	check.Require.Equal(t, 8*time.Second, c.effectiveReadTimeout(&qTSRead))
+
+	// StreamReceiver stores keys+IDs in q.words; firstKey must still extract the first stream key.
+	qStream := rawCommand("XREAD", "COUNT", 1, "STREAMS")
+	qStream.words = []string{"orders", "0-0"}
+	firstKey, hasKey := qStream.firstKey()
+	check.Require.True(t, hasKey)
+	check.Require.Equal(t, "orders", firstKey)
+}
+
+func TestClusterRetryNetErrHonorsMaxRetries(t *testing.T) {
+	var attempts atomic.Int32
+	cluster := &Cluster{
+		maxRetries: 5,
+		opts: []Option{WithProtocol(RESP2), WithDialFunc(func(context.Context, string, string) (net.Conn, error) {
+			attempts.Add(1)
+			return &_TestConn{Reader: strings.NewReader(""), Writer: io.Discard}, nil
+		})},
+	}
+	defer cluster.Close()
+	setTestClusterSlot(cluster, Slot("k"), "127.0.0.1:7000")
+
+	err := Cmd.Get("k").Exec(cluster).Err()
+	check.Require.ErrorIs(t, err, io.EOF)
+	check.Require.Equal(t, int32(6), attempts.Load())
+}
+
+func TestClusterCloseCancelsBackgroundRefresh(t *testing.T) {
+	started := make(chan struct{})
+	canceled := make(chan struct{})
+	cluster := &Cluster{
+		startupNodes: []string{"127.0.0.1:7000"},
+		opts: []Option{WithProtocol(RESP2), WithDialFunc(func(ctx context.Context, _, _ string) (net.Conn, error) {
+			close(started)
+			<-ctx.Done()
+			close(canceled)
+			return nil, ctx.Err()
+		})},
+	}
+
+	cluster.requestRefresh(nil)
+	<-started
+	check.Require.NoError(t, cluster.Close())
+	select {
+	case <-canceled:
+	case <-time.After(time.Second):
+		t.Fatal("background refresh was not canceled by Cluster.Close")
+	}
+}
+
+func TestIterScanWithClusterReadOnly(t *testing.T) {
+	s1 := fixture.StartMockServer(t, func(cmd string, args ...string) any {
+		return []any{"0", []any{"k1"}}
+	})
+	defer s1.Close()
+	s2 := fixture.StartMockServer(t, func(cmd string, args ...string) any {
+		return []any{"0", []any{"k2"}}
+	})
+	defer s2.Close()
+
+	cluster := &Cluster{opts: []Option{WithProtocol(RESP2)}}
+	defer cluster.Close()
+	cluster.state.Store(&_ClusterState{
+		masters: map[string]bool{s1.Addr: true, s2.Addr: true},
+	})
+
+	var keys []string
+	for k, err := range Iter.ScanWithCtx(t.Context(), cluster.ReadOnly(), "*", 10) {
+		check.Require.NoError(t, err)
+		keys = append(keys, k)
+	}
+	check.Require.Equal(t, 2, len(keys))
+}

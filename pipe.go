@@ -36,6 +36,8 @@ func (PipeAPI) Batch(cmds ...PipeCmd) Pipeline {
 	return newPipeline(cmds, false)
 }
 
+var _RedixPkgPath = reflect.TypeFor[CmdRaw]().PkgPath()
+
 // Capture both kinds of batch in a single slice. Keep error positions relative
 // to the caller's commands, excluding the transaction framing.
 func newPipeline(cmds []PipeCmd, tx bool) Pipeline {
@@ -50,8 +52,11 @@ func newPipeline(cmds []PipeCmd, tx bool) Pipeline {
 		dst = dst[1 : n-1]
 	}
 	for i, cmd := range cmds {
+		if cmd == nil {
+			return Pipeline{err: fmt.Errorf("redix: %s command %d: nil command", kind, i+1)}
+		}
 		value := reflect.ValueOf(cmd)
-		if cmd == nil || (value.Kind() == reflect.Pointer && value.IsNil()) {
+		if value.Kind() == reflect.Pointer && value.IsNil() {
 			return Pipeline{err: fmt.Errorf("redix: %s command %d: nil command", kind, i+1)}
 		}
 		q := cmd.rawCmd()
@@ -64,7 +69,7 @@ func newPipeline(cmds []PipeCmd, tx bool) Pipeline {
 		// Immutable builder values are already captured by their interfaces.
 		// Snapshot pointers and external wrappers (which may embed pointers).
 		// For other builders assemble the argument list only once.
-		if _, ok := cmd.(interface{ prepared() }); ok && value.Type().PkgPath() == reflect.TypeFor[CmdRaw]().PkgPath() {
+		if _, ok := cmd.(interface{ prepared() }); ok && value.Type().PkgPath() == _RedixPkgPath {
 			dst[i] = cmd
 		} else {
 			dst[i] = q
@@ -104,8 +109,9 @@ func (p Pipeline) SendWithCtx(ctx context.Context, conn Conn) (*PipeReceiver, er
 // Exec borrows a connection from ex, writes and flushes the batch, and collects
 // all replies in order. Individual Redis command errors are stored in their
 // corresponding BaseRes entries; a non-nil error reports validation, routing,
-// cancellation, or transport failure. On a Cluster, all routable keys in the
-// batch must share a hash slot.
+// cancellation, or transport failure. On a Cluster, commands are automatically
+// grouped by target node in parallel and individual MOVED/ASK replies are
+// retried; single multi-key commands must still stay within one hash slot.
 func (p Pipeline) Exec(ex Executor) ([]BaseRes, error) {
 	return p.ExecWithCtx(baseCtx(), ex)
 }
@@ -272,11 +278,24 @@ func (p Pipeline) execCluster(ctx context.Context, cluster *Cluster, readOnly bo
 			var cc _ClusterConn
 			cc.cluster = cluster
 			cc.readOnly = readOnly
-			defer cc.CloseQuiet()
 			if _, _, err := cc.bind(ctx, slots[0]); err != nil {
+				cc.CloseQuiet()
 				return nil, err
 			}
-			return execPreparedBatch(ctx, &cc, prepared)
+			sourceAddr := cc.boundAddr
+			results, err := execPreparedBatch(ctx, &cc, prepared)
+			cc.CloseQuiet()
+			if err != nil {
+				return results, err
+			}
+			if hasPipeRedirects(results) {
+				sources := make([]string, len(prepared))
+				for i := range sources {
+					sources[i] = sourceAddr
+				}
+				err = retryClusterPipeRedirects(ctx, cluster, prepared, sources, results)
+			}
+			return results, err
 		}
 		g := groupsByAddr[fallbackAddr]
 		if g == nil {
@@ -490,35 +509,47 @@ func retryClusterPipeRedirects(ctx context.Context, cluster *Cluster, prepared [
 // execAskBatch sends ASKING before each command in one flush and returns the
 // per-command replies in order.
 func execAskBatch(ctx context.Context, conn Conn, cmds []_Command) ([]BaseRes, error) {
-	asking := _Command{cmd: "ASKING", flags: _CmdPrepared}
-	for i, cmd := range cmds {
-		if err := conn.sendWithCtx(ctx, asking); err != nil {
+	run := func(ctx context.Context) ([]BaseRes, error) {
+		asking := _Command{cmd: "ASKING", flags: _CmdPrepared}
+		for i, cmd := range cmds {
+			if err := conn.sendWithCtx(ctx, asking); err != nil {
+				conn.abort(err)
+				return nil, err
+			}
+			if err := conn.sendWithCtx(ctx, cmd); err != nil {
+				conn.abort(err)
+				return nil, formatBatchErr(false, i, len(cmds), cmd.cmd, err)
+			}
+		}
+		if err := conn.flushWithCtx(ctx); err != nil {
 			conn.abort(err)
 			return nil, err
 		}
-		if err := conn.sendWithCtx(ctx, cmd); err != nil {
-			conn.abort(err)
-			return nil, formatBatchErr(false, i, len(cmds), cmd.cmd, err)
+		recv := &PipeReceiver{conn: conn, ctx: ctx, remaining: 2 * len(cmds)}
+		results := make([]BaseRes, 0, len(cmds))
+		for range cmds {
+			askRes := recv.Receive()
+			if err := askRes.Err(); err != nil {
+				return results, err
+			}
+			res := recv.Receive()
+			results = append(results, res)
+			if err := res.Err(); err != nil && !isServerError(err) {
+				return results, err
+			}
 		}
+		return results, nil
 	}
-	if err := conn.flushWithCtx(ctx); err != nil {
-		conn.abort(err)
-		return nil, err
+	if hook, addr := connHook(conn); hook != nil {
+		var results []BaseRes
+		err := hook(func(ctx context.Context, _ HookInfo) error {
+			var runErr error
+			results, runErr = run(ctx)
+			return runErr
+		})(ctx, HookInfo{Addr: addr, Cmd: "PIPELINE"})
+		return results, err
 	}
-	recv := &PipeReceiver{conn: conn, ctx: ctx, remaining: 2 * len(cmds)}
-	results := make([]BaseRes, 0, len(cmds))
-	for range cmds {
-		askRes := recv.Receive()
-		if err := askRes.Err(); err != nil {
-			return results, err
-		}
-		res := recv.Receive()
-		results = append(results, res)
-		if err := res.Err(); err != nil && !isServerError(err) {
-			return results, err
-		}
-	}
-	return results, nil
+	return run(ctx)
 }
 
 func execPreparedBatch(ctx context.Context, conn Conn, cmds []_Command) ([]BaseRes, error) {

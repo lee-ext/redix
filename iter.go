@@ -38,7 +38,7 @@ func (IterAPI) ScanWithCtx(ctx context.Context, ex Executor, match string, count
 			ctx = baseCtx()
 		}
 		opts := makeScanOpts(match, count)
-		if cluster, ok := ex.(*Cluster); ok {
+		if cluster, _, ok := unwrapClusterExec(ex); ok {
 			scanCluster(ctx, cluster, opts, yield)
 			return
 		}

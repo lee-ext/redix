@@ -384,7 +384,7 @@ func (c *_Conn) flushWithWriteTimeout(writeTimeout time.Duration) error {
 func (c *_Conn) sendWithCtx(ctx context.Context, q _Command) error {
 	writeTimeout, err := timeoutFor(ctx, c.writeTimeout)
 	if err != nil {
-		return c.fatal(err)
+		return err
 	}
 	if ctx.Done() == nil {
 		return c.sendWithWriteTimeout(writeTimeout, q)
@@ -395,7 +395,7 @@ func (c *_Conn) sendWithCtx(ctx context.Context, q _Command) error {
 func (c *_Conn) flushWithCtx(ctx context.Context) error {
 	writeTimeout, err := timeoutFor(ctx, c.writeTimeout)
 	if err != nil {
-		return c.fatal(err)
+		return err
 	}
 	if ctx.Done() == nil {
 		return c.flushWithWriteTimeout(writeTimeout)
@@ -454,7 +454,7 @@ func timeoutFor(ctx context.Context, base time.Duration) (time.Duration, error) 
 func (c *_Conn) ReceiveWithCtx(ctx context.Context) (Value, error) {
 	timeout, err := timeoutFor(ctx, c.readTimeout)
 	if err != nil {
-		return Value{}, c.fatal(err)
+		return Value{}, err
 	}
 	if ctx.Done() == nil {
 		return c.receiveWithReadTimeout(timeout)
@@ -564,11 +564,11 @@ func (c *_Conn) doCommand(ctx context.Context, q _Command) (Value, error) {
 	}
 	readTimeout, err := timeoutFor(ctx, baseRead)
 	if err != nil {
-		return Value{}, c.fatal(err)
+		return Value{}, err
 	}
 	writeTimeout, err := timeoutFor(ctx, c.writeTimeout)
 	if err != nil {
-		return Value{}, c.fatal(err)
+		return Value{}, err
 	}
 	if ctx.Done() == nil {
 		return c.do(readTimeout, writeTimeout, q)

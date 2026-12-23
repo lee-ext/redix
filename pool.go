@@ -315,7 +315,8 @@ func (p *Pool) IdleCount() int {
 	return idle
 }
 
-// Close releases the pool's resources and reports any socket close errors.
+// Close releases the pool's idle connections, forwarding any socket close errors
+// to WithErrHandler (or the client's logger). Calling Close more than once is a no-op.
 func (p *Pool) Close() error {
 	p.mu.Lock()
 	if p.closed {

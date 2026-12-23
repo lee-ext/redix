@@ -190,9 +190,19 @@ func (c *Cluster) requestRefresh(re *_RedirError) {
 		return
 	}
 	if c.refreshCall == nil {
+		if c.bgCtx == nil {
+			c.bgCtx, c.bgCancel = context.WithCancel(baseCtx())
+		}
+		bgCtx := c.bgCtx
 		call := &_RefreshCall{done: make(chan struct{})}
 		c.refreshCall = call
-		go func() { c.reportClusterRefreshErr(c.runRefresh(baseCtx(), call)) }()
+		go func() {
+			err := c.runRefresh(bgCtx, call)
+			if errors.Is(err, context.Canceled) && bgCtx.Err() != nil {
+				return
+			}
+			c.reportClusterRefreshErr(err)
+		}()
 	}
 }
 
@@ -209,7 +219,7 @@ func (c *Cluster) getClusterSlots(ctx context.Context, addr string) ([]_SlotMapp
 	defer conn.CloseQuiet()
 
 	host, _, hostErr := net.SplitHostPort(addr)
-	useTLS := c.useTLS || (len(c.opts) > 0 && buildOptions(c.opts).tlsConfig != nil)
+	useTLS := c.isTLS()
 
 	// Prefer CLUSTER SHARDS (Redis 7+ / Valkey). Fall back to CLUSTER SLOTS
 	// when the server rejects SHARDS with a Redis error.
@@ -226,6 +236,24 @@ func (c *Cluster) getClusterSlots(ctx context.Context, addr string) ([]_SlotMapp
 		return nil, err
 	}
 	return parseClusterSlots(reply, host, hostErr)
+}
+
+func (c *Cluster) isTLS() bool {
+	c.mu.RLock()
+	checked, useTLS := c.tlsChecked, c.useTLS
+	c.mu.RUnlock()
+	if checked {
+		return useTLS
+	}
+	useTLS = len(c.opts) > 0 && buildOptions(c.opts).tlsConfig != nil
+	c.mu.Lock()
+	if !c.tlsChecked {
+		c.useTLS = useTLS
+		c.tlsChecked = true
+	}
+	useTLS = c.useTLS
+	c.mu.Unlock()
+	return useTLS
 }
 
 func parseClusterShards(reply Value, fallbackHost string, hostErr error, useTLS bool) ([]_SlotMapping, error) {

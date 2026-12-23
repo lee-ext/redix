@@ -534,6 +534,7 @@ func (e *_StructEncoder) release() {
 		e.buf = e.buf[:0]
 	}
 	if len(e.offsets) > _MaxPooledStructLevels {
+		clear(e.offsets[_MaxPooledStructLevels:])
 		e.offsets = e.offsets[:_MaxPooledStructLevels]
 	}
 	for i, offsets := range e.offsets {
@@ -663,7 +664,8 @@ func (e *_StructEncoder) appendValue(v Value, depth int) error {
 // MGetJSON decodes an array of JSON text values into []T using encoding/json/v2.
 // Null elements have their zero value and present[i] == false.
 func (v Value) MGetJSON[T any](options ...json.Options) ([]T, []bool, error) {
-	values, err := v.arrayReply()
+	values, buf, err := v.pooledArrayReply()
+	defer releaseArrayOffsets(buf)
 	if err != nil || len(values.offsets) == 0 {
 		return nil, nil, err
 	}
@@ -728,23 +730,41 @@ const _MaxPooledOffsets = 8192 // 32 KiB of uint32 offsets.
 
 var _MGetOffsets = sync.Pool{New: func() any { return new([]uint32) }}
 
+func (v Value) pooledArrayReply() (_ArrayView, *[]uint32, error) {
+	if kind := v.Kind(); v.arrayOffsets == nil && (kind == KindArray || kind == KindSet) {
+		buf := _MGetOffsets.Get().(*[]uint32)
+		values, err := v.indexItemsInto(kind, *buf)
+		if cap(values.offsets) <= _MaxPooledOffsets {
+			*buf = values.offsets[:0]
+		}
+		return values, buf, err
+	}
+	values, err := v.arrayReply()
+	return values, nil, err
+}
+
+func (v Value) pooledAsArray(buf *[]uint32) (_ArrayView, error) {
+	if kind := v.Kind(); v.arrayOffsets == nil && (kind == KindArray || kind == KindSet) {
+		values, err := v.indexItemsInto(kind, *buf)
+		if cap(values.offsets) <= _MaxPooledOffsets {
+			*buf = values.offsets[:0]
+		}
+		return values, err
+	}
+	return v.asArray()
+}
+
+func releaseArrayOffsets(buf *[]uint32) {
+	if buf != nil {
+		_MGetOffsets.Put(buf)
+	}
+}
+
 // MGet returns new slices of elements and presence flags. Null items have
 // their zero value. MGet[Value] keeps embedded errors for per-item decoding.
 func (v Value) MGet[T RedisType]() ([]T, []bool, error) {
-	var values _ArrayView
-	var err error
-	// Array and set elements retain only reply bytes. Map rows can retain
-	// their offsets through Value.arrayOffsets, so index those independently.
-	if kind := v.Kind(); v.arrayOffsets == nil && (kind == KindArray || kind == KindSet) {
-		offsets := _MGetOffsets.Get().(*[]uint32)
-		defer _MGetOffsets.Put(offsets)
-		values, err = v.indexItemsInto(kind, *offsets)
-		if cap(values.offsets) <= _MaxPooledOffsets {
-			*offsets = values.offsets[:0]
-		}
-	} else {
-		values, err = v.arrayReply()
-	}
+	values, buf, err := v.pooledArrayReply()
+	defer releaseArrayOffsets(buf)
 	if err != nil || len(values.offsets) == 0 {
 		return nil, nil, err
 	}
@@ -861,16 +881,19 @@ func (v Value) GetMap[K interface {
 	comparable
 	RedisType
 }, V RedisType]() (map[K]V, error) {
-	rows, err := v.arrayReply()
+	rows, buf, err := v.pooledArrayReply()
+	defer releaseArrayOffsets(buf)
 	if err != nil {
 		return nil, err
 	}
 
 	convertKey, convertValue := valueConverter[K](), valueConverter[V]()
 	if v.Kind() == KindMap || isNestedRows(rows) {
+		rowBuf := _MGetOffsets.Get().(*[]uint32)
+		defer _MGetOffsets.Put(rowBuf)
 		result := make(map[K]V, rows.Len())
 		for i := range rows.Len() {
-			row, err := rows.at(i).asArray()
+			row, err := rows.at(i).pooledAsArray(rowBuf)
 			if err != nil {
 				return nil, fmt.Errorf("redix: map row %d: %w", i, err)
 			}
@@ -904,7 +927,8 @@ func (v Value) GetMap[K interface {
 
 // GetT2 decodes one 2-field tuple and its presence flags.
 func (v Value) GetT2[R0, R1 RedisType]() (T2[R0, R1], [2]bool, error) {
-	values, err := v.arrayReply()
+	values, buf, err := v.pooledArrayReply()
+	defer releaseArrayOffsets(buf)
 	if err != nil || len(values.offsets) == 0 {
 		return T2[R0, R1]{}, [2]bool{}, err
 	}
@@ -915,17 +939,20 @@ func (v Value) GetT2[R0, R1 RedisType]() (T2[R0, R1], [2]bool, error) {
 // alternating pairs in reply order, returning parallel slices of tuples and
 // per-field presence flags.
 func (v Value) MGetT2[R0, R1 RedisType]() ([]T2[R0, R1], [][2]bool, error) {
-	rows, err := v.arrayReply()
+	rows, buf, err := v.pooledArrayReply()
+	defer releaseArrayOffsets(buf)
 	if err != nil || len(rows.offsets) == 0 {
 		return nil, nil, err
 	}
 	convert0, convert1 := valueConverter[R0](), valueConverter[R1]()
 	if v.Kind() == KindMap || isNestedRows(rows) {
+		rowBuf := _MGetOffsets.Get().(*[]uint32)
+		defer _MGetOffsets.Put(rowBuf)
 		result := make([]T2[R0, R1], rows.Len())
 		present := make([][2]bool, rows.Len())
 		var errs []error
 		for i := range result {
-			row, err := rows.at(i).asArray()
+			row, err := rows.at(i).pooledAsArray(rowBuf)
 			if err == nil {
 				result[i], present[i], err = getT2(row, convert0, convert1)
 			}
@@ -958,6 +985,32 @@ func (v Value) MGetT2[R0, R1 RedisType]() ([]T2[R0, R1], [][2]bool, error) {
 	return result, present, nil
 }
 
+func decodeTupleRows[T, P any](v Value, decode func(_ArrayView) (T, P, error)) ([]T, []P, error) {
+	values, buf, err := v.pooledArrayReply()
+	defer releaseArrayOffsets(buf)
+	if err != nil || len(values.offsets) == 0 {
+		return nil, nil, err
+	}
+	rowBuf := _MGetOffsets.Get().(*[]uint32)
+	defer _MGetOffsets.Put(rowBuf)
+	result := make([]T, values.Len())
+	present := make([]P, values.Len())
+	var errs []error
+	for i := range result {
+		row, err := values.at(i).pooledAsArray(rowBuf)
+		if err == nil {
+			result[i], present[i], err = decode(row)
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("redix: tuple row %d: %w", i, err))
+		}
+	}
+	if len(errs) != 0 {
+		return nil, nil, errors.Join(errs...)
+	}
+	return result, present, nil
+}
+
 func getT2[R0, R1 RedisType](row _ArrayView, convert0 _ConvFunc[R0], convert1 _ConvFunc[R1]) (T2[R0, R1], [2]bool, error) {
 	var tuple T2[R0, R1]
 	var present [2]bool
@@ -976,7 +1029,8 @@ func getT2[R0, R1 RedisType](row _ArrayView, convert0 _ConvFunc[R0], convert1 _C
 
 // GetT3 decodes one 3-field tuple and its presence flags.
 func (v Value) GetT3[R0, R1, R2 RedisType]() (T3[R0, R1, R2], [3]bool, error) {
-	values, err := v.arrayReply()
+	values, buf, err := v.pooledArrayReply()
+	defer releaseArrayOffsets(buf)
 	if err != nil || len(values.offsets) == 0 {
 		return T3[R0, R1, R2]{}, [3]bool{}, err
 	}
@@ -985,29 +1039,10 @@ func (v Value) GetT3[R0, R1, R2 RedisType]() (T3[R0, R1, R2], [3]bool, error) {
 
 // MGetT3 decodes nested 3-field tuples and their parallel presence flags.
 func (v Value) MGetT3[R0, R1, R2 RedisType]() ([]T3[R0, R1, R2], [][3]bool, error) {
-	values, err := v.arrayReply()
-	if err != nil || len(values.offsets) == 0 {
-		return nil, nil, err
-	}
-	convert0 := valueConverter[R0]()
-	convert1 := valueConverter[R1]()
-	convert2 := valueConverter[R2]()
-	result := make([]T3[R0, R1, R2], values.Len())
-	present := make([][3]bool, values.Len())
-	var errs []error
-	for i := range result {
-		row, err := values.at(i).asArray()
-		if err == nil {
-			result[i], present[i], err = getT3(row, convert0, convert1, convert2)
-		}
-		if err != nil {
-			errs = append(errs, fmt.Errorf("redix: tuple row %d: %w", i, err))
-		}
-	}
-	if len(errs) != 0 {
-		return nil, nil, errors.Join(errs...)
-	}
-	return result, present, nil
+	c0, c1, c2 := valueConverter[R0](), valueConverter[R1](), valueConverter[R2]()
+	return decodeTupleRows(v, func(row _ArrayView) (T3[R0, R1, R2], [3]bool, error) {
+		return getT3(row, c0, c1, c2)
+	})
 }
 
 func getT3[R0, R1, R2 RedisType](row _ArrayView, convert0 _ConvFunc[R0], convert1 _ConvFunc[R1], convert2 _ConvFunc[R2]) (T3[R0, R1, R2], [3]bool, error) {
@@ -1029,7 +1064,8 @@ func getT3[R0, R1, R2 RedisType](row _ArrayView, convert0 _ConvFunc[R0], convert
 
 // GetT4 decodes one 4-field tuple and its presence flags.
 func (v Value) GetT4[R0, R1, R2, R3 RedisType]() (T4[R0, R1, R2, R3], [4]bool, error) {
-	values, err := v.arrayReply()
+	values, buf, err := v.pooledArrayReply()
+	defer releaseArrayOffsets(buf)
 	if err != nil || len(values.offsets) == 0 {
 		return T4[R0, R1, R2, R3]{}, [4]bool{}, err
 	}
@@ -1038,30 +1074,10 @@ func (v Value) GetT4[R0, R1, R2, R3 RedisType]() (T4[R0, R1, R2, R3], [4]bool, e
 
 // MGetT4 decodes nested 4-field tuples and their parallel presence flags.
 func (v Value) MGetT4[R0, R1, R2, R3 RedisType]() ([]T4[R0, R1, R2, R3], [][4]bool, error) {
-	values, err := v.arrayReply()
-	if err != nil || len(values.offsets) == 0 {
-		return nil, nil, err
-	}
-	convert0 := valueConverter[R0]()
-	convert1 := valueConverter[R1]()
-	convert2 := valueConverter[R2]()
-	convert3 := valueConverter[R3]()
-	result := make([]T4[R0, R1, R2, R3], values.Len())
-	present := make([][4]bool, values.Len())
-	var errs []error
-	for i := range result {
-		row, err := values.at(i).asArray()
-		if err == nil {
-			result[i], present[i], err = getT4(row, convert0, convert1, convert2, convert3)
-		}
-		if err != nil {
-			errs = append(errs, fmt.Errorf("redix: tuple row %d: %w", i, err))
-		}
-	}
-	if len(errs) != 0 {
-		return nil, nil, errors.Join(errs...)
-	}
-	return result, present, nil
+	c0, c1, c2, c3 := valueConverter[R0](), valueConverter[R1](), valueConverter[R2](), valueConverter[R3]()
+	return decodeTupleRows(v, func(row _ArrayView) (T4[R0, R1, R2, R3], [4]bool, error) {
+		return getT4(row, c0, c1, c2, c3)
+	})
 }
 
 func getT4[R0, R1, R2, R3 RedisType](
@@ -1090,7 +1106,8 @@ func getT4[R0, R1, R2, R3 RedisType](
 
 // GetT5 decodes one 5-field tuple and its presence flags.
 func (v Value) GetT5[R0, R1, R2, R3, R4 RedisType]() (T5[R0, R1, R2, R3, R4], [5]bool, error) {
-	values, err := v.arrayReply()
+	values, buf, err := v.pooledArrayReply()
+	defer releaseArrayOffsets(buf)
 	if err != nil || len(values.offsets) == 0 {
 		return T5[R0, R1, R2, R3, R4]{}, [5]bool{}, err
 	}
@@ -1099,31 +1116,10 @@ func (v Value) GetT5[R0, R1, R2, R3, R4 RedisType]() (T5[R0, R1, R2, R3, R4], [5
 
 // MGetT5 decodes nested 5-field tuples and their parallel presence flags.
 func (v Value) MGetT5[R0, R1, R2, R3, R4 RedisType]() ([]T5[R0, R1, R2, R3, R4], [][5]bool, error) {
-	values, err := v.arrayReply()
-	if err != nil || len(values.offsets) == 0 {
-		return nil, nil, err
-	}
-	convert0 := valueConverter[R0]()
-	convert1 := valueConverter[R1]()
-	convert2 := valueConverter[R2]()
-	convert3 := valueConverter[R3]()
-	convert4 := valueConverter[R4]()
-	result := make([]T5[R0, R1, R2, R3, R4], values.Len())
-	present := make([][5]bool, values.Len())
-	var errs []error
-	for i := range result {
-		row, err := values.at(i).asArray()
-		if err == nil {
-			result[i], present[i], err = getT5(row, convert0, convert1, convert2, convert3, convert4)
-		}
-		if err != nil {
-			errs = append(errs, fmt.Errorf("redix: tuple row %d: %w", i, err))
-		}
-	}
-	if len(errs) != 0 {
-		return nil, nil, errors.Join(errs...)
-	}
-	return result, present, nil
+	c0, c1, c2, c3, c4 := valueConverter[R0](), valueConverter[R1](), valueConverter[R2](), valueConverter[R3](), valueConverter[R4]()
+	return decodeTupleRows(v, func(row _ArrayView) (T5[R0, R1, R2, R3, R4], [5]bool, error) {
+		return getT5(row, c0, c1, c2, c3, c4)
+	})
 }
 
 func getT5[R0, R1, R2, R3, R4 RedisType](
@@ -1155,7 +1151,8 @@ func getT5[R0, R1, R2, R3, R4 RedisType](
 
 // GetT6 decodes one 6-field tuple and its presence flags.
 func (v Value) GetT6[R0, R1, R2, R3, R4, R5 RedisType]() (T6[R0, R1, R2, R3, R4, R5], [6]bool, error) {
-	values, err := v.arrayReply()
+	values, buf, err := v.pooledArrayReply()
+	defer releaseArrayOffsets(buf)
 	if err != nil || len(values.offsets) == 0 {
 		return T6[R0, R1, R2, R3, R4, R5]{}, [6]bool{}, err
 	}
@@ -1164,32 +1161,10 @@ func (v Value) GetT6[R0, R1, R2, R3, R4, R5 RedisType]() (T6[R0, R1, R2, R3, R4,
 
 // MGetT6 decodes nested 6-field tuples and their parallel presence flags.
 func (v Value) MGetT6[R0, R1, R2, R3, R4, R5 RedisType]() ([]T6[R0, R1, R2, R3, R4, R5], [][6]bool, error) {
-	values, err := v.arrayReply()
-	if err != nil || len(values.offsets) == 0 {
-		return nil, nil, err
-	}
-	convert0 := valueConverter[R0]()
-	convert1 := valueConverter[R1]()
-	convert2 := valueConverter[R2]()
-	convert3 := valueConverter[R3]()
-	convert4 := valueConverter[R4]()
-	convert5 := valueConverter[R5]()
-	result := make([]T6[R0, R1, R2, R3, R4, R5], values.Len())
-	present := make([][6]bool, values.Len())
-	var errs []error
-	for i := range result {
-		row, err := values.at(i).asArray()
-		if err == nil {
-			result[i], present[i], err = getT6(row, convert0, convert1, convert2, convert3, convert4, convert5)
-		}
-		if err != nil {
-			errs = append(errs, fmt.Errorf("redix: tuple row %d: %w", i, err))
-		}
-	}
-	if len(errs) != 0 {
-		return nil, nil, errors.Join(errs...)
-	}
-	return result, present, nil
+	c0, c1, c2, c3, c4, c5 := valueConverter[R0](), valueConverter[R1](), valueConverter[R2](), valueConverter[R3](), valueConverter[R4](), valueConverter[R5]()
+	return decodeTupleRows(v, func(row _ArrayView) (T6[R0, R1, R2, R3, R4, R5], [6]bool, error) {
+		return getT6(row, c0, c1, c2, c3, c4, c5)
+	})
 }
 
 func getT6[R0, R1, R2, R3, R4, R5 RedisType](
@@ -1223,7 +1198,8 @@ func getT6[R0, R1, R2, R3, R4, R5 RedisType](
 
 // GetT7 decodes one 7-field tuple and its presence flags.
 func (v Value) GetT7[R0, R1, R2, R3, R4, R5, R6 RedisType]() (T7[R0, R1, R2, R3, R4, R5, R6], [7]bool, error) {
-	values, err := v.arrayReply()
+	values, buf, err := v.pooledArrayReply()
+	defer releaseArrayOffsets(buf)
 	if err != nil || len(values.offsets) == 0 {
 		return T7[R0, R1, R2, R3, R4, R5, R6]{}, [7]bool{}, err
 	}
@@ -1232,33 +1208,10 @@ func (v Value) GetT7[R0, R1, R2, R3, R4, R5, R6 RedisType]() (T7[R0, R1, R2, R3,
 
 // MGetT7 decodes nested 7-field tuples and their parallel presence flags.
 func (v Value) MGetT7[R0, R1, R2, R3, R4, R5, R6 RedisType]() ([]T7[R0, R1, R2, R3, R4, R5, R6], [][7]bool, error) {
-	values, err := v.arrayReply()
-	if err != nil || len(values.offsets) == 0 {
-		return nil, nil, err
-	}
-	convert0 := valueConverter[R0]()
-	convert1 := valueConverter[R1]()
-	convert2 := valueConverter[R2]()
-	convert3 := valueConverter[R3]()
-	convert4 := valueConverter[R4]()
-	convert5 := valueConverter[R5]()
-	convert6 := valueConverter[R6]()
-	result := make([]T7[R0, R1, R2, R3, R4, R5, R6], values.Len())
-	present := make([][7]bool, values.Len())
-	var errs []error
-	for i := range result {
-		row, err := values.at(i).asArray()
-		if err == nil {
-			result[i], present[i], err = getT7(row, convert0, convert1, convert2, convert3, convert4, convert5, convert6)
-		}
-		if err != nil {
-			errs = append(errs, fmt.Errorf("redix: tuple row %d: %w", i, err))
-		}
-	}
-	if len(errs) != 0 {
-		return nil, nil, errors.Join(errs...)
-	}
-	return result, present, nil
+	c0, c1, c2, c3, c4, c5, c6 := valueConverter[R0](), valueConverter[R1](), valueConverter[R2](), valueConverter[R3](), valueConverter[R4](), valueConverter[R5](), valueConverter[R6]()
+	return decodeTupleRows(v, func(row _ArrayView) (T7[R0, R1, R2, R3, R4, R5, R6], [7]bool, error) {
+		return getT7(row, c0, c1, c2, c3, c4, c5, c6)
+	})
 }
 
 func getT7[R0, R1, R2, R3, R4, R5, R6 RedisType](
@@ -1294,7 +1247,8 @@ func getT7[R0, R1, R2, R3, R4, R5, R6 RedisType](
 
 // GetT8 decodes one 8-field tuple and its presence flags.
 func (v Value) GetT8[R0, R1, R2, R3, R4, R5, R6, R7 RedisType]() (T8[R0, R1, R2, R3, R4, R5, R6, R7], [8]bool, error) {
-	values, err := v.arrayReply()
+	values, buf, err := v.pooledArrayReply()
+	defer releaseArrayOffsets(buf)
 	if err != nil || len(values.offsets) == 0 {
 		return T8[R0, R1, R2, R3, R4, R5, R6, R7]{}, [8]bool{}, err
 	}
@@ -1303,34 +1257,10 @@ func (v Value) GetT8[R0, R1, R2, R3, R4, R5, R6, R7 RedisType]() (T8[R0, R1, R2,
 
 // MGetT8 decodes nested 8-field tuples and their parallel presence flags.
 func (v Value) MGetT8[R0, R1, R2, R3, R4, R5, R6, R7 RedisType]() ([]T8[R0, R1, R2, R3, R4, R5, R6, R7], [][8]bool, error) {
-	values, err := v.arrayReply()
-	if err != nil || len(values.offsets) == 0 {
-		return nil, nil, err
-	}
-	convert0 := valueConverter[R0]()
-	convert1 := valueConverter[R1]()
-	convert2 := valueConverter[R2]()
-	convert3 := valueConverter[R3]()
-	convert4 := valueConverter[R4]()
-	convert5 := valueConverter[R5]()
-	convert6 := valueConverter[R6]()
-	convert7 := valueConverter[R7]()
-	result := make([]T8[R0, R1, R2, R3, R4, R5, R6, R7], values.Len())
-	present := make([][8]bool, values.Len())
-	var errs []error
-	for i := range result {
-		row, err := values.at(i).asArray()
-		if err == nil {
-			result[i], present[i], err = getT8(row, convert0, convert1, convert2, convert3, convert4, convert5, convert6, convert7)
-		}
-		if err != nil {
-			errs = append(errs, fmt.Errorf("redix: tuple row %d: %w", i, err))
-		}
-	}
-	if len(errs) != 0 {
-		return nil, nil, errors.Join(errs...)
-	}
-	return result, present, nil
+	c0, c1, c2, c3, c4, c5, c6, c7 := valueConverter[R0](), valueConverter[R1](), valueConverter[R2](), valueConverter[R3](), valueConverter[R4](), valueConverter[R5](), valueConverter[R6](), valueConverter[R7]()
+	return decodeTupleRows(v, func(row _ArrayView) (T8[R0, R1, R2, R3, R4, R5, R6, R7], [8]bool, error) {
+		return getT8(row, c0, c1, c2, c3, c4, c5, c6, c7)
+	})
 }
 
 func getT8[R0, R1, R2, R3, R4, R5, R6, R7 RedisType](
